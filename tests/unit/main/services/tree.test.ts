@@ -1,0 +1,460 @@
+import {
+  createHash,
+} from "node:crypto";
+
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+
+import {
+  tmpdir,
+} from "node:os";
+
+import {
+  join,
+} from "node:path";
+
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "vitest";
+
+import {
+  is_directory_path,
+  try_parse_digest,
+  try_parse_file_path,
+  try_parse_removal,
+} from "../../../../xi/shared/content";
+
+import {
+  file_tree,
+} from "../../../../xi/main/services/tree";
+
+import type {
+  directory_path,
+  file_path,
+  sha256_digest,
+} from "../../../../xi/shared/content";
+
+import type {
+  tree_result,
+} from "../../../../xi/main/core/contract";
+
+// Each test gets a directory with the installation's root in it, and an
+// outside directory, where a link may lead.
+//
+let base    = "";
+let root    = "";
+let outside = "";
+
+beforeEach (async () =>
+{
+  base    = await mkdtemp (join (tmpdir (), "xi-tree-"));
+  root    = join (base, "root");
+  outside = join (base, "outside");
+
+  await mkdir (root);
+  await mkdir (outside);
+  await writeFile (join (outside, "keep"), "theirs");
+});
+
+afterEach (async () =>
+{
+  await rm (base, {recursive: true, force: true});
+});
+
+function
+make_tree (home = join (base, "home")): file_tree
+{
+  return new file_tree (root, home, "linux");
+}
+
+function
+fp (s: string): file_path
+{
+  const p = try_parse_file_path (s);
+
+  if (p === null)
+    throw new Error (`invalid file path ${s}`);
+
+  return p;
+}
+
+function
+dp (s: string): directory_path
+{
+  const p = try_parse_removal (s);
+
+  if (p === null || !is_directory_path (p))
+    throw new Error (`invalid directory path ${s}`);
+
+  return p;
+}
+
+function
+digest_of (s: string): sha256_digest
+{
+  const d = try_parse_digest (createHash ("sha256").update (s).digest ("hex"));
+
+  if (d === null)
+    throw new Error ("invalid digest");
+
+  return d;
+}
+
+// Return the value of a result, throwing on a failure.
+//
+function
+value_of<value> (r: tree_result<value>): value
+{
+  if (r.kind === "failed")
+    throw new Error (`unexpected ${r.error.kind}`);
+
+  return r.value;
+}
+
+// Return the kind of a failure, "done" otherwise.
+//
+function
+kind_of<value> (r: tree_result<value>): string
+{
+  return r.kind === "done" ? "done" : r.error.kind;
+}
+
+async function
+put (path: string, text: string): Promise<void>
+{
+  await mkdir (join (root, path, ".."), {recursive: true});
+  await writeFile (join (root, path), text);
+}
+
+// The outside directory is untouched.
+//
+async function
+expect_outside_kept (): Promise<void>
+{
+  expect (await readdir (outside)).toEqual (["keep"]);
+  expect (await readFile (join (outside, "keep"), "utf8")).toBe ("theirs");
+}
+
+describe ("stat and hash", () =>
+{
+  test ("a file, a directory, nothing, and a link", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("main/a.iwd", "abc");
+    await symlink (join (outside, "keep"), join (root, "l"));
+
+    expect (value_of (await t.stat (fp ("main/a.iwd")))).toMatchObject (
+      {kind: "file", size: 3});
+    expect (value_of (await t.stat (dp ("main/")))).toEqual (
+      {kind: "directory"});
+    expect (value_of (await t.stat (fp ("main/b")))).toEqual ({kind: "none"});
+    expect (value_of (await t.stat (fp ("x/y")))).toEqual ({kind: "none"});
+    expect (value_of (await t.stat (fp ("l")))).toEqual ({kind: "other"});
+  });
+
+  test ("a link on the way is refused", async () =>
+  {
+    await symlink (outside, join (root, "main"));
+
+    expect (kind_of (await make_tree ().stat (fp ("main/keep")))).toBe (
+      "link");
+  });
+
+  test ("a root that is a link is refused", async () =>
+  {
+    await rm (root, {recursive: true});
+    await symlink (outside, root);
+
+    expect (kind_of (await make_tree ().stat (fp ("keep")))).toBe ("link");
+  });
+
+  test ("a file where a directory is needed is blocked", async () =>
+  {
+    await put ("main", "a file");
+
+    expect (kind_of (await make_tree ().stat (fp ("main/a")))).toBe (
+      "blocked");
+  });
+
+  test ("hash gives the digest, and null for nothing", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("a", "contents");
+
+    expect (value_of (await t.hash (fp ("a")))).toBe (digest_of ("contents"));
+    expect (value_of (await t.hash (fp ("b")))).toBeNull ();
+  });
+
+  test ("hash refuses a link, and a directory", async () =>
+  {
+    const t = make_tree ();
+
+    await symlink (join (outside, "keep"), join (root, "l"));
+    await mkdir (join (root, "d"));
+
+    expect (kind_of (await t.hash (fp ("l")))).toBe ("link");
+    expect (kind_of (await t.hash (fp ("d")))).toBe ("blocked");
+  });
+});
+
+describe ("open", () =>
+{
+  test ("creates the file and its directories at its size", async () =>
+  {
+    const f = value_of (await make_tree ().open (fp ("a/b/c"), 6));
+
+    value_of (await f.write (2, Buffer.from ("xy")));
+    value_of (await f.close ());
+
+    expect (await readFile (join (root, "a/b/c"))).toEqual (
+      Buffer.from ([0, 0, 0x78, 0x79, 0, 0]));
+  });
+
+  test ("keeps what the file has", async () =>
+  {
+    await put ("a", "abcdef");
+
+    const f = value_of (await make_tree ().open (fp ("a"), 6));
+
+    value_of (await f.write (4, Buffer.from ("EF")));
+    value_of (await f.close ());
+
+    expect (await readFile (join (root, "a"), "utf8")).toBe ("abcdEF");
+  });
+
+  test ("never writes through a link", async () =>
+  {
+    await symlink (join (outside, "keep"), join (root, "a"));
+    await symlink (outside, join (root, "d"));
+
+    const t = make_tree ();
+
+    expect (kind_of (await t.open (fp ("a"), 1))).toBe ("link");
+    expect (kind_of (await t.open (fp ("d/new"), 1))).toBe ("link");
+    await expect_outside_kept ();
+  });
+});
+
+describe ("placing files", () =>
+{
+  test ("a staged object is placed, executable", async () =>
+  {
+    const t = make_tree ();
+    const d = digest_of ("x");
+
+    await writeFile (value_of (await t.staging (d)), "x");
+    value_of (await t.place (d, fp ("bin/iw4x"), true));
+
+    expect (await readFile (join (root, "bin/iw4x"), "utf8")).toBe ("x");
+    expect ((await stat (join (root, "bin/iw4x"))).mode & 0o777).toBe (
+      0o755);
+    expect (await readdir (join (root, ".xi/staging"))).toEqual ([]);
+  });
+
+  test ("placing replaces a file and a link, never a directory", async () =>
+  {
+    const t = make_tree ();
+    const d = digest_of ("x");
+
+    await put ("a", "old");
+    await symlink (join (outside, "keep"), join (root, "l"));
+    await mkdir (join (root, "dir"));
+
+    for (const to of ["a", "l"])
+    {
+      await writeFile (value_of (await t.staging (d)), "x");
+      value_of (await t.place (d, fp (to), false));
+      expect (await readFile (join (root, to), "utf8")).toBe ("x");
+    }
+
+    await writeFile (value_of (await t.staging (d)), "x");
+    expect (kind_of (await t.place (d, fp ("dir"), false))).toBe ("blocked");
+    await expect_outside_kept ();
+  });
+
+  test ("a copy replaces a link at its destination", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("a", "contents");
+    await symlink (join (outside, "keep"), join (root, "b"));
+
+    value_of (await t.copy (fp ("a"), fp ("b"), false));
+
+    expect (await readFile (join (root, "b"), "utf8")).toBe ("contents");
+    expect ((await lstat (join (root, "b"))).isSymbolicLink ()).toBe (false);
+    await expect_outside_kept ();
+  });
+
+  test ("a copy of nothing fails", async () =>
+  {
+    const r = await make_tree ().copy (fp ("a"), fp ("b"), false);
+
+    expect (r.kind === "failed" && r.error.kind === "io" && r.error.code)
+      .toBe ("ENOENT");
+  });
+
+  test ("a move renames, a change of case included", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("main/A.iwd", "a");
+    value_of (await t.move (fp ("main/A.iwd"), fp ("main/a.iwd")));
+    value_of (await t.move (fp ("main/a.iwd"), fp ("zone/b.iwd")));
+
+    expect (await readdir (join (root, "main"))).toEqual ([]);
+    expect (await readFile (join (root, "zone/b.iwd"), "utf8")).toBe ("a");
+  });
+
+  test ("a move from a link is refused", async () =>
+  {
+    await symlink (join (outside, "keep"), join (root, "a"));
+
+    expect (kind_of (await make_tree ().move (fp ("a"), fp ("b")))).toBe (
+      "link");
+    await expect_outside_kept ();
+  });
+});
+
+describe ("removing", () =>
+{
+  test ("a file is removed, and anything else left alone", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("a", "x");
+    await mkdir (join (root, "d"));
+    await symlink (join (outside, "keep"), join (root, "l"));
+
+    expect (value_of (await t.remove_file (fp ("a")))).toBe (true);
+    expect (value_of (await t.remove_file (fp ("a")))).toBe (false);
+    expect (value_of (await t.remove_file (fp ("d")))).toBe (false);
+    expect (value_of (await t.remove_file (fp ("l")))).toBe (false);
+    expect (value_of (await t.remove_file (fp ("x/y")))).toBe (false);
+    expect ((await readdir (root)).sort ()).toEqual (["d", "l"]);
+  });
+
+  test ("a removal through a link is refused", async () =>
+  {
+    await symlink (outside, join (root, "d"));
+
+    expect (kind_of (await make_tree ().remove_file (fp ("d/keep")))).toBe (
+      "link");
+    await expect_outside_kept ();
+  });
+
+  test ("a directory is removed only when empty", async () =>
+  {
+    const t = make_tree ();
+
+    await put ("d/a", "x");
+
+    expect (value_of (await t.remove_directory (dp ("d/")))).toBe (false);
+    value_of (await t.remove_file (fp ("d/a")));
+    expect (value_of (await t.remove_directory (dp ("d/")))).toBe (true);
+    expect (value_of (await t.remove_directory (dp ("d/")))).toBe (false);
+  });
+
+  test ("a link to a directory isn't a directory to remove", async () =>
+  {
+    await mkdir (join (outside, "empty"));
+    await symlink (join (outside, "empty"), join (root, "d"));
+
+    expect (value_of (await make_tree ().remove_directory (dp ("d/"))))
+      .toBe (false);
+    expect ((await readdir (outside)).sort ()).toEqual (["empty", "keep"]);
+  });
+});
+
+describe ("state", () =>
+{
+  test ("state files are written, read, and removed", async () =>
+  {
+    const t = make_tree ();
+
+    expect (value_of (await t.read_state ("content.json"))).toBeNull ();
+    value_of (await t.write_state ("content.json", "{}"));
+    expect (value_of (await t.read_state ("content.json"))).toBe ("{}");
+    value_of (await t.remove_state ("content.json"));
+    value_of (await t.remove_state ("content.json"));
+    expect (value_of (await t.read_state ("content.json"))).toBeNull ();
+  });
+
+  test ("a state directory that is a link is refused", async () =>
+  {
+    await symlink (outside, join (root, ".xi"));
+
+    expect (kind_of (await make_tree ().write_state ("commit.json", "{}")))
+      .toBe ("link");
+    await expect_outside_kept ();
+  });
+
+  test ("clearing the staging removes it", async () =>
+  {
+    const t = make_tree ();
+
+    await writeFile (value_of (await t.staging (digest_of ("x"))), "x");
+    value_of (await t.clear_staging ());
+
+    expect (await readdir (join (root, ".xi"))).toEqual ([]);
+  });
+});
+
+describe ("remove_all", () =>
+{
+  test ("removes the installation, and a link inside as a link", async () =>
+  {
+    await mkdir (join (root, ".xi"));
+    await put ("main/a", "x");
+    await symlink (outside, join (root, "main/l"));
+
+    value_of (await make_tree ().remove_all ());
+
+    expect (await readdir (base)).not.toContain ("root");
+    await expect_outside_kept ();
+  });
+
+  test ("a directory without .xi is refused", async () =>
+  {
+    await put ("a", "x");
+
+    expect (kind_of (await make_tree ().remove_all ())).toBe ("blocked");
+    expect (await readdir (root)).toEqual (["a"]);
+  });
+
+  test.each ([
+    {what: "the home directory", home: (): string => root},
+    {what: "an ancestor of home", home: (): string => join (root, "u")},
+  ]) ("a root that is $what is refused", async ({home}) =>
+  {
+    await mkdir (join (root, ".xi"));
+
+    expect (kind_of (await make_tree (home ()).remove_all ())).toBe (
+      "blocked");
+    expect (await readdir (root)).toEqual ([".xi"]);
+  });
+
+  test ("a root beside the home directory is removed", async () =>
+  {
+    await mkdir (join (root, ".xi"));
+
+    value_of (await make_tree (join (base, "root-home")).remove_all ());
+
+    expect (await readdir (base)).not.toContain ("root");
+  });
+});
