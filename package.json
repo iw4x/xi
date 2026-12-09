@@ -1,0 +1,74 @@
+{
+  "name": "xi",
+  "productName": "Xi",
+  "version": "0.1.0",
+  "description": "IW4x installer",
+  "license": "GPL-3.0-or-later",
+  "author": {
+    "name": "William Roy",
+    "email": "wroy@proton.me"
+  },
+  "homepage": "https://iw4x.io",
+  "private": true,
+  "main": ".webpack/main/index.cjs",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=26.14.0 <27",
+      "onFail": "error"
+    },
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.21.3 <12",
+      "onFail": "error"
+    }
+  },
+  "scripts": {
+    "start": "XI_BUILD=release electron-forge start",
+    "package": "npm run typecheck && XI_BUILD=release electron-forge package",
+    "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.shared.json && tsc -p tsconfig.tools.json",
+    "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "check:release": "npm run check && npm run package && npm run e2e"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/plugin-fuses": "8.0.1",
+    "@electron-forge/plugin-webpack": "8.0.1",
+    "@electron-forge/shared-types": "8.0.1",
+    "@electron/fuses": "2.1.3",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@stylistic/eslint-plugin": "6.1.0",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@typescript-eslint/utils": "8.75.0",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "electron": "45.7.0",
+    "esbuild-loader": "4.5.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "fast-check": "4.11.0",
+    "globals": "17.15.0",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2",
+    "webpack": "5.113.0"
+  },
+  "overrides": {
+    "sockjs": {
+      "uuid": "11.1.1",
+      "websocket-driver": "0.8.3"
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,21 @@
+# Ignore the files that are produced as part of developing Xi and that
+# can be regenerated from what is in the repository. In particular, we
+# keep package-lock.json in the repository so that npm can reconstruct
+# node_modules with the same versions of the dependencies.
+#
+/node_modules/
+
+# The intermediate output of webpack and the application packaged by
+# Electron Forge. Note that both directories can be removed without
+# losing any changes made to the source code.
+#
+/.webpack/
+/out/
+
+# The files produced by Playwright when running the end-to-end tests.
+# Some of these can be useful when investigating a test failure and
+# we may wish to preserve them for that purpose, but there is no reason
+# for them to become part of the source tree.
+#
+/test-results/
+/playwright-report/
