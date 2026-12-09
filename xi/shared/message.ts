@@ -11,6 +11,10 @@ import type {
   intent,
 } from "./intent";
 
+import type {
+  view,
+} from "./view";
+
 // The number identifying a particular generation of the view produced by
 // the machine. The idea is that when the renderer sends us an intent, we
 // need to know which view it was looking at when the intent originated.
@@ -41,6 +45,18 @@ export interface message
 {
   readonly generation: generation;
   readonly intent:     intent;
+}
+
+// What the main process publishes to the renderer: the current view and its
+// generation, which the renderer sends back with each intent from it.
+//
+// Note that the renderer doesn't decode this: it comes from the trusted
+// process, and a malformed view is a bug of the machine.
+//
+export interface presentation
+{
+  readonly generation: generation;
+  readonly view:       view;
 }
 
 // Try to decode a message received from the renderer, returning null if
