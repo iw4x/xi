@@ -1,0 +1,14 @@
+# Note that when we build the development image, we don't need anything
+# from the checkout other than the Containerfile itself. The idea here is
+# that the checkout is made available to the container at run time (see
+# the discussion in Containerfile).
+#
+# So exclude everything by default and make an exception for the
+# Containerfile. In particular, once we've run npm ci in the container,
+# there will be a potentially quite large node_modules directory in the
+# checkout which there is no reason for podman to process every time we
+# rebuild the image. This way we don't have to revisit the list of
+# exclusions as we add things to the project.
+#
+*
+!Containerfile
