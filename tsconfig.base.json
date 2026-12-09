@@ -1,0 +1,379 @@
+// The common part of the TypeScript configuration. Each part of Xi has
+// its own configuration which extends this one (see tsconfig.main.json,
+// tsconfig.renderer.json, and tsconfig.tools.json).
+//
+// The idea here is that we should be able to move a piece of code from
+// one part of Xi to another without having to change the way it is
+// written to satisfy a different set of type checking rules. Whether
+// the code actually makes sense in its new surroundings is, of course,
+// a separate matter. For example, there is little sense in making the
+// DOM declarations available when checking the main process code. So
+// we leave the specification of the environment to the derived
+// configurations.
+//
+// Note that this arrangement gets us only so far. A dependency could
+// bring in declarations for an environment which we deliberately did
+// not make available here (a dependency on a Node API in the renderer
+// being the most likely case). We need a separate mechanism for
+// restricting what can be imported from where.
+//
+{
+  "compilerOptions": {
+    // We only use tsc to check the code. By the time we get to running
+    // Xi, the TypeScript will have been translated to JavaScript by
+    // esbuild as part of the webpack build. Something similar happens
+    // when running the tests with Vitest.
+    //
+    // So there is nothing we could usefully do with the JavaScript
+    // produced by tsc. Suppress its generation here, including in any
+    // configurations derived from this one.
+    //
+    "noEmit": true,
+
+    // What version of JavaScript can we assume in the code that we
+    // write? Electron 45 comes with Chromium 156 (V8 15.6), which is
+    // sufficiently recent for us to settle on ES2025 for now.
+    //
+    // Note that the version of Node with which we build Xi has little
+    // bearing on this decision. Once packaged, Xi runs with the version
+    // of Node that comes with Electron. It would be quite easy to make
+    // use of something available in the former only to discover that
+    // it is missing in the latter.
+    //
+    // There is one thing from beyond ES2025 that we would like to use,
+    // namely explicit resource management (using declarations). V8
+    // already implements it so all we are missing here are the library
+    // declarations (Symbol.dispose, etc.). We can get these without
+    // making the rest of the ESNext library available to the code.
+    //
+    // Note that there are two sides to this arrangement. The target
+    // used by esbuild determines what JavaScript we actually end up
+    // running. The library specified here determines what facilities
+    // the type checker lets us assume are present in the runtime.
+    // Neither setting makes a missing runtime facility available.
+    //
+    // @@ Revisit the target and the need for esnext.disposable when
+    //    upgrading Electron. See the corresponding esbuild target.
+    //
+    "target": "es2025",
+    "lib": ["es2025", "esnext.disposable"],
+
+    // Start with no automatically included type declaration packages
+    // and let the derived configurations specify the ones they need.
+    //
+    // Consider what happens if we install a development tool which
+    // depends on @types/node. With automatic inclusion of declaration
+    // packages we could end up with Node globals available in code
+    // that has nothing to do with this tool. In the renderer this
+    // could result in perfectly valid TypeScript which fails as soon
+    // as we try to run it.
+    //
+    // Note that we can still get the declarations of a package by
+    // importing one of its modules. What we are concerned with here
+    // is the declarations that become available without us having
+    // made any reference to the package in the code.
+    //
+    "types": [],
+
+    // Have the type checker resolve modules according to approximately
+    // the same rules as the machinery that will eventually load or
+    // bundle them.
+    //
+    // For example, when we import "./session", webpack can figure out
+    // which file we are referring to without us having to spell out
+    // its extension. A native Node ES module would have somewhat
+    // different ideas about the validity of such an import.
+    //
+    // Since tsc doesn't produce JavaScript for us, we preserve the
+    // module syntax for the purposes of type checking and leave the
+    // choice of the actual output format to the build.
+    //
+    // Note that we are making an assumption here about how the code
+    // covered by this configuration is executed. If we start writing
+    // TypeScript that is loaded directly by Node, we will probably
+    // want to override these options for that code. Otherwise, the
+    // type checker could be quite happy with a module which Node
+    // subsequently refuses to load.
+    //
+    "module": "preserve",
+    "moduleResolution": "bundler",
+
+    // Normally the presence of an import or export declaration is one
+    // of the things that determines whether a TypeScript file is a
+    // module. This can lead to some rather surprising results when
+    // changing code in a file which happens to have neither.
+    //
+    // For example, removing the last import from an implementation
+    // file could cause its declarations to become visible in other
+    // such files. Or we could get a duplicate declaration error for
+    // two functions that were intended to be local to their respective
+    // files.
+    //
+    // There is no use for this behavior in Xi that we know of. Treat
+    // every implementation file as having its own module scope.
+    //
+    "moduleDetection": "force",
+
+    // There is a complication arising from the way we compile
+    // TypeScript (see noEmit above). The type checker has the entire
+    // program at its disposal. When esbuild translates a file to
+    // JavaScript, it has to be able to work out what to do largely
+    // from the contents of that file.
+    //
+    // It follows that there are things we could write which make
+    // perfect sense to tsc but which esbuild has insufficient
+    // information to translate correctly. We would like to find out
+    // about such cases as part of the normal type check.
+    //
+    // Note that verbatimModuleSyntax below implies isolatedModules.
+    // We keep it explicit since the ability to compile a file in
+    // isolation is a property we depend on independently of how we
+    // choose to write our imports.
+    //
+    "isolatedModules": true,
+
+    // Consider an import of a name which happens to refer to an
+    // interface declared in another file. There is no corresponding
+    // JavaScript declaration for the interface, so the import of
+    // this name must disappear when translating the file.
+    //
+    // How is a compiler working on this file in isolation supposed
+    // to know that? We can make this apparent from the import itself
+    // by marking the name with the type modifier. Require that we do
+    // so and retain imports which have no such modifier.
+    //
+    // There is a somewhat subtle distinction between putting type
+    // before the import declaration and putting it before each of
+    // the names in the declaration. In the latter case, if all the
+    // names happen to be types, we may still end up with an empty
+    // import in the resulting JavaScript. Loading the module could
+    // have side effects.
+    //
+    // So if all we need from a module are its types, use import type
+    // for the entire declaration.
+    //
+    "verbatimModuleSyntax": true,
+
+    // Restrict ourselves to the subset of TypeScript whose
+    // TypeScript-specific syntax can be removed from the program
+    // without having to invent JavaScript in its place.
+    //
+    // Take a TypeScript enum, for example. What appears to be a type
+    // declaration actually requires the compiler to generate a
+    // JavaScript object with a particular representation. Something
+    // similar happens with parameter properties in a constructor.
+    //
+    // In both cases we have a fairly straightforward way of expressing
+    // the same thing in ordinary JavaScript. There is little reason
+    // for us to depend on the TypeScript compiler's implementation of
+    // these constructs, especially given the way we compile the code.
+    //
+    "erasableSyntaxOnly": true,
+
+    // An import which doesn't introduce any names into the current
+    // module is normally there to cause some code in another module
+    // to be executed.
+    //
+    // Curiously, historically tsc would accept such an import even
+    // if it couldn't find the module in question. So something as
+    // mundane as a typo in the name of the module would go unnoticed
+    // until we tried to bundle the code.
+    //
+    // Have the type checker diagnose this as it would any other
+    // unresolved import.
+    //
+    // Note that webpack can make sense of some imports which tsc
+    // cannot (an import of a CSS file, for example). We will need to
+    // provide declarations for such imports as appropriate. A
+    // wildcard declaration for an entire class of files will, of
+    // course, leave checking their existence to the build.
+    //
+    "noUncheckedSideEffectImports": true,
+
+    // Enable the strict set of type checking rules. If we get a
+    // diagnostic as a result of one of these checks, we should
+    // normally deal with it at the point where it occurs.
+    //
+    // Note that strict is a particular set of checks and there are
+    // quite a few checks outside of this set which we find useful
+    // (see below).
+    //
+    "strict": true,
+
+    // Consider an object with a property of type T which is marked
+    // as optional. In JavaScript there are two ways in which we
+    // could end up without a value of type T for this property.
+    // The property could be missing from the object or it could be
+    // present with the value undefined.
+    //
+    // The distinction matters to code which tests for the presence
+    // of a property (using the in operator, for example). It could
+    // matter when copying properties from one object to another:
+    // a missing property leaves the corresponding property in the
+    // destination alone, whereas an explicitly undefined one can
+    // overwrite its value.
+    //
+    // We would like the type of the object to describe which of
+    // these states the code consuming it is expected to handle.
+    // If undefined is a permissible value for the property, include
+    // it in the type of the property.
+    //
+    "exactOptionalPropertyTypes": true,
+
+    // The type of an array tells us the type of its elements but
+    // ordinarily says nothing about how many of them there are.
+    // Similarly, an object with a string index signature needn't
+    // have a value corresponding to the particular string with
+    // which we happen to be indexing it.
+    //
+    // Without this check we could get a value whose type suggests
+    // that it is safe to use when what we actually got at runtime
+    // was undefined. The code that performed the lookup is normally
+    // in the best position to know what to do if this happens.
+    //
+    // So include undefined in the type of such an access and deal
+    // with the possibility of a missing value where we still have
+    // the context necessary to do something sensible about it.
+    //
+    "noUncheckedIndexedAccess": true,
+
+    // There is a potential problem with objects whose types have
+    // both explicitly declared properties and an index signature.
+    //
+    // Suppose we misspell the name of one of the explicitly declared
+    // properties. As far as the type checker is concerned, we could
+    // simply be referring to another property covered by the index
+    // signature. Depending on its type, we may get no diagnostic at
+    // all.
+    //
+    // Require that we use the subscript notation when referring to
+    // properties which are known only through an index signature.
+    // This way a property access written using the dot notation
+    // continues to refer to a property we have actually declared.
+    //
+    "noPropertyAccessFromIndexSignature": true,
+
+    // If a member of a derived class is meant to override a member
+    // of its base, we would like the compiler to know that this
+    // relationship is intentional.
+    //
+    // Consider renaming a function in the base class and overlooking
+    // its counterpart in one of the derived classes. We could end
+    // up with a perfectly valid class hierarchy in which a function
+    // that was supposed to be called is no longer called.
+    //
+    // Marking the member with override gives the compiler enough
+    // information to diagnose this situation for us.
+    //
+    "noImplicitOverride": true,
+
+    // If some paths through a function return a value, chances are
+    // we meant to return a value from the remaining paths as well
+    // (barring those which don't return at all).
+    //
+    // This is particularly easy to overlook in a function whose
+    // return type is inferred. The type checker can accommodate a
+    // missing return by including undefined in the inferred type,
+    // leaving the callers to deal with a case that we may never
+    // have intended to be possible.
+    //
+    // Diagnose the missing return in the function itself. If we
+    // really do mean to return undefined in one of the cases, we
+    // can make that apparent in the implementation.
+    //
+    "noImplicitReturns": true,
+
+    // There is little use in Xi for executing the body of one case
+    // in a switch statement and then proceeding to execute the body
+    // of the following case. More often than not, this is the result
+    // of forgetting a break when adding a new case.
+    //
+    // Note that we can still have several case labels preceding the
+    // same body, which is normally all we need in this respect.
+    //
+    "noFallthroughCasesInSwitch": true,
+
+    // If we have some code which cannot possibly be executed, then
+    // presumably either the code in question is no longer necessary
+    // or something is wrong with the control flow leading up to it.
+    //
+    // This is quite easy to introduce when rearranging the error
+    // handling in a function, for example. We add an early return
+    // and forget that there is still some code further down which
+    // was meant to handle the same case.
+    //
+    // Have the compiler diagnose such code.
+    //
+    // Note that this check is concerned with reachability as
+    // established from the syntax of the program. The compiler may
+    // know from the types involved that a particular condition can
+    // never be true without considering its body unreachable for
+    // the purposes of this check.
+    //
+    "allowUnreachableCode": false,
+
+    // Diagnose unused local declarations. These tend to accumulate
+    // when changing an implementation in several iterations. We
+    // may, for example, still have a local variable whose value was
+    // needed by a previous version of the code but which serves no
+    // purpose in the current one.
+    //
+    // Apart from the unnecessary code, there is a more interesting
+    // case where we introduce a variable and then inadvertently
+    // continue using another one. An unused declaration diagnostic
+    // may be the only indication that something is amiss.
+    //
+    "noUnusedLocals": true,
+
+    // Much the same applies to function parameters. An unused
+    // parameter could be an indication that an interface no longer
+    // accurately describes what the function needs from its caller.
+    //
+    // There are, of course, cases where we have little say in what
+    // parameters a function has (a callback whose signature is
+    // dictated by a library, for example). Note that tsc exempts
+    // parameters whose names start with an underscore from this
+    // check. Use this convention where we deliberately retain an
+    // unused parameter.
+    //
+    "noUnusedParameters": true,
+
+    // We build Xi on filesystems with different ideas about whether
+    // two file names differing only in case refer to the same file.
+    //
+    // As a result, an incorrectly spelled import could go unnoticed
+    // for quite some time if the code in question is normally built
+    // on Windows. We would then get an unresolved module when
+    // someone tries to build the same code on Linux.
+    //
+    // Have the compiler check that the spelling agrees with the
+    // file name on disk irrespective of what the filesystem happens
+    // to permit.
+    //
+    "forceConsistentCasingInFileNames": true,
+
+    // There is a somewhat unfortunate situation at the moment in
+    // that we have two implementations of the TypeScript type
+    // checker involved in checking Xi. We use TypeScript 7 directly
+    // and TypeScript 6 indirectly through typescript-eslint.
+    //
+    // One of the changes made in TypeScript 7 is the way in which
+    // certain types are ordered internally (the constituents of a
+    // union, for example). This can affect the diagnostics we get
+    // from the two implementations and, in some cases, the result
+    // of type checking itself.
+    //
+    // TypeScript 6 has an option which makes it use the ordering
+    // introduced in TypeScript 7. The idea here is to minimize the
+    // differences between the two type checkers for as long as we
+    // have to use both of them.
+    //
+    // Note that this doesn't make their behavior identical and
+    // comes at some cost to the performance of TypeScript 6.
+    //
+    // @@ Drop this option once typescript-eslint no longer uses the
+    //    TypeScript 6 type checker.
+    //
+    "stableTypeOrdering": true
+  }
+}

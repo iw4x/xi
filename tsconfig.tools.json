@@ -1,0 +1,71 @@
+// The configuration for the code that we run in the course of developing
+// Xi. The version of Node we are concerned with here is the one installed
+// in the development image (see Containerfile).
+//
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // One might wonder why we need the DOM declarations here seeing that
+    // the tests themselves run in Node. In the case of the end-to-end
+    // tests, some of the code we write as part of a test is executed in
+    // the renderer (for example, a function passed to page.evaluate()).
+    // As far as TypeScript is concerned, this code is part of the test
+    // file and so we need the declarations for the browser APIs when
+    // checking it.
+    //
+    // Note that TypeScript has no knowledge of where a particular
+    // function will be executed in this case. As a result, we could
+    // inadvertently use a Node API in a function that is to be executed
+    // in the renderer or use a browser API in the rest of the test
+    // without getting a type error. For now we are willing to live with
+    // this limitation.
+    //
+    "lib": ["es2025", "esnext.disposable", "dom"],
+
+    // Make the Node declarations available explicitly, as we do in
+    // tsconfig.main.json.
+    //
+    // Note that we use the same version of @types/node for both
+    // configurations (see package.json), even though the version of
+    // Node in the development image is newer than the one that comes
+    // with Electron. For now there seems to be little reason to maintain
+    // two versions of the declarations just so that we can use newer
+    // Node APIs in the development tools.
+    //
+    "types": ["node"],
+
+    // Some of the declarations that come with the development tools
+    // fail to type check with this configuration. In particular,
+    // @electron/osx-sign imports debug for which we have no declarations
+    // and listr2 refers to InspectColor in node:util which is not present
+    // in the version of @types/node we are using (24).
+    //
+    // For now we work around this by suppressing the checking of
+    // declaration files in this configuration. Note that this applies
+    // to all the declaration files, including those for Node itself.
+    // We still type check the code that makes use of these declarations,
+    // to the extent that the declarations themselves are usable.
+    //
+    // @@ Revisit this as we upgrade the dependencies in question.
+    //
+    "skipLibCheck": true,
+
+    // The ESLint configuration and its local rules are loaded by Node,
+    // which strips the types but doesn't resolve a module without its
+    // extension. So they import each other with .mts, which TypeScript
+    // only accepts when it doesn't emit (the base configuration says
+    // it doesn't).
+    //
+    "allowImportingTsExtensions": true
+  },
+
+  // The configuration files for the development tools reside in the
+  // root of the source tree. The tests reside under tests/.
+  //
+  // Note that if a test imports a file from xi/, that file will be
+  // checked as part of this configuration as well. We still rely on
+  // the respective application configurations to check that the code
+  // can be used in the environment in which it normally runs.
+  //
+  "include": ["*.ts", "*.mts", "eslint/**/*.mts", "tests/**/*.ts"]
+}

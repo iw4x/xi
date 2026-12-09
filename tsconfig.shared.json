@@ -1,0 +1,57 @@
+// The configuration for checking the code in xi/shared. This code is
+// used by both the main process and the renderer and the idea is that
+// we should be able to use it in either without making any special
+// arrangements for the environment in which it happens to run.
+//
+// One might wonder why we need a separate configuration for this code
+// seeing that it is already checked as part of tsconfig.main.json and
+// tsconfig.renderer.json. In fact, this would have been sufficient if
+// the two environments didn't have any facilities in common other than
+// those provided by the JavaScript language itself. But there are quite
+// a few facilities that are available in both (setTimeout(), console,
+// etc.) and a use of one of them in the shared code would go unnoticed
+// by either check.
+//
+// Say, for example, some piece of shared code needs to arrange for
+// something to happen after a certain amount of time. The expectation
+// is that the code using it arranges for this to happen via an
+// interface defined by the shared code. This way the shared code can be
+// checked and potentially used in an environment where there is no
+// notion of a timer (or where we want to control the passage of time
+// ourselves, as we might in a test).
+//
+// As it happens, tsconfig.base.json already describes the environment
+// that we want here. It makes available the declarations for the
+// ECMAScript standard library and suppresses the automatic inclusion of
+// declaration packages. So there is nothing for us to override in
+// compilerOptions.
+//
+// Note that suppressing the automatic inclusion of declaration packages
+// doesn't prevent them from being brought in as a result of resolving
+// an import. If, for example, a package that we use somewhere in
+// xi/shared references @types/node from its declarations, then the Node
+// globals could become available to all the code checked by this
+// configuration, including the code that has nothing to do with the
+// package in question.
+//
+// @@ We may eventually want to check that none of the declarations
+//    specific to a host environment have made their way into the
+//    TypeScript program constructed for this configuration. For now we
+//    have to be mindful of this when introducing dependencies into
+//    xi/shared.
+//
+{
+  "extends": "./tsconfig.base.json",
+
+  // Note that this only specifies the files with which TypeScript starts
+  // constructing the program. If a file in xi/shared imports something
+  // from xi/main, for example, then the imported file will become part
+  // of the program regardless of whether it matches this pattern.
+  //
+  // As far as TypeScript is concerned, there is nothing inherently wrong
+  // with such an import and it may well be able to type check the resulting
+  // program. It is the ESLint configuration that is responsible for
+  // preventing such a dependency from being introduced in the first place.
+  //
+  "include": ["xi/shared/**/*.ts"]
+}

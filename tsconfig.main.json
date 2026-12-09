@@ -1,0 +1,72 @@
+// The TypeScript configuration for the main process. The entry point
+// for this part of Xi is xi/main.ts, where we construct the application
+// and arrange for it to run in Electron's main process.
+//
+// One somewhat subtle aspect of the main process is that the version
+// of Node with which we build Xi has little to do with the version
+// against which this code should be type checked. Once packaged, Xi
+// runs on the version of Node that comes with Electron (24.23.0 as of
+// Electron 45.7.0). This is why we use version 24 of @types/node in
+// package.json, even though the development image comes with Node 26.
+//
+// Note that we will need to revisit the version of @types/node when
+// upgrading Electron to a version that comes with a new major version
+// of Node.
+//
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // The only @types package that we want TypeScript to bring into
+    // scope automatically here is @types/node.
+    //
+    // If we leave this unspecified, then TypeScript will pick up any
+    // visible @types packages in node_modules. Some of these may have
+    // been installed as dependencies of the tools we use to develop Xi
+    // and may describe facilities that are unavailable to the main
+    // process. We would prefer that adding such a tool had no effect
+    // on what TypeScript accepts in this part of the code.
+    //
+    // Note that this only gets us so far: a declaration file that we
+    // end up including as a result of an import may itself reference
+    // another @types package, in which case its declarations can still
+    // become available here.
+    //
+    "types": ["node"],
+
+    // Electron provides a single declaration file (electron.d.ts) for
+    // use in both the main process and the renderer. Some of the
+    // declarations in this file refer to types provided by the DOM
+    // library which we deliberately leave out of this configuration.
+    //
+    // For now, the best we can do is suppress the checking of declaration
+    // files. Note that this applies to all the declaration files that
+    // make it into the main process configuration, including any we
+    // might provide ourselves.
+    //
+    // @@ Revisit this when upgrading Electron. Ideally, we should be
+    //    able to use its main process declarations without having to
+    //    make the DOM declarations available.
+    //
+    "skipLibCheck": true
+  },
+
+  // Include all the files that make up the main process, including
+  // those that aren't (perhaps temporarily) reachable from xi/main.ts.
+  // Otherwise, for example, we could end up with a half-finished
+  // implementation that passes the type check simply by virtue of
+  // nothing using it yet.
+  //
+  // The inclusion of xi/shared is intentional. The assumption we make
+  // about the code in this directory is that it can be used from either
+  // of the two processes. So we type check it twice, here in the context
+  // of the main process and in tsconfig.renderer.json in the context
+  // of the renderer process.
+  //
+  // @@ Strictly speaking, what we probably want for xi/shared is a
+  //    separate configuration that describes only the facilities we
+  //    can rely on being available in both processes. For now, checking
+  //    the code in both environments seems sufficient, provided we
+  //    exercise some care with what we import there.
+  //
+  "include": ["xi/xi.ts", "xi/main/**/*.ts", "xi/shared/**/*.ts"]
+}

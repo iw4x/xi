@@ -1,0 +1,105 @@
+// The configuration for the renderer process. The code in question runs
+// in a sandboxed Chromium page and, as far as most of this code is
+// concerned, it should make little difference that the page happens to
+// be hosted by Electron.
+//
+// In particular, if we need to do something that requires access to the
+// filesystem, then we have to arrange for the main process to do it on
+// our behalf. What the renderer can ask the main process to do is
+// defined by the interface exposed by the preload script. The idea here
+// is to have the TypeScript configuration reflect this arrangement as
+// closely as we can.
+//
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // We need the declarations for the JavaScript standard library
+    // together with those for the APIs available to us in a browser.
+    // In particular, the latter give us the types with which we work
+    // when manipulating the document from the renderer.
+    //
+    // Note that prior to TypeScript 6.0 we would have had to specify
+    // dom.iterable separately to be able to, for example, iterate over
+    // a NodeList with a for-of loop. These declarations are now part
+    // of dom itself.
+    //
+    // As for esnext.disposable, we need the declarations for explicit
+    // resource management. Note that some of the code that makes use
+    // of this facility may reside in xi/shared, in which case we need
+    // these declarations in every configuration under which we check
+    // that code.
+    //
+    // Note that specifying a library here amounts to telling TypeScript
+    // that the corresponding facilities will be available at runtime.
+    // It is up to us to make sure this is actually the case with the
+    // version of Chromium that comes with Electron.
+    //
+    "lib": ["es2025", "esnext.disposable", "dom"],
+
+    // We have @types/node installed in node_modules for the benefit of
+    // the main process and the development tools. We don't want its
+    // global declarations to be brought into the renderer program by
+    // virtue of the package being installed. Otherwise, something like
+    // an inadvertent use of process.env could pass the type check and
+    // only fail when we get around to running the code.
+    //
+    // An empty types array is already the default as of TypeScript 6.0,
+    // but let's specify it explicitly here since this is a property of
+    // the environment in which the renderer runs that we would like
+    // to preserve.
+    //
+    // Note that this gets us only so far. For example, if we import a
+    // package whose declarations reference @types/node, then we may
+    // end up with the Node global declarations in the renderer program
+    // anyway. There is nothing in this option that prevents us from
+    // importing such a package in the first place.
+    //
+    // @@ We should probably arrange to diagnose dependencies on Node
+    //    and the main process code at the import level. For now this
+    //    is something we have to watch out for when reviewing changes
+    //    to the renderer.
+    //
+    "types": [],
+
+    // We use the automatic JSX runtime, which means that a file can
+    // contain JSX expressions without having to import React for their
+    // sake. The necessary imports from react/jsx-runtime are supplied
+    // by the JSX transformation.
+    //
+    // Recall that we only use tsc to type check the code. In particular,
+    // specifying this option here doesn't arrange for the actual JSX
+    // transformation to be performed this way. The corresponding
+    // configuration of the loader used by webpack must agree with
+    // what we specify here.
+    //
+    "jsx": "react-jsx"
+  },
+
+  // In addition to the renderer proper, check everything in xi/shared
+  // under this configuration. We do much the same thing in the main
+  // process configuration.
+  //
+  // The reason for including the shared code explicitly is that we
+  // would like to know if a piece of it has acquired a dependency on
+  // something specific to one of the environments, regardless of
+  // whether that piece of code happens to be used by both processes
+  // at the moment.
+  //
+  // For example, suppose we have a function in xi/shared that is
+  // currently only called by the main process and someone makes use
+  // of a Node API in its implementation. If we relied on imports from
+  // the renderer to bring the shared code into this program, then we
+  // might not find out about the problem until we needed to call this
+  // function from the renderer.
+  //
+  // Note that these patterns only establish the initial set of files
+  // that make up the program. If one of these files imports something
+  // from outside this set (say, from xi/main), TypeScript will normally
+  // bring the imported file into the program as well.
+  //
+  "include": [
+    "xi/renderer/**/*.ts",
+    "xi/renderer/**/*.tsx",
+    "xi/shared/**/*.ts"
+  ]
+}
