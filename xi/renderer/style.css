@@ -962,8 +962,18 @@ input[type="text"], input[type="password"], input:not([type])
   flex: 1;
 }
 
+/* The select and its list are Chromium's customizable select, which the
+   page draws: Chromium's own list ignores the page's colours. */
+
+select, ::picker(select)
+{
+  appearance: base-select;
+}
+
 select
 {
+  display: flex;
+  align-items: center;
   min-width: 220px;
   height: 40px;
   padding: 0 12px;
@@ -973,6 +983,50 @@ select
   color: var(--text);
   font: 14px var(--font);
   cursor: pointer;
+}
+
+select::picker-icon
+{
+  margin-left: auto;
+  color: var(--muted);
+}
+
+::picker(select)
+{
+  margin-top: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+option
+{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font: 14px var(--font);
+  cursor: pointer;
+}
+
+option:hover, option:focus-visible
+{
+  outline: none;
+  background: color-mix(in srgb, var(--card), currentColor 10%);
+}
+
+option:checked
+{
+  font-weight: 600;
+}
+
+option::checkmark
+{
+  color: var(--select);
 }
 
 .check
