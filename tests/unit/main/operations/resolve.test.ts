@@ -373,6 +373,19 @@ describe ("failures", () =>
                                       !r.endsWith ("aborted"))).toEqual ([]);
   });
 
+  // The others are aborted when one fails, and theirs come back as
+  // cancellations, which must not stand for the failure (the order of the
+  // results is the components', not the order they settled in).
+  //
+  test ("a later component's failure isn't a cancellation", async () =>
+  {
+    const cs   = components_of ("linux");
+    const last = cs[cs.length - 1];
+    const f    = make_cdn ({}, cs, `history ${String (last)}`);
+
+    expect (await resolve (f)).toEqual ({code: "XI-4003", class: "other"});
+  });
+
   test ("an abort is a cancellation", async () =>
   {
     const c = new AbortController ();

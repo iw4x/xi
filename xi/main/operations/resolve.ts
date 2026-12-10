@@ -205,12 +205,21 @@ make_resolve (
     if (sig.aborted)
       return {kind: "cancelled"};
 
+    // A failure aborts the others, which then come back cancelled, in the
+    // components' order and not the order they settled in. So the failure
+    // is what this ends with, wherever it is among them.
+    //
+    const f = rs.find ((r) => r.kind === "failed");
+
+    if (f !== undefined)
+      return f;
+
     const ps: picked[] = [];
 
     for (const r of rs)
     {
       if (r.kind !== "picked")
-        return r.kind === "failed" ? r : {kind: "cancelled"};
+        return {kind: "cancelled"};
 
       ps.push (r);
     }
