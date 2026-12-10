@@ -71,12 +71,21 @@ classify_tree (e: tree_error): failure
 }
 
 // Return the failure of a call through a Steam session: Steam refused
-// with its EResult, and otherwise it couldn't be reached.
+// with its EResult, a depot chunk kept failing its check, and otherwise
+// Steam couldn't be reached.
 //
 export function
 classify_steam (e: steam_error): failure
 {
-  return e.kind === "eresult"
-    ? {code: `XI-1${String (e.eresult).padStart (3, "0")}`, class: "other"}
-    : {code: "XI-2000", class: "network"};
+  switch (e.kind)
+  {
+    case "eresult":
+      return {code:  `XI-1${String (e.eresult).padStart (3, "0")}`,
+              class: "other"};
+    case "corrupt":
+      return {code: "XI-2002", class: "other"};
+    case "timeout":
+    case "other":
+      return {code: "XI-2000", class: "network"};
+  }
 }

@@ -6,6 +6,7 @@ import {
 import {
   classify_cdn,
   classify_error,
+  classify_steam,
   classify_tree,
 } from "../../../../xi/main/operations/classify";
 
@@ -57,4 +58,15 @@ test ("tree errors", () =>
   expect (classify_tree ({kind: "io", code: "EBUSY",
                           cause: errno ("EBUSY")})).toEqual (
     {code: "XI-3003", class: "in_use"});
+});
+
+test ("Steam errors", () =>
+{
+  expect (classify_steam ({kind: "eresult", eresult: 43})).toEqual (
+    {code: "XI-1043", class: "other"});
+  expect (classify_steam ({kind: "corrupt"}).code).toBe ("XI-2002");
+  expect (classify_steam ({kind: "timeout"})).toEqual (
+    {code: "XI-2000", class: "network"});
+  expect (classify_steam ({kind: "other", cause: null}).code).toBe (
+    "XI-2000");
 });

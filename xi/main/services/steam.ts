@@ -35,7 +35,8 @@ import type {
 // The part of a SteamUser we use, in our names, which the composition root
 // maps onto steam-user's (logOn() with accountName and password, and with
 // refreshToken; logOff(); ownsApp(); ownsDepot(); getProductInfo() with
-// access tokens, each app's appinfo by its id; the events of the same
+// access tokens, each app's appinfo by its id; getManifest() on the public
+// branch, its manifest; downloadChunk(), its chunk; the events of the same
 // names). steam-user has no types, so that is also where its objects get
 // theirs.
 //
@@ -63,6 +64,8 @@ export interface steam_client
   owns_app (id: number): boolean;
   owns_depot (id: number): boolean;
   app_info (apps: readonly number[]): Promise<ReadonlyMap<number, unknown>>;
+  manifest (app: number, depot: number, gid: string): Promise<unknown>;
+  chunk (app: number, depot: number, sha: string): Promise<Uint8Array>;
 }
 
 // The client of a session while its SteamUser is being made.
@@ -73,6 +76,8 @@ const no_client: steam_client = {
   owns_app:   () => false,
   owns_depot: () => false,
   app_info:   () => Promise.reject (new Error ("no client")),
+  manifest:   () => Promise.reject (new Error ("no client")),
+  chunk:      () => Promise.reject (new Error ("no client")),
 };
 
 // The options of the SteamUser we create, in our names (dataDirectory,
@@ -107,15 +112,21 @@ export interface steam_deps
 //
 const timeout_ms = 45_000;
 
-// Return the error as what a call through a session ends with.
+// Return the error as what a call through a session ends with. A chunk
+// that fails its SHA-1 check after decryption is an Error of its own
+// message (see downloadChunk() in steam-user's components/cdn.js).
 //
 export function
 steam_error_of (e: unknown): steam_error
 {
-  return typeof e === "object" && e !== null && "eresult" in e &&
-         typeof e.eresult === "number"
-    ? {kind: "eresult", eresult: e.eresult}
-    : {kind: "other", cause: e};
+  if (typeof e === "object" && e !== null && "eresult" in e &&
+      typeof e.eresult === "number")
+    return {kind: "eresult", eresult: e.eresult};
+
+  if (e instanceof Error && e.message === "Checksum mismatch")
+    return {kind: "corrupt"};
+
+  return {kind: "other", cause: e};
 }
 
 // The EResults that a user can do something about.
@@ -342,6 +353,32 @@ export class steam_sessions implements steam
     const s = this.#session (ss);
 
     return this.#bounded (s.client.app_info (apps), sig);
+  }
+
+  manifest (
+    ss:    session_id,
+    app:   number,
+    depot: number,
+    gid:   string,
+    sig:   AbortSignal
+  ): Promise<steam_result<unknown>>
+  {
+    const s = this.#session (ss);
+
+    return this.#bounded (s.client.manifest (app, depot, gid), sig);
+  }
+
+  chunk (
+    ss:    session_id,
+    app:   number,
+    depot: number,
+    sha:   string,
+    sig:   AbortSignal
+  ): Promise<steam_result<Uint8Array>>
+  {
+    const s = this.#session (ss);
+
+    return this.#bounded (s.client.chunk (app, depot, sha), sig);
   }
 
   current (ss: session_id): steam_credentials | null

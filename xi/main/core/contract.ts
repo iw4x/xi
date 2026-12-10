@@ -509,10 +509,12 @@ export type steam_sign_in =
      readonly token:   secret};
 
 // What a call through a session ends with: its value, Steam's error (an
-// EResult, and anything else it throws), a timeout, and a cancellation.
+// EResult, a depot chunk that fails its check, and anything else it
+// throws), a timeout, and a cancellation.
 //
 export type steam_error =
   | {readonly kind: "timeout"}
+  | {readonly kind: "corrupt"}
   | {readonly kind: "eresult"; readonly eresult: number}
   | {readonly kind: "other"; readonly cause: unknown};
 
@@ -577,6 +579,27 @@ export interface steam
     apps: readonly number[],
     sig:  AbortSignal
   ): Promise<steam_result<ReadonlyMap<number, unknown>>>;
+
+  // Return the depot's manifest on the public branch, as steam-user parses
+  // it, its file names decrypted.
+  //
+  manifest (
+    ss:    session_id,
+    app:   number,
+    depot: number,
+    gid:   string,
+    sig:   AbortSignal
+  ): Promise<steam_result<unknown>>;
+
+  // Return the depot's chunk, decrypted, decompressed and checked.
+  //
+  chunk (
+    ss:    session_id,
+    app:   number,
+    depot: number,
+    sha:   string,
+    sig:   AbortSignal
+  ): Promise<steam_result<Uint8Array>>;
 
   // End the session, if there is one.
   //

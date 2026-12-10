@@ -124,6 +124,12 @@ make_fake (): fake
             r.app_infos.push ([...apps]);
             return info.promise;
           },
+          manifest: (app, depot, gid): Promise<unknown> =>
+            Promise.resolve ({app, depot, gid}),
+          chunk: (_app, depot, sha): Promise<Uint8Array> =>
+            sha === "bad"
+              ? Promise.reject (new Error ("Checksum mismatch"))
+              : Promise.resolve (Buffer.from (`${String (depot)}:${sha}`)),
         };
       },
     }),
@@ -447,6 +453,28 @@ describe ("calls through a session", () =>
     expect (await f.sessions.ownership (ss, a.signal))
       .toEqual ({kind: "cancelled"});
     expect (client_of (f).logged_off).toBe (false);
+  });
+
+  test ("a manifest and a chunk through the session", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    expect (await f.sessions.manifest (ss, 10190, 10183, "83", sig)).toEqual (
+      {kind: "done", value: {app: 10190, depot: 10183, gid: "83"}});
+
+    const c = await f.sessions.chunk (ss, 10190, 10183, "ab", sig);
+    expect (c.kind === "done" ? Buffer.from (c.value).toString () : "")
+      .toBe ("10183:ab");
+  });
+
+  test ("a chunk that fails its check is corrupt", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    expect (await f.sessions.chunk (ss, 10190, 10183, "bad", sig)).toEqual (
+      {kind: "failed", error: {kind: "corrupt"}});
   });
 
   test ("a session that isn't there is a contract violation", () =>
