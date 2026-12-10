@@ -268,11 +268,22 @@ format (j: ReadonlyMap<number, depot_done>): string
   // arrays. Make a copy in that representation here, leaving the live
   // journal alone (which the download may still be adding to).
   //
+  // Note that the chunks of a file may be downloaded in any order
+  // and this will be reflected in the iteration order of the set.
+  // For the purposes of the on-disk journal, it seems more natural
+  // to have the chunk numbers in ascending order. This way two
+  // downloads that have made the same progress on a file will end
+  // up with the same representation of that progress irrespective
+  // of the order in which the chunks happened to arrive.
+  //
   const ds: depot_progress[] = [...j].map (([depot, d]) => ({
     depot,
     gid:      d.gid,
     finished: [...d.finished].map (([path, size]) => ({path, size})),
-    partial:  [...d.partial].map (([path, cs]) => ({path, chunks: [...cs]})),
+    partial:  [...d.partial].map (([path, cs]) => ({
+      path,
+      chunks: [...cs].toSorted ((a, b) => a - b),
+    })),
   }));
 
   return format_depot_journal (ds);

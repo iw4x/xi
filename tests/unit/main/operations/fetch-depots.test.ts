@@ -402,6 +402,24 @@ describe ("failures", () =>
     }]});
   });
 
+  test ("the journal lists a file's chunks in order", async () =>
+  {
+    await mkdir (join (root, ".xi"), {recursive: true});
+    await writeFile (join (root, ".xi/journal.json"), JSON.stringify ({
+      version: 1,
+      depots:  [{depot, gid, finished: [],
+                 partial: [{path: "main/a.iwd", chunks: [1, 0]}]}],
+    }));
+
+    const f = make_fake ({cc: [{kind: "eresult", eresult: 15}]});
+
+    await fetch (f, await prepare (f));
+
+    expect (await journal ()).toMatchObject ({depots: [{
+      partial: [{path: "main/a.iwd", chunks: [0, 1]}],
+    }]});
+  });
+
   test ("the journal has what finished", async () =>
   {
     const f = make_fake ({dddd: [{kind: "eresult", eresult: 15}]});
