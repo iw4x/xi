@@ -7,6 +7,9 @@ import {
 } from "node:module";
 
 import {
+  basename,
+  dirname,
+  join,
   resolve,
 } from "node:path";
 
@@ -118,12 +121,136 @@ class steam_key_plugin implements WebpackPluginInstance
   }
 }
 
+// Velopack comes with a native module for each of the platforms it supports
+// (see lib/native/ in the installed package). Which of these modules gets
+// loaded is decided at runtime by lib/load.js.
+//
+// This presents a bit of a problem for us since webpack cannot incorporate
+// the native module into the bundle the way it does with JavaScript modules.
+// What we are going to do is arrange for the native module to be placed next
+// to the resulting bundle and have the corresponding require() in load.js
+// resolve to this location at runtime (see externalize_velopack() below).
+//
+// Note that we only need to consider the platform on which we are running
+// webpack since we currently build the application on the platform on which
+// it is going to run.
+//
+// @@ If we ever start cross-packaging, we will need to get the platform and
+//    architecture from the packaging configuration.
+//
+const velopack_modules: Readonly<Record<string, string>> = {
+  "linux-x64": "velopack_nodeffi_linux_x64_gnu.node",
+  "win32-x64": "velopack_nodeffi_win_x64_msvc.node",
+};
+
+function
+velopack_module (): string
+{
+  const n = velopack_modules[`${process.platform}-${process.arch}`];
+
+  // If we get here on a platform for which we don't know the name of the
+  // native module, then there is little point in proceeding with the build.
+  // We would end up with an application which cannot load Velopack.
+  //
+  if (n === undefined)
+    throw new Error (`no velopack module for ${process.platform}-` +
+                     process.arch);
+
+  return n;
+}
+
+class velopack_plugin implements WebpackPluginInstance
+{
+  apply (c: Compiler): void
+  {
+    const n = velopack_module ();
+
+    // Find the native module in the same installation of Velopack that we
+    // resolve from this configuration file. Note that resolve("velopack")
+    // gives us the path to its entry point in lib/, which is also where
+    // load.js looks for the native/ subdirectory.
+    //
+    // This way we don't have to make any assumptions about where npm has
+    // installed the package relative to the project directory.
+    //
+    const file = join (
+      dirname (createRequire (import.meta.url).resolve ("velopack")),
+      "native",
+      n);
+
+    c.hooks.thisCompilation.tap ("velopack_plugin", (k) =>
+    {
+      k.hooks.processAssets.tap (
+        {name:  "velopack_plugin",
+         stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL},
+        () =>
+        {
+          // From webpack's point of view this is simply another file that
+          // needs to appear in the output directory. In particular, there
+          // is nothing for webpack to do with its contents.
+          //
+          // We add it as an asset of the compilation so that it gets written
+          // out together with the bundle. Note that we do this for every
+          // compilation (which is of interest when running in watch mode).
+          //
+          // The name under which we emit it here must agree with the path
+          // we substitute for the original require() in load.js (see
+          // externalize_velopack()).
+          //
+          k.emitAsset (n, new webpack.sources.RawSource (readFileSync (file)));
+        });
+    });
+  }
+}
+
+// Arrange for the require() calls in Velopack that load native modules to
+// be made by Node at runtime. See velopack_plugin above for how the module
+// itself ends up in the output directory.
+//
+function
+externalize_velopack (
+  d: {readonly context?: string; readonly request?: string},
+  done: (e?: Error | null, r?: string) => void): void
+{
+  const r = d.request;
+
+  // We are only interested in requests for native modules made from
+  // Velopack's lib/ directory. Note that the context is a filesystem path
+  // and can contain either kind of directory separator depending on where
+  // we are building. The request, on the other hand, is the path as it is
+  // spelled in the JavaScript source.
+  //
+  // We could presumably check that the request is for the module returned
+  // by velopack_module(). The problem with doing that is that webpack sees
+  // the require() calls for the other platforms as well and would then try
+  // to process the corresponding native modules.
+  //
+  // So we externalize all of them with the knowledge that at runtime
+  // load.js will only try to load the one for the platform it is running
+  // on. This is why we can get away with emitting just one of these files
+  // in velopack_plugin.
+  //
+  // Note that we strip the native/ part of the path since we have arranged
+  // for the file to be next to the bundle. The commonjs external type tells
+  // webpack to generate a require() of the resulting path.
+  //
+  if (r !== undefined &&
+      d.context !== undefined &&
+      /[\\/]velopack[\\/]lib$/.test (d.context) &&
+      /^\.\/native\/velopack_nodeffi_[a-z0-9_]+\.node$/.test (r))
+    done (null, `commonjs ./${basename (r)}`);
+  else
+    done ();
+}
+
 const main: Configuration = {
-  entry:   "./xi/xi.ts",
-  module:  {rules: [typescript ("tsconfig.main.json")]},
-  resolve: {extensions: [".ts", "..."]},
-  plugins: [
+  entry:     "./xi/xi.ts",
+  externals: [externalize_velopack],
+  module:    {rules: [typescript ("tsconfig.main.json")]},
+  resolve:   {extensions: [".ts", "..."]},
+  plugins:   [
     new steam_key_plugin (),
+    new velopack_plugin (),
 
     // steam-user loads its LZMA decoder with a require of a name it
     // computes, which webpack turns into a context that contains nothing.
@@ -192,16 +319,30 @@ const csp = [
   "base-uri 'none'",
   "form-action 'none'",
 ].join ("; ");
-
 const config: ForgeConfig = {
   packagerConfig: {
-    // Note that the use of ASAR here is part of the arrangement with
-    // the Electron executable (see the corresponding fuses below).
-    // The executable will expect to find the application in app.asar
-    // and, on platforms where Electron supports ASAR integrity
-    // checking, will validate the archive as it reads from it.
+    // The fact that we package the application as an ASAR archive is part
+    // of the arrangement with the Electron executable (see the fuses we
+    // configure below). Namely, we configure the executable to look for
+    // the application in app.asar and, on platforms where Electron
+    // implements ASAR integrity checking, to verify the contents of the
+    // archive as they are read.
     //
-    asar: true,
+    // There is one complication here having to do with native modules.
+    // Loading such a module eventually involves passing its filesystem
+    // path to the operating system's dynamic loader, which naturally
+    // knows nothing about ASAR archives.
+    //
+    // Electron has provisions for dealing with this: we can have certain
+    // files stored outside the archive, under app.asar.unpacked, and
+    // Electron will arrange for accesses to these files to go there.
+    // As far as the code doing the require() is concerned, the file is
+    // still in its original location.
+    //
+    // So we use this facility for the native modules (currently just
+    // the one that we copy from Velopack, see velopack_plugin).
+    //
+    asar: {unpack: "*.node"},
 
     executableName: "xi",
 

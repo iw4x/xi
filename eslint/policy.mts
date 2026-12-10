@@ -122,16 +122,27 @@ export interface policy
 export const xi: policy = {
   root: "xi/",
 
-  // The only parts of the application that need to know that we are
-  // running under Electron are xi.ts and the preload script, and only
-  // xi.ts sees steam-user, which the Steam adapter gets through its own
-  // interface.
+  // The idea here is to confine the knowledge of what we are running under
+  // to the code that puts the application together (xi.ts) and the code
+  // that provides the renderer with its interface to the main process
+  // (the preload script). If, for example, we need some functionality
+  // from Electron in one of the services, then we should be able to
+  // express what we need in the service's interface and have xi.ts
+  // provide the implementation.
   //
-  // Seeing that we permit arbitrary third-party packages in several
-  // of the zones below, we need to make an exception for electron
-  // if we want to keep its use confined to those two.
+  // We make a similar arrangement for steam-user and velopack. In the
+  // case of velopack there is another reason for keeping the import in
+  // xi.ts: importing the package causes its native module to be loaded.
+  // This is something we can only do under Electron's version of Node
+  // (see also the discussion of the Node versions in .npmrc).
   //
-  reserved: ["electron", "steam-user"],
+  // Note that several of the zones below permit imports from arbitrary
+  // third-party packages. So simply omitting these packages from the
+  // imports permitted in a zone would not have the desired effect. We
+  // need to exclude them from this general permission and then allow
+  // their use where we expect to see them.
+  //
+  reserved: ["electron", "steam-user", "velopack"],
 
   zones: [
     // This code is intended to be usable in both processes without
@@ -477,7 +488,7 @@ export const xi: policy = {
         "shared",
       ],
       type_imports: [],
-      packages:     ["*", "electron", "steam-user"],
+      packages:     ["*", "electron", "steam-user", "velopack"],
       builtins:     true,
       dynamic:      true,
     },

@@ -4,11 +4,14 @@ import {
 } from "node:child_process";
 
 import {
+  realpathSync,
+} from "node:fs";
+
+import {
   access,
   mkdir,
   readdir,
   readFile,
-  realpath,
   writeFile,
 } from "node:fs/promises";
 
@@ -41,6 +44,12 @@ import {
 } from "electron";
 
 import SteamUser from "steam-user";
+
+import {
+  HttpSource,
+  UpdateManager,
+  VelopackApp,
+} from "velopack";
 
 import {
   channels,
@@ -119,6 +128,12 @@ import {
 } from "./main/services/log";
 
 import {
+  apply_pending,
+  download_update,
+  locate_appimage,
+} from "./main/services/self-update";
+
+import {
   file_shortcuts,
 } from "./main/services/shortcuts";
 
@@ -143,6 +158,12 @@ import type {
   Session,
   WebContents,
 } from "electron";
+
+import type {
+  UpdateInfo,
+  VelopackAsset,
+  VelopackLocatorConfig,
+} from "velopack";
 
 import type {
   presentation,
@@ -173,6 +194,12 @@ import type {
 import type {
   install_xi_deps,
 } from "./main/operations/install-xi";
+
+import type {
+  pending_update,
+  update_manager,
+  update_offer,
+} from "./main/services/self-update";
 
 import type {
   client_id,
@@ -495,14 +522,15 @@ play_client_of (argv: readonly string[]): client | null
 // Return the resolved path of a file, if we can obtain it.
 //
 // We use this to establish whether the AppImage we are running from is
-// the one that we regard as installed.
+// the one that we regard as installed. Note that this happens before we
+// let Electron get ready (see main()), which is why it is synchronous.
 //
-async function
-real_path (path: string): Promise<string | null>
+function
+real_path (path: string): string | null
 {
   try
   {
-    return await realpath (path);
+    return realpathSync (path);
   }
   catch
   {
@@ -527,8 +555,8 @@ real_path (path: string): Promise<string | null>
 // installed copy so that we have a predictable location from which Xi
 // runs.
 //
-async function
-boot_mode_of (p: platform, installed: string): Promise<boot_mode>
+function
+boot_mode_of (p: platform, installed: string): boot_mode
 {
   const a = process.env["APPIMAGE"];
 
@@ -548,9 +576,9 @@ boot_mode_of (p: platform, installed: string): Promise<boot_mode>
   // which case comparing the paths as supplied to us would result in
   // trying to hand over to the very AppImage we are running from.
   //
-  const i = await real_path (installed);
+  const i = real_path (installed);
 
-  if (i !== null && i === await real_path (a))
+  if (i !== null && i === real_path (a))
     return {kind: "installed"};
 
   // So we are running from an AppImage somewhere else on the system,
@@ -566,6 +594,273 @@ boot_mode_of (p: platform, installed: string): Promise<boot_mode>
   return i !== null
     ? {kind: "hand_over"}
     : {kind: "install_xi", destination: installed};
+}
+
+// The location of the update feed depends on the platform we are running
+// on. The last component of the URL corresponds to the channel name
+// that Velopack uses by default on that platform (see tools/release.mts
+// for the other end of this arrangement).
+//
+// Note that we need the trailing slash here since Velopack resolves the
+// names of the files making up the feed relative to this URL. Without
+// the slash we would end up looking for them one directory up.
+//
+const feeds: Readonly<Record<platform, string>> = {
+  linux: "https://cdn.iw4x.io/xi/linux/",
+  win32: "https://cdn.iw4x.io/xi/win/",
+};
+
+// Note that the timeout in Velopack's HTTP source applies to the entire
+// request, which in the case of downloading a full package (currently
+// about 130 MB) can take a fair amount of time on a slow connection.
+//
+// Allow an hour, which should be sufficient on a connection that sustains
+// about 300 kbit/s. There is little harm in being generous here since the
+// download happens in the background. If we still run out of time, we
+// will have another opportunity to download the update the next time Xi
+// is started.
+//
+const velopack_timeout_ms = 60 * 60 * 1000;
+
+type velopack_manager = update_manager<UpdateInfo, VelopackAsset>;
+
+// Initialize Velopack for the running instance of Xi and, if this is an
+// installation that Velopack can update, return the corresponding update
+// manager.
+//
+// Note that on Windows we have to do this early enough for Velopack to
+// handle the invocation of Xi by its installer (which is one of the ways
+// we can end up here). On Linux we have a bit more work to do since we
+// arrange for the installation of the AppImage ourselves.
+//
+function
+start_velopack (p: platform,
+                appimage: string | null,
+                packages: string): velopack_manager | null
+{
+  // On Windows we can leave it to Velopack to figure out where things
+  // are since it was Velopack that put them there in the first place.
+  //
+  // On Linux the arrangement is somewhat different. In particular, the
+  // directory in which we keep the downloaded packages is specific to
+  // the user running Xi. Velopack would otherwise use a location shared
+  // by all the users of the machine. Seeing that each user has a separate
+  // installation of Xi, it makes sense for the packages associated with
+  // that installation to be kept separately as well.
+  //
+  let loc: VelopackLocatorConfig | undefined;
+
+  if (p === "linux")
+  {
+    // The appimage argument is only supplied if the AppImage we are
+    // running is the installed copy of Xi. In particular, the mere
+    // fact that we are running out of an AppImage does not mean that
+    // we have an installation that we should be looking after.
+    //
+    // Consider the case where the user already has Xi installed and
+    // starts another copy of it from their Downloads directory. If
+    // we were to initialize Velopack in this copy, we could end up
+    // operating on the packages belonging to the installed copy.
+    // It is up to the latter to look after its updates.
+    //
+    if (appimage === null)
+      return null;
+
+    // Work out the locations that Velopack needs to know about. Note
+    // that process.execPath in this case refers to the executable
+    // inside the mounted AppImage, whereas appimage refers to the
+    // file on disk from which it was mounted.
+    //
+    // Velopack will eventually need to replace the latter. The former
+    // is only available for as long as the current AppImage is mounted.
+    //
+    const l = locate_appimage (process.execPath, appimage, packages);
+
+    // It is possible for us to be running out of an AppImage that was
+    // produced by some other means. In this case there will be no
+    // Velopack updater in the image and there is nothing we can do
+    // here.
+    //
+    if (l === null)
+      return null;
+
+    // Supply the locator explicitly so that both VelopackApp and the
+    // update manager below operate on the same installation.
+    //
+    // Note that from Velopack's point of view this is a portable
+    // installation, which is what we want for an AppImage. The fact
+    // that Xi requires the AppImage to be installed is something we
+    // deal with separately.
+    //
+    loc = {
+      RootAppDir:       l.appimage,
+      UpdateExePath:    l.updater,
+      PackagesDir:      l.packages,
+      ManifestPath:     l.manifest,
+      CurrentBinaryDir: l.binaries,
+      IsPortable:       true,
+    };
+  }
+
+  // By default Velopack will try to apply an update left over from a
+  // previous run as part of its startup processing.
+  //
+  // The problem with letting it do this is that at this point we don't
+  // yet know whether we are going to be the instance of Xi that stays
+  // running. There could already be another instance running to which
+  // we are about to hand over.
+  //
+  // So leave the downloaded update where it is for now. Once we have
+  // established that we are the instance responsible for the
+  // installation, we can see about applying it (see apply_pending()).
+  //
+  const a = VelopackApp.build ().setAutoApplyOnStartup (false);
+
+  // We have to run this part of Velopack before constructing the update
+  // manager. In particular, on Windows the invocation of Xi could be
+  // part of the installation itself, in which case Velopack needs an
+  // opportunity to handle it before we proceed with the normal startup
+  // of the application.
+  //
+  // Note that Velopack writes its diagnostics to velopack_xi.log in the
+  // temporary directory. There is a provision for supplying a logger
+  // via setLogger() which would have been a convenient way to get these
+  // diagnostics into Xi's log.
+  //
+  // In 1.2.161, as far as we can tell, the native side never supplies
+  // the logger with the channel on which it is supposed to call back
+  // into JavaScript. So for now we let Velopack do its logging.
+  //
+  // @@ Revisit this when updating Velopack.
+  //
+  (loc === undefined ? a : a.setLocator (loc)).run ();
+
+  // At this point it is still possible that we are running a copy of
+  // Xi that Velopack cannot update. The most common case during
+  // development would be running Xi out of the package produced by
+  // Electron Forge, before it has gone through vpk.
+  //
+  // We would like such a copy to behave in much the same way as the
+  // installed one, except that there is no provision for updating it.
+  // Unfortunately, we only find out whether Velopack considers the
+  // current installation suitable for updating by trying to construct
+  // its update manager, which can throw.
+  //
+  let m: UpdateManager;
+
+  try
+  {
+    // Use the version of Xi that is making the request in the user
+    // agent. This should be useful when looking at requests to the CDN,
+    // especially if we ever need to figure out what an older version
+    // of Xi is doing with a feed produced by a newer version of vpk.
+    //
+    // Note that we pass the locator here as well. Supplying it to
+    // VelopackApp above does not arrange for a subsequently constructed
+    // update manager to use it.
+    //
+    m = new UpdateManager (
+      new HttpSource (feeds[p],
+                      {Headers: [{Name:  "User-Agent",
+                                  Value: `Xi/${app.getVersion ()}`}],
+                       TimeoutMilliseconds: velopack_timeout_ms}),
+      undefined,
+      loc);
+  }
+  catch
+  {
+    // Assume this is a copy of Xi which Velopack cannot update and
+    // proceed without the update manager. There should be an indication
+    // of what went wrong in Velopack's log.
+    //
+    // @@ Note that we can end up here for reasons other than the copy
+    //    of Xi not being installed. Perhaps we should distinguish
+    //    these cases if Velopack gives us a reasonable way to do so.
+    //
+    return null;
+  }
+
+  // Adapt the manager to the interface used by the rest of the update
+  // implementation. The idea is to keep the knowledge of how Velopack
+  // goes about updating an application here and let the code dealing
+  // with the lifetime of Xi work in terms of an update that is available
+  // and, eventually, one that is ready to be applied.
+  //
+  return {
+    check: (): Promise<update_offer<UpdateInfo> | null> =>
+      // Velopack has already worked out how to get from the currently
+      // installed version to the version advertised by the feed. It
+      // gives us the full release of the latter, together with any
+      // delta packages it can use to get there.
+      //
+      // Note that the version we are interested in is that of the
+      // target full release. There could be several deltas involved
+      // in getting there, some of which may correspond to intermediate
+      // versions of Xi.
+      //
+      // Include the name of the full package in the offer since
+      // Velopack may have to fall back to downloading it. We leave the
+      // actual choice of what to download to Velopack and retain its
+      // UpdateInfo so that it can act on the result of this particular
+      // check when we get around to downloading the update.
+      //
+      m.checkForUpdatesAsync ().then ((i) => i === null ? null : {
+        version: i.TargetFullRelease.Version,
+        files:   [i.TargetFullRelease.FileName,
+                  ...i.DeltasToTarget.map ((d) => d.FileName)],
+        update:  i,
+      }),
+
+    // Note that this leaves the running installation alone. Once
+    // Velopack has finished downloading and preparing the update, we
+    // can apply it at a point in the lifetime of Xi that is convenient
+    // for us.
+    //
+    download: (u): Promise<void> => m.downloadUpdateAsync (u),
+
+    pending: (): pending_update<VelopackAsset> | null =>
+    {
+      // Ask Velopack whether there is already a package ready to be
+      // applied. In particular, we may have downloaded it in a previous
+      // run of Xi and have since lost the UpdateInfo that we got when
+      // checking for updates.
+      //
+      // We should be able to apply such an update without having to
+      // contact the server again. It is the package that Velopack has
+      // prepared locally that we are interested in at this point.
+      //
+      const x = m.getUpdatePendingRestart ();
+
+      // Keep the asset returned by Velopack since this is what we will
+      // have to pass back to it when applying the update. The version
+      // and file name are sufficient for the code outside of this
+      // implementation to identify the pending update.
+      //
+      return x === null
+        ? null
+        : {version: x.Version, file: x.FileName, asset: x};
+    },
+
+    apply: (x, args): void =>
+    {
+      // Note that Velopack starts a separate process to do the actual
+      // replacement of the application. We are still running out of
+      // the installation that is about to be replaced and the updater
+      // will wait for us to exit before proceeding.
+      //
+      // Ask it to do the update silently. By the time it gets around
+      // to replacing the installation, there will no longer be an
+      // instance of Xi running that could present the operation to
+      // the user.
+      //
+      // We arrange for Velopack to start the updated Xi once it is
+      // done, with the arguments supplied by the caller. From the
+      // point of view of the user this should amount to restarting
+      // Xi and carrying on from where they were before the update.
+      //
+      m.waitExitThenApplyUpdate (x, true, true, [...args]);
+    },
+  };
 }
 
 // Start the installed Xi and return once the system has started its
@@ -952,6 +1247,61 @@ open_window (s: window_size): BrowserWindow
 async function
 main (): Promise<void>
 {
+  const p         = current_platform ();
+  const installed = join (data_home (p), "xi", "Xi.AppImage");
+
+  // Before we get much further we need to establish in what capacity
+  // we are running. In particular, on Linux the same executable ends
+  // up being used both to install Xi and to run the resulting
+  // installation.
+  //
+  // Consider what happens when the user downloads an AppImage and
+  // runs it for the first time. At this point what we are about to
+  // set up is the application that will let the user install Xi,
+  // including Xi itself. Once the installation is in place, it is
+  // the installed copy that we expect the user to run from then on.
+  //
+  // We need to know which of these cases we are dealing with before
+  // constructing the objects that implement the application's
+  // operations since some of what they are allowed to do depends on
+  // this distinction.
+  //
+  const mode      = boot_mode_of (p, installed);
+
+  // Give Velopack a chance to handle this invocation before proceeding
+  // with the rest of the startup. In particular, on Windows we may
+  // have been started by Velopack itself as part of installing Xi
+  // (or applying an update), with the expectation that we will do
+  // whatever is required for the corresponding hook and exit. In
+  // this case there is no point in going through the normal startup
+  // of the application (see start_velopack()).
+  //
+  // On Linux we need to be a bit more careful about the circumstances
+  // under which we let Velopack get involved. The fact that we are
+  // running from an AppImage (as indicated by APPIMAGE being set)
+  // is insufficient for this purpose. The user could, for example,
+  // have downloaded a newer AppImage with an installation of Xi
+  // already in place. We want the packages associated with that
+  // installation to remain under the control of the installed copy.
+  //
+  // Note that we need the installed AppImage's actual path here since
+  // this is the file that Velopack will eventually arrange to replace
+  // when applying an update.
+  //
+  // In all other cases we pass null for the AppImage path, which on
+  // Linux has the effect of leaving Velopack alone. On Windows we
+  // leave it to Velopack to figure out the location of the installation
+  // since it was Velopack that installed Xi in the first place.
+  //
+  const updates = start_velopack (
+    p,
+    p === "linux" &&
+    mode.kind === "installed" &&
+    process.env["APPIMAGE"] !== undefined
+      ? real_path (installed)
+      : null,
+    join (data_home (p), "xi", "packages"));
+
   // Establish that we are the instance of Xi that is going to run
   // before doing anything with the user's installation.
   //
@@ -1002,8 +1352,6 @@ main (): Promise<void>
   //
   await app.whenReady ();
 
-  const p = current_platform ();
-
   // Open the log before constructing the services since some of them
   // need to be able to report what happened independently of whether
   // the user gets to see a window.
@@ -1014,6 +1362,60 @@ main (): Promise<void>
   //
   const lf = await open_log_file (app.getPath ("logs"));
   const log: logger = new json_logger ([lf, stderr_sink]);
+
+  // Note that on Linux we may have been started with --no-sandbox by
+  // the AppImage's AppRun script. This is how we get Xi to run on
+  // systems where the use of unprivileged user namespaces is
+  // restricted (see AppRun for details).
+  //
+  // Record whether this was necessary since otherwise there would
+  // be no indication in the log that we are running in this rather
+  // unfortunate configuration.
+  //
+  const sandboxed = !app.commandLine.hasSwitch ("no-sandbox");
+
+  log.info ("starting xi", {version: app.getVersion (), sandbox: sandboxed});
+
+  // Now that we know we are the instance of Xi that will be looking
+  // after the installation, see if there is an update left over from
+  // a previous run that we can apply.
+  //
+  // The idea here is to do this before getting much further into
+  // the startup of Xi. In particular, there is little point in
+  // setting up the application and letting the user start doing
+  // something if we are about to exit and have Velopack replace it.
+  //
+  if (updates !== null)
+  {
+    // There is one complication here. We may have been started by
+    // the user opening one of the shortcuts that Xi has created for
+    // launching the game. From the user's point of view they are
+    // starting the game and the fact that this involves updating Xi
+    // along the way should make little difference.
+    //
+    // So see if this is such an invocation and arrange for the
+    // updated Xi to be started with the corresponding --play
+    // argument. This way the updated copy will carry on with what
+    // the user originally asked us to do.
+    //
+    const c = play_client_of (process.argv);
+
+    if (apply_pending (updates, c === null ? [] : ["--play", c], log))
+    {
+      // At this point Velopack has started the updater which is
+      // waiting for us to exit before it can replace the running
+      // installation.
+      //
+      // Close the log before asking Electron to quit so that we
+      // have a record of how far we got should something go wrong
+      // with the update and we never make it to the next invocation
+      // of Xi.
+      //
+      await lf.close ();
+      app.quit ();
+      return;
+    }
+  }
 
   // There is a somewhat circular dependency in what we are about to
   // construct. Some of the services need a means of delivering events
@@ -1061,14 +1463,7 @@ main (): Promise<void>
   const icons       = join (data_home (p), "xi", "icons");
   const xi          = xi_path (p);
   const art         = await load_artwork ();
-  const installed   = join (data_home (p), "xi", "Xi.AppImage");
 
-  // Establish how we are booting before making anything that depends
-  // on whether we are the installed Xi. In particular, the operations
-  // used by a downloaded AppImage need to be able to arrange for the
-  // installation of Xi itself.
-  //
-  const mode        = await boot_mode_of (p, installed);
   const clock       = make_clock ();
 
   // Keep the installation record in Electron's per-user application
@@ -1785,6 +2180,25 @@ main (): Promise<void>
     //
     rt = pr;
   }
+
+  // At this point we have taken care of any update downloaded during
+  // a previous run of Xi. See if there is a newer version available
+  // and, if so, download it so that we have it ready to apply the
+  // next time Xi is started.
+  //
+  // There is no need to involve the user in this or hold up the
+  // startup of Xi until we have heard back from the server. For all
+  // we know the user may be starting Xi without a working Internet
+  // connection to play a game they already have installed.
+  //
+  // Note that Velopack does not provide a way for us to cancel the
+  // download. Seeing that it is safe to exit Xi partway through it,
+  // we don't need to account for it when arranging for Xi to quit
+  // either. If we didn't get as far as preparing the update, we will
+  // have another go at it the next time Xi is started.
+  //
+  if (updates !== null)
+    void download_update (updates, log);
 
   // Intercept an attempt to close the window.
   //

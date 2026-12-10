@@ -38,7 +38,8 @@
     "gsap": "3.15.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "steam-user": "5.3.0"
+    "steam-user": "5.3.0",
+    "velopack": "1.2.161"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",
