@@ -103,10 +103,8 @@ export interface target_build
   readonly build:     build_id;
 }
 
-// A depot to install from Steam, pinned to its manifest.
-//
-// @@ Refine with the Steam section (the depot and manifest ids' exact
-//    representation).
+// A depot to install from Steam, pinned to its manifest: the manifest's
+// gid, a 64-bit number, as its decimal string, and the size of its files.
 //
 export interface depot_plan
 {
