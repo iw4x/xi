@@ -54,12 +54,28 @@ html, body, #xi
   margin: 0;
 }
 
+/* The window is transparent and has no frame, so the page draws the
+   canvas's shell itself: the ground with rounded corners, clipped to them.
+   The page is what moves the window, its controls excepted. */
+
 body
 {
-  background: var(--ground);
   color: var(--text);
   font: 400 16px/1.5 var(--font);
   user-select: none;
+}
+
+#xi
+{
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--ground);
+  -webkit-app-region: drag;
+}
+
+button, input, a
+{
+  -webkit-app-region: no-drag;
 }
 
 /* The page: a centred column, with the close button at the top right and

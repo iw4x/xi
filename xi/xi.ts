@@ -34,6 +34,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  Menu,
   net,
   safeStorage,
   shell,
@@ -482,12 +483,18 @@ make_steam_client (o: steam_client_options,
 function
 open_window (): BrowserWindow
 {
+  // The page draws the canvas's shell, rounded corners included, so the
+  // window has no frame of its own and is transparent outside the page.
+  //
   const w = new BrowserWindow ({
-    show:      false,
-    width:     960,
-    height:    600,
-    minWidth:  720,
-    minHeight: 520,
+    show:            false,
+    width:           960,
+    height:          600,
+    minWidth:        720,
+    minHeight:       520,
+    frame:           false,
+    transparent:     true,
+    backgroundColor: "#00000000",
     webPreferences: {
       preload:          MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       sandbox:          true,
@@ -516,6 +523,11 @@ main (): Promise<void>
   }
 
   app.enableSandbox ();
+
+  // Xi has no menu, and none of Electron's default shortcuts (reload, the
+  // developer tools) either.
+  //
+  Menu.setApplicationMenu (null);
   app.on ("web-contents-created", (_e, wc) => {harden_web_contents (wc);});
   app.on ("session-created",      (s) => {harden_session (s);});
 

@@ -47,6 +47,15 @@ test ("a first start welcomes, and Not now quits", async () =>
     await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
       .toBeVisible ();
 
+    // The page draws the window's shell, so there is no menu. Electron
+    // can't tell us whether a window has a frame, so that much only shows
+    // on the screen.
+    //
+    expect (await xi.evaluate ((e) =>
+      e.Menu.getApplicationMenu () === null &&
+      e.BrowserWindow.getAllWindows ().every ((w) => !w.isMenuBarVisible ())))
+      .toBe (true);
+
     const closed = xi.waitForEvent ("close");
 
     await page.getByRole ("button", {name: "Not now"}).click ();
