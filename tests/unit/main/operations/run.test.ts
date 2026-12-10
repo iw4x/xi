@@ -1,0 +1,137 @@
+import {
+  expect,
+  test,
+} from "vitest";
+
+import {
+  secret,
+} from "../../../../xi/shared/secret";
+
+import {
+  make_op_id,
+} from "../../../../xi/main/core/contract";
+
+import {
+  make_run,
+} from "../../../../xi/main/operations/run";
+
+import {
+  ss,
+} from "../core/fixtures";
+
+import {
+  no_steam,
+} from "./no-steam";
+
+import type {
+  run_deps,
+} from "../../../../xi/main/operations/run";
+
+import type {
+  session_id,
+  steam_result,
+  steam_ownership,
+  steam_sign_in_result,
+} from "../../../../xi/main/core/contract";
+
+// The services, every one refusing, apart from what a test gives, and the
+// log, which takes anything.
+//
+function
+ignore (): void
+{
+}
+
+function
+refuse (what: string): () => never
+{
+  return () => {throw new Error (`no ${what}`);};
+}
+
+function
+make_deps (o: Partial<run_deps> = {}): run_deps
+{
+  return {
+    steam:           no_steam,
+    cdn:             {index:    refuse ("index"),
+                      history:  refuse ("history"),
+                      manifest: refuse ("manifest"),
+                      object:   refuse ("object")},
+    store:           {load: refuse ("load"), commit: refuse ("commit")},
+    credentials:     {load:   refuse ("load"),
+                      save:   refuse ("save"),
+                      remove: refuse ("remove")},
+    log:             {debug: ignore, info: ignore,
+                      warn:  ignore, error: ignore},
+    make_tree:       refuse ("tree"),
+    free_space:      refuse ("free_space"),
+    platform:        "linux",
+    shortcuts:       {make:    refuse ("make"),
+                      remove:  refuse ("remove"),
+                      missing: refuse ("missing")},
+    library:         {add:     refuse ("add"),
+                      remove:  refuse ("remove"),
+                      missing: refuse ("missing")},
+    find_steam_root: refuse ("find_steam_root"),
+    list_drives:     refuse ("list_drives"),
+    icons:           "/icons",
+    ...o,
+  };
+}
+
+const sig = new AbortController ().signal;
+
+test ("a sign-in's session is its operation's id", async () =>
+{
+  const used: session_id[] = [];
+  const run = make_run (make_deps ({steam: {
+    ...no_steam,
+    sign_in: (s): Promise<steam_sign_in_result> =>
+    {
+      used.push (s);
+      return Promise.resolve ({kind: "done", account: "user"});
+    },
+  }}));
+
+  const r = await run (make_op_id<"disposable"> (9),
+                       {operation: "sign_in",
+                        input:     {kind:     "password",
+                                    account:  "user",
+                                    password: new secret ("pw")}},
+                       sig,
+                       () => {});
+
+  expect (r).toEqual ({operation: "sign_in",
+                       outcome:   {kind: "done", value: {account: "user"}}});
+  expect (used).toEqual ([9]);
+});
+
+test ("a request reaches its operation with its fields", async () =>
+{
+  const run = make_run (make_deps ({steam: {
+    ...no_steam,
+    ownership: (s): Promise<steam_result<steam_ownership>> =>
+      Promise.resolve (s === ss
+        ? {kind: "done", value: {owns_app: () => false,
+                                 owns_depot: () => false}}
+        : {kind: "cancelled"}),
+  }}));
+
+  expect (await run (make_op_id<"disposable"> (1),
+                     {operation: "plan", session: ss},
+                     sig,
+                     () => {}))
+    .toEqual ({operation: "plan",
+               outcome:   {kind: "done", value: {kind: "not_owned"}}});
+});
+
+const step8 = ["install_xi", "hand_over"] as const;
+
+test.each (step8) ("%s isn't available", async (n) =>
+{
+  const run = make_run (make_deps ());
+
+  await expect (run (make_op_id<"mutating"> (1), {operation: n}, sig,
+                     () => {}))
+    .rejects.toThrow ("isn't available");
+});

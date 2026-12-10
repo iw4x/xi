@@ -329,6 +329,22 @@ export const xi: policy = {
       dynamic:      true,
     },
 
+    // The runtime's run (), which sends each request to its operation
+    // and gives back its result. It is the one operation module that
+    // sees the machine's requests and results, as types, since that
+    // is what it translates between.
+    //
+    {
+      name:         "run",
+      path:         "xi/main/operations/run.ts",
+      tsconfig:     "tsconfig.main.json",
+      imports:      ["operations", "shared", "contract"],
+      type_imports: ["core"],
+      packages:     [],
+      builtins:     false,
+      dynamic:      false,
+    },
+
     // The main process's end of the channel to the renderer. It
     // decodes what the page sends and hands the machine its events, so
     // it sees the machine's event type, but nothing of the machine
@@ -425,6 +441,7 @@ export const xi: policy = {
         "contract",
         "runtime",
         "ipc",
+        "run",
         "operations",
         "services",
         "platform",
