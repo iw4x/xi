@@ -4,8 +4,12 @@ import {
 } from "node:child_process";
 
 import {
+  access,
+  mkdir,
+  readdir,
   readFile,
   realpath,
+  writeFile,
 } from "node:fs/promises";
 
 import {
@@ -50,6 +54,11 @@ import {
 } from "./main/core/machine";
 
 import {
+  play_boot,
+  play_machine,
+} from "./main/core/play";
+
+import {
   boot,
 } from "./main/core/step";
 
@@ -77,6 +86,14 @@ import {
 import {
   find_steam_root,
 } from "./main/platform/steam-root";
+
+import {
+  is_steam_deck,
+  run_to_end,
+  start_detached,
+  steam_process_running,
+  which,
+} from "./main/platform/process";
 
 import {
   runtime,
@@ -127,8 +144,17 @@ import type {
 } from "electron";
 
 import type {
+  presentation,
+} from "./shared/message";
+
+import type {
+  secret,
+} from "./shared/secret";
+
+import type {
   encryptor,
   logger,
+  session_id,
 } from "./main/core/contract";
 
 import type {
@@ -136,8 +162,8 @@ import type {
 } from "./main/core/event";
 
 import type {
-  state,
-} from "./main/core/state";
+  client,
+} from "./shared/view";
 
 import type {
   boot_mode,
@@ -286,6 +312,23 @@ load_artwork (): Promise<ReadonlyMap<client_id, client_art>>
   }
 
   return r;
+}
+
+// Return the client of a --play argument among the arguments, null if there
+// is none, and none we know. The shortcuts name the clients their own way
+// (iw4x-mm), which the protocol doesn't (iw4x_mm).
+//
+function
+play_client_of (argv: readonly string[]): client | null
+{
+  const i = argv.indexOf ("--play");
+
+  switch (i < 0 ? undefined : argv[i + 1])
+  {
+    case "iw4x":    return "iw4x";
+    case "iw4x-mm": return "iw4x_mm";
+    default:        return null;
+  }
 }
 
 // Return the real path of a file, null if there is none.
@@ -489,7 +532,7 @@ main (): Promise<void>
   // everything it needs is there. Nothing dispatches before then: Steam's
   // events need a sign-in, and the window's need the window.
   //
-  let rt: runtime<state> | null = null;
+  let rt: {dispatch (e: event): void} | null = null;
 
   const dispatch = (e: event): void =>
   {
@@ -617,6 +660,29 @@ main (): Promise<void>
     find_steam_root: () => find_steam_root (),
     list_drives:     () => list_drives (),
     installer,
+    launcher:        {
+      platform:         p,
+      env:              process.env,
+      log,
+      started_by_steam: process.env["SteamGameId"] !== undefined,
+      find_steam_root:  (): Promise<string | null> => find_steam_root (),
+      exists:           (path): Promise<boolean> =>
+        access (path).then (() => true, () => false),
+      list:             (dir): Promise<readonly string[]> =>
+        readdir (dir).catch (() => []),
+      make_dir:         async (dir): Promise<void> =>
+      {
+        await mkdir (dir, {recursive: true});
+      },
+      write_text:       (path, text): Promise<void> => writeFile (path, text),
+      start:            start_detached,
+      run:              (c): Promise<number> => run_to_end (c, 60_000),
+      is_deck:          is_steam_deck,
+      steam_running:    steam_process_running,
+      which:            (name): Promise<string | null> =>
+        which (name, process.env["PATH"]),
+      wait:             (ms): Promise<void> => sleep (ms),
+    },
   });
 
   // Open the window, and the channel to its page. A message counts only
@@ -652,13 +718,18 @@ main (): Promise<void>
   //
   let exited = false;
 
-  rt = new runtime ({
-    machine: main_machine,
+  const quit = (): void =>
+  {
+    exited = true;
+    lf.close ().finally (() => {app.quit ();}).catch (() => {});
+  };
+
+  const deps = {
     run,
     clock,
     log,
     steam,
-    publish: (m): void => {ch.publish (m);},
+    publish: (m: presentation): void => {ch.publish (m);},
     focus:   (): void =>
     {
       if (w.isMinimized ())
@@ -667,17 +738,12 @@ main (): Promise<void>
       w.show ();
       w.focus ();
     },
-    exit:    (): void =>
-    {
-      exited = true;
-      lf.close ().finally (() => {app.quit ();}).catch (() => {});
-    },
 
     // Save a renewed token under its session's account. A failure throws,
     // which the runtime logs.
     //
     tokens: {
-      save: async (ss, token): Promise<void> =>
+      save: async (ss: session_id, token: secret): Promise<void> =>
       {
         const c = steam.current (ss);
 
@@ -690,7 +756,41 @@ main (): Promise<void>
           throw r.error;
       },
     },
-  }, boot (mode));
+  };
+
+  const start_main = (): void =>
+  {
+    rt = new runtime ({...deps, machine: main_machine, exit: quit},
+                      boot (mode));
+  };
+
+  // Play mode, for a --play argument, when Xi runs installed. Its runtime
+  // exits once the client has started, and for an installation that isn't
+  // ready to play (onboarding), after which the main machine takes the
+  // window. That happens once the play runtime has unwound.
+  //
+  const play = mode.kind === "installed"
+    ? play_client_of (process.argv)
+    : null;
+
+  if (play === null)
+    start_main ();
+  else
+  {
+    const pr = new runtime ({
+      ...deps,
+      machine: play_machine,
+      exit:    (): void =>
+      {
+        if (pr.state ().phase.kind === "onboarding")
+          setImmediate (start_main);
+        else
+          quit ();
+      },
+    }, play_boot (play));
+
+    rt = pr;
+  }
 
   w.on ("close", (e) =>
   {
@@ -701,11 +801,9 @@ main (): Promise<void>
     dispatch ({kind: "close"});
   });
 
-  // @@ Play mode will pass the client of --play.
-  //
-  app.on ("second-instance", () =>
+  app.on ("second-instance", (_e, argv) =>
   {
-    dispatch ({kind: "second_instance", client: null});
+    dispatch ({kind: "second_instance", client: play_client_of (argv)});
   });
 
   await w.loadURL (MAIN_WINDOW_WEBPACK_ENTRY);

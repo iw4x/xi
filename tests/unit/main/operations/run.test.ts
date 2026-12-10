@@ -16,6 +16,7 @@ import {
 } from "../../../../xi/main/operations/run";
 
 import {
+  installed,
   ss,
 } from "../core/fixtures";
 
@@ -76,6 +77,23 @@ make_deps (o: Partial<run_deps> = {}): run_deps
     list_drives:     refuse ("list_drives"),
     icons:           "/icons",
     installer:       null,
+    launcher:        {platform:         "win32",
+                      env:              {},
+                      log:              {debug: ignore, info: ignore,
+                                         warn:  ignore, error: ignore},
+                      started_by_steam: false,
+                      find_steam_root:  refuse ("find_steam_root"),
+                      exists:           (): Promise<boolean> =>
+                        Promise.resolve (true),
+                      list:             refuse ("list"),
+                      make_dir:         refuse ("make_dir"),
+                      write_text:       refuse ("write_text"),
+                      start:            (): Promise<void> => Promise.resolve (),
+                      run:              refuse ("run"),
+                      is_deck:          refuse ("is_deck"),
+                      steam_running:    refuse ("steam_running"),
+                      which:            refuse ("which"),
+                      wait:             refuse ("wait")},
     ...o,
   };
 }
@@ -156,4 +174,17 @@ test ("hand_over starts the installed copy", async () =>
     .toEqual ({operation: "hand_over",
                outcome:   {kind: "done", value: null}});
   expect (started).toBe (1);
+});
+
+test ("a launch starts the client", async () =>
+{
+  const run = make_run (make_deps ());
+
+  expect (await run (make_op_id<"mutating"> (1),
+                     {operation:    "launch",
+                      installation: installed,
+                      client:       "iw4x"},
+                     sig, () => {}))
+    .toEqual ({operation: "launch",
+               outcome:   {kind: "done", value: null}});
 });

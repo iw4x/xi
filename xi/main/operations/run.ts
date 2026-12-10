@@ -16,6 +16,10 @@ import {
 } from "./install-xi";
 
 import {
+  make_launch,
+} from "./launch";
+
+import {
   make_load,
 } from "./load";
 
@@ -73,6 +77,10 @@ import type {
 } from "./install-xi";
 
 import type {
+  launch_deps,
+} from "./launch";
+
+import type {
   remove_deps,
 } from "./remove";
 
@@ -113,6 +121,10 @@ export type run_deps =
     // install_xi and hand_over when it booted that way.
     //
     readonly installer: install_xi_deps | null;
+
+    // What starting a client needs.
+    //
+    readonly launcher: launch_deps;
   };
 
 export type run = (
@@ -146,6 +158,7 @@ make_run (deps: run_deps): run
   const i          = deps.installer;
   const install_xi = i !== null ? make_install_xi (i) : null;
   const hand_over  = i !== null ? make_hand_over (i) : null;
+  const start      = make_launch (deps.launcher);
 
   const none = (): void => {};
 
@@ -228,10 +241,12 @@ make_run (deps: run_deps): run
         return {operation: rq.operation,
                 outcome:   await install_xi (null, sig, none)};
       }
-      // Play mode's launch comes with its operation.
-      //
       case "launch":
-        throw new contract_error ("launch isn't available");
+        return {operation: rq.operation,
+                outcome:   await start ({installation: rq.installation,
+                                         client:       rq.client},
+                                        sig,
+                                        none)};
 
       case "hand_over":
       {
