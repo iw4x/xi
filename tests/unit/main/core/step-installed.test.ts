@@ -40,6 +40,7 @@ import {
 } from "./fixtures";
 
 import type {
+  download_progress,
   installation as core_installation,
   resolve_input,
 } from "../../../../xi/main/core/contract";
@@ -230,6 +231,18 @@ describe ("downloading", () =>
       op:      next,
       request: {operation: "download", input: {installation, session: ss}},
     }]);
+  });
+
+  test ("resume keeps showing where the pause left the download", () =>
+  {
+    const progress: download_progress = {phase: "depots", done: 5, total: 9};
+    const s  = make_state ({kind:         "paused",
+                            session:      ss,
+                            installation,
+                            progress});
+    const tr = ask (s, {kind: "resume"});
+
+    expect (tr.state.phase).toEqual ({...downloading, op: next, progress});
   });
 
   test ("a download that finished before it stopped goes on", () =>

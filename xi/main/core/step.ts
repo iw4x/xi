@@ -32,6 +32,7 @@ import type {
 } from "../../shared/view";
 
 import type {
+  download_progress,
   installation,
   internal_failure,
   load_value,
@@ -787,7 +788,7 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
       // Working out how much of the download can be reused is the
       // responsibility of the operation itself.
       //
-      return download (s, p.installation, p.session);
+      return download (s, p.installation, p.session, p.progress);
     }
     case "failed":
     case "no_space":
@@ -1461,34 +1462,58 @@ resume (s: state, i: installation, a: steam_access): transition
   }
 }
 
-// Start (or resume) downloading the files of the installation.
+// Start the download operation for the specified installation.
+//
+// We also use this function to resume a download that we have
+// previously paused. In this case the caller supplies the last
+// progress value that we had for the download.
 //
 function
-download (s: state, i: installation, ss: session_id): transition
+download (s: state,
+          i: installation,
+          ss: session_id,
+          progress: download_progress | null = null): transition
 {
-  // The installation describes the target of the download and the
-  // session gives the operation access to the Steam depots.
+  // From the operation's point of view, resuming a download is
+  // much the same as starting one. In either case we tell it what
+  // we would like to have on disk (the installation) and give it
+  // access to the Steam depots needed to get there (the session).
   //
-  // Note that there is no distinction at this level between starting
-  // a download for the first time and resuming one. The operation
-  // will establish what is already on disk and what needs to be
-  // downloaded to arrive at the specified target.
+  // It is up to the operation to establish how much of the
+  // installation is already in place. Note that even when starting
+  // a download for the first time as far as this machine is
+  // concerned, there may already be a fair amount of the
+  // installation on disk.
   //
   const started = launch (s.counters, "mutating", {
     operation: "download",
     input:     {installation: i, session: ss},
   });
 
-  // We don't yet have a progress value for this invocation of the
-  // operation. In particular, the last progress value from an
-  // interrupted download may describe work which needs to be
-  // repeated.
+  // There is a small complication with the progress when resuming
+  // a download. As far as the user is concerned, we are carrying
+  // on from where we left off. The operation, on the other hand,
+  // has to establish how much of the installation we have before
+  // it can carry on downloading. And its progress during this
+  // part of the operation is counted from zero.
+  //
+  // It would be rather odd for the user to see the progress bar
+  // go back to zero upon resuming and then spend some time getting
+  // back to where it was when they paused the download. So we
+  // carry over the progress from the paused state and keep showing
+  // it until the operation has caught up with it (see step_progress()).
+  //
+  // Note that we arrange for the operation to write out its
+  // journal before it finishes pausing. So under normal
+  // circumstances the work accounted for by the progress we
+  // carry over here should still be on disk when the next
+  // invocation of the operation goes looking for it.
   //
   return go (s, started.counters, {kind:         "downloading",
                                    op:           started.op,
                                    session:      ss,
                                    installation: i,
-                                   progress:     null}, [started.effect]);
+                                   progress},    [started.effect]);
 }
 
 // The additional space we allow for an installation on top of the space
@@ -3142,7 +3167,7 @@ step_token (s: state, e: Extract<event, {kind: "token"}>): transition
   };
 }
 
-// An operation is reporting its progress.
+// Handle a progress report from a running operation.
 //
 function
 step_progress (s: state, e: Extract<event, {kind: "progress"}>): transition
@@ -3155,28 +3180,64 @@ step_progress (s: state, e: Extract<event, {kind: "progress"}>): transition
     case "pausing":
     case "updating":
     {
-      // We are only interested in the progress of the operation
-      // which we are currently showing to the user. In particular,
-      // a progress event from a previous attempt may have been
-      // queued for delivery when that attempt settled.
+      // Bail out if this is not the operation whose progress we
+      // are currently presenting. Note that by the time we get
+      // around to processing a progress event, the operation
+      // that sent it may have already settled and we may have
+      // started another one of the same kind.
       //
       if (p.op !== e.op)
         return stay (s);
 
-      // Note that we continue to accept progress while pausing.
-      // The download may still have some work to do before it
-      // can stop at a recoverable point.
+      // Note that asking an operation to pause does not mean that
+      // it has stopped doing work. There may still be some work
+      // that it needs to finish before it can leave the installation
+      // in a state from which we can resume the download. So we
+      // continue to account for its progress until it settles.
       //
-      // Updating the progress doesn't change what we are offering
-      // the user. Preserve the generation so that, for example,
-      // a click on Pause doesn't become stale simply because
-      // another progress event arrived before we got to it.
+      // There is a bit of special handling here for a download that
+      // we have resumed after a pause (see download()). In this case
+      // we already have a progress value from the previous invocation
+      // of the operation. The new invocation has to establish how
+      // much of the installation is on disk and, as it goes about
+      // doing so, will report progress starting from zero.
       //
-      return {state: {...s, phase: {...p, progress: e.progress}}, effects: []};
+      // As far as the user is concerned, all this work has already
+      // been accounted for in the progress that we are showing.
+      // So we keep the previous value until the operation comes
+      // up with one that takes us further along.
+      //
+      // Note that we can only do this for as long as the two
+      // progress values refer to the same amount of work. The
+      // operation may have arrived at a different total after
+      // examining what needs to be downloaded, in which case
+      // we take its new account of the work as it is.
+      //
+      const q = p.progress;
+      const r = q !== null &&
+                q.total === e.progress.total &&
+                q.done > e.progress.done ? q : e.progress;
+
+      // The only thing we are changing about the current phase is
+      // how far along the operation is. Everything the user could
+      // do with the previous presentation of this phase they can
+      // still do with the new one.
+      //
+      // So we deliberately leave the generation alone here.
+      // Consider, for example, the user pressing Pause at about
+      // the same time as the operation reports some progress.
+      // By the time we get to processing the intent, we may have
+      // already processed the progress event. Had we advanced the
+      // generation, we would have discarded a perfectly valid
+      // request to pause the very same operation.
+      //
+      return {state: {...s, phase: {...p, progress: r}}, effects: []};
     }
     default:
-      // There is no operation whose progress we are showing in
-      // the current phase.
+      // We are no longer in a phase in which we have any use for
+      // progress reports. This can happen if an operation settled
+      // with some of its progress events still awaiting delivery.
+      // There is nothing left for us to update in this case.
       //
       return stay (s);
   }

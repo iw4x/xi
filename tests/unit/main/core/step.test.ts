@@ -997,6 +997,25 @@ describe ("progress and time", () =>
     expect (advanced (s, tr)).toBe (false);
   });
 
+  test.each ([
+    {what:     "a lower count of the same total is held back",
+     report:   {phase: "depots", done: 2, total: 9},
+     expected: {phase: "depots", done: 5, total: 9}},
+    {what:     "a higher count stands",
+     report:   {phase: "depots", done: 6, total: 9},
+     expected: {phase: "depots", done: 6, total: 9}},
+    {what:     "a count of another total stands",
+     report:   {phase: "depots", done: 2, total: 8},
+     expected: {phase: "depots", done: 2, total: 8}},
+  ] as const) ("progress never goes back: $what", ({report, expected}) =>
+  {
+    const shown: download_progress = {phase: "depots", done: 5, total: 9};
+    const s  = make_state ({...downloading, progress: shown});
+    const tr = step (s, {kind: "progress", op: download, progress: report});
+
+    expect (tr.state.phase).toEqual ({...downloading, progress: expected});
+  });
+
   test ("progress of another operation is dropped", () =>
   {
     const s = make_state (downloading);
