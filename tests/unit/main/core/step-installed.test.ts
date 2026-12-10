@@ -536,6 +536,20 @@ describe ("ready", () =>
       .toBe (s);
   });
 
+  test ("switching to the installed channel while held follows it", () =>
+  {
+    const held = {
+      ...installed,
+      target: {...installed.target, hold: older_release},
+    };
+
+    const s  = in_ready ({...ready, installation: held});
+    const tr = ask (s, {kind: "switch_channel", channel: "stable"});
+
+    expect (phase_of (tr.state, "updating").to).toEqual (
+      {channel: "stable", hold: null});
+  });
+
   test ("switching channel updates to its latest release", () =>
   {
     const s  = in_ready (ready);

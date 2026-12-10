@@ -521,7 +521,9 @@ step_ready (s: state,
   {
     case "switch_channel":
     {
-      if (it.channel === tg.channel)
+      // The installed channel only to drop a hold, and follow it again.
+      //
+      if (it.channel === tg.channel && tg.hold === null)
         return stay (s);
 
       return update (s, s.counters, f, [], {channel: it.channel, hold: null});
