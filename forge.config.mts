@@ -256,10 +256,25 @@ const main: Configuration = {
     // computes, which webpack turns into a context that contains nothing.
     // Give that context the one name we provide (see the file).
     //
+    // There is a similar situation in components/cdn.js where the name of
+    // the module to require is derived from the protocol of the URL from
+    // which we are about to download a depot manifest.
+    //
+    // Note that webpack does not know which protocol we will encounter at
+    // runtime. So we need to make both names available in the context that
+    // webpack generates for the require() calls in this directory.
+    //
+    // Without this, we get an application that builds and runs fine up
+    // until the point where steam-user tries to download a manifest, at
+    // which point we get "Cannot find module 'https'" despite the module
+    // being available in Node.
+    //
     new webpack.ContextReplacementPlugin (
       /steam-user[\\/]components$/,
       resolve ("xi"),
-      {lzma: "./steam-user-lzma.ts"}),
+      {lzma:  "./steam-user-lzma.ts",
+       http:  "node:http",
+       https: "node:https"}),
   ],
 };
 
