@@ -15,9 +15,6 @@ import type {
   bridge,
 } from "../../../xi/renderer/bridge";
 
-// A bridge of the test: the presentations it delivers, the messages sent,
-// and how many subscribe and stop.
-//
 interface fake
 {
   readonly b:       bridge;

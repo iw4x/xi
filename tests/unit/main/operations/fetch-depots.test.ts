@@ -76,9 +76,6 @@ sha1 (s: string): string
   return createHash ("sha1").update (s).digest ("hex");
 }
 
-// A depot of the test: its files, each given as its chunks' text, which
-// lie end to end.
-//
 const depot = 10183;
 const gid   = "83";
 
@@ -117,9 +114,6 @@ steam_manifest (): unknown
   };
 }
 
-// A Steam whose chunks fail as the script says, by chunk text, once each
-// entry, before they come.
-//
 interface fake
 {
   readonly steam:     steam;

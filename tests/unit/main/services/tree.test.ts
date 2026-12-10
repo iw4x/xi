@@ -51,9 +51,6 @@ import type {
   tree_result,
 } from "../../../../xi/main/core/contract";
 
-// Each test gets a directory with the installation's root in it, and an
-// outside directory, where a link may lead.
-//
 let base    = "";
 let root    = "";
 let outside = "";
@@ -113,8 +110,6 @@ digest_of (s: string): sha256_digest
   return d;
 }
 
-// Return the value of a result, throwing on a failure.
-//
 function
 value_of<value> (r: tree_result<value>): value
 {
@@ -124,8 +119,6 @@ value_of<value> (r: tree_result<value>): value
   return r.value;
 }
 
-// Return the kind of a failure, "done" otherwise.
-//
 function
 kind_of<value> (r: tree_result<value>): string
 {
@@ -139,8 +132,6 @@ put (path: string, text: string): Promise<void>
   await writeFile (join (root, path), text);
 }
 
-// The outside directory is untouched.
-//
 async function
 expect_outside_kept (): Promise<void>
 {

@@ -89,9 +89,6 @@ sha (s: string): string
   return createHash ("sha256").update (s).digest ("hex");
 }
 
-// The CDN's world: each channel's builds of client, oldest first, each a
-// file of its build's name. The other components have one build each.
-//
 type world = Readonly<Record<string, readonly string[]>>;
 
 function
@@ -216,8 +213,6 @@ settled (o: outcome<installation, failure>)
 
 const sig = new AbortController ().signal;
 
-// The installation as installed at the client build given, on stable.
-//
 async function
 at (build: string): Promise<installation>
 {

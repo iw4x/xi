@@ -23,9 +23,6 @@ import type {
   cdn_result,
 } from "../../../../xi/main/core/contract";
 
-// Fetch the history from a CDN that answers r, giving the history, the
-// failure, and "cancelled", with the component and channel asked for.
-//
 async function
 fetch (r: cdn_result<history>)
   : Promise<[history | failure | "cancelled", string]>

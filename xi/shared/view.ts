@@ -4,57 +4,87 @@ import type {
   release_id,
 } from "./intent";
 
-// The part of the machine's state that we make available to the renderer.
-// For each state of the machine we have a corresponding view with the same
-// name and with enough information for the renderer to present that state
-// to the user.
+// The representation of the machine's state that we make available to the
+// renderer.
 //
-// The idea here is that the renderer can reconstruct its presentation from
-// the current view without having to know how we ended up in this state.
-// For example, if we return to the sign-in view after an unsuccessful
-// attempt, then whatever we want to tell the user about that attempt must
-// be in the view.
+// The idea here is to have the machine prepare everything the renderer needs
+// to present the current state to the user. In particular, we want to be able
+// to present any of these views without having presented any of the preceding
+// ones. Consider, for example, what happens if the renderer is reloaded in
+// the middle of an installation. Once it receives the current view, it
+// should be able to present much the same thing as it did before the reload.
 //
-// Note that we never pass the machine's state itself to the renderer. In
-// particular, any secrets that we obtain in the course of signing in to
-// Steam remain in the main process. We have to be somewhat careful about
-// this when constructing views for failures since the information returned
-// by the underlying operation may contain some of these secrets.
+// This has some implications for what we put in a view. If, for example, we
+// return to the sign-in page after an unsuccessful attempt to sign in, then
+// whatever information we want to show about that attempt has to accompany
+// the new view. We cannot expect the renderer to have seen the transition
+// from signing_in to sign_in and to have worked out what happened from that.
 //
-// Note also that the view types describe the fields we are allowed to pass
-// to the renderer. TypeScript doesn't prevent an object of one of these
-// types from having additional properties, and IPC will serialize these
-// properties along with the ones declared here. So when constructing a
-// view, we explicitly select the information that is to leave the main
-// process, for every object in it. In particular, we mustn't pass an object
-// from the machine's state on the assumption that returning it as a view
-// will have the effect of removing any of its other fields.
+// There is another aspect to this arrangement which is somewhat more subtle.
+// The machine's state contains information that is necessary for carrying
+// out the installation but which the renderer has no business seeing. In
+// particular, the authorization we obtain from Steam remains in the main
+// process for the duration of its use.
 //
-// The views are meant to be self-contained descriptions of what the user
-// sees at a particular point in time. It is up to the machine to decide
-// what the user can actually do at that point (see intent).
+// Note that the types below give us very little protection in this regard.
+// TypeScript allows an object to have more properties than are described by
+// its type. If we were to return an object from the machine's state as a
+// view, then any additional properties of that object would still be there
+// by the time Electron gets around to serializing it.
+//
+// So when constructing a view, we have to explicitly select the information
+// that we are prepared to pass to the renderer. And we have to do this for
+// the objects contained in the view as well. There is little point in being
+// careful about constructing the outer object if one of its properties ends
+// up referring to an object that contains a refresh token, for example.
+//
+// We need to be particularly careful about this when dealing with failures
+// originating somewhere in an operation. What we get back from the operation
+// may contain information that was useful at the point where the failure
+// occurred but which we cannot make available to the renderer (see failure
+// below).
+//
+// Finally, a view describes what we are presenting to the user at a particular
+// point in time. By the time an intent originating from this view reaches the
+// machine, things may have changed. It is always up to the machine to establish
+// whether it can still act on the intent (see the intent and presentation
+// protocols).
 //
 
 // The information about a failure that we can make available to the user.
 //
-// We assign each failure a code that identifies it independently of how we
-// describe it to the user. This way, for example, someone reporting a
-// failure can give us the code without having to reproduce the wording
-// used by a particular version of Xi. Once assigned, the meaning of a
-// code should remain the same across releases.
+// There are two fairly different uses for this information. When presenting
+// a failure to the user, we would like to give them some idea of what went
+// wrong and, where possible, what they can do about it. If they end up asking
+// someone for help with the failure, we would like them to be able to identify
+// it with somewhat more precision than the wording on the page affords us.
+//
+// The code is primarily for the latter purpose. We expect to be able to change
+// how a failure is worded between releases of Xi without making an existing
+// report of that failure any less useful. For this to work, the meaning of a
+// code has to remain reasonably stable (see failure_code below).
 //
 // The class gives the renderer enough information to choose the wording of
-// the failure. Whether we can recover from the failure depends on the
-// operation and on what happened to the installation in the course of
-// performing it. This is something the machine has to establish. We expect
-// most failures peculiar to the implementation to fall into other and be
-// presented using the same general wording.
+// the failure. For example, there is usually something useful we can tell the
+// user about a failure to write a file on account of insufficient space. For
+// many of the failures peculiar to the implementation, there is little we
+// can reasonably suggest beyond another attempt, assuming one is possible.
 //
-// Note that there is deliberately no message here. An error originating
-// somewhere in the implementation may have a fairly arbitrary message
-// which we cannot assume is suitable for showing to the user (or, for
-// that matter, for passing to the renderer). The wording of the failure
-// is the renderer's responsibility.
+// Note that the class tells us very little about whether we can recover from
+// the failure. Consider a network failure encountered before we have started
+// modifying an installation and the same failure encountered after we have
+// replaced some of its files. We may want to present much the same explanation
+// to the user in both cases, but what we can safely do about the installation
+// may be quite different. The machine has to establish this from what it
+// knows about the operation.
+//
+// There is deliberately no provision for an arbitrary error message here.
+// A message originating in a library may, for example, contain part of a
+// request that we made to Steam. We cannot reasonably examine every possible
+// message that could come back from such a library and establish that it is
+// safe to pass to the renderer.
+//
+// The renderer supplies the wording based on the information described here.
 //
 export interface failure
 {
@@ -62,39 +92,65 @@ export interface failure
   readonly class: "network" | "no_space" | "in_use" | "other";
 }
 
-// The codes we assign to failures. The code is what the user quotes when
-// asking for help, so it says roughly where it went wrong without them
-// having to send us a log.
+// The codes that we assign to failures.
 //
-//   XI-0000  An error that nothing classifies.
-//   XI-0001  A contract violation (a bug).
-//   XI-0002  An operation's internal failure (a bug).
-//   XI-1nnn  Steam refused, nnn is its EResult (XI-1043 is AccountDisabled).
-//   XI-2000  Steam can't be reached.
-//   XI-2001  Steam's app info isn't what we expect.
-//   XI-2002  A depot chunk keeps failing verification.
-//   XI-2003  A depot manifest names an invalid path.
-//   XI-3000  The drive is full.
-//   XI-3001  We aren't allowed to write.
-//   XI-3002  Any other file system error.
-//   XI-3003  A file that we have to replace is in use.
-//   XI-3004  A path in the installation goes through a link.
-//   XI-3005  A file is where the installation needs a directory, and the
-//            reverse.
-//   XI-4000  The CDN can't be reached.
-//   XI-4001  A document on the CDN doesn't decode.
-//   XI-4002  An object from the CDN keeps failing verification.
-//   XI-4003  The CDN answers a status that won't pass.
-//   XI-4004  The release to hold isn't in the channel's history.
-//   XI-4005  The CDN's documents don't make one installation.
-//   XI-5001  The client's executable isn't there.
-//   XI-5002  The client wouldn't start.
-//   XI-5003  Nothing on Linux can run the client.
-//   XI-6001  Steam didn't exit for the library's change.
-//   XI-7000  The installed Xi wouldn't start.
+// The idea behind the numbering is to give us some indication of the part of
+// the implementation in which things went wrong. In many cases this should
+// be enough to narrow down what we need to look at when someone reports a
+// failure, without immediately having to ask them for a copy of the log.
 //
-// Note that a code, once assigned, keeps its meaning, since users quote
-// them in their reports.
+// Note that this is a somewhat coarser distinction than the one we might
+// make internally when dealing with failures. We only need another code if
+// being able to distinguish the corresponding condition in a report would
+// be useful to us.
+//
+// For failures originating in Steam itself, we use its EResult as part of
+// the code. Steam already makes a fairly detailed distinction between these
+// conditions and there is little point in maintaining another numbering of
+// the same failures in Xi.
+//
+//   XI-0000  An error for which we couldn't establish a more useful code.
+//   XI-0001  A violation of a contract within Xi (a bug).
+//   XI-0002  An internal failure of an operation (a bug).
+//   XI-1nnn  An operation refused by Steam, where nnn is its EResult
+//            (for example, XI-1043 corresponds to AccountDisabled).
+//   XI-2000  Unable to communicate with Steam.
+//   XI-2001  Steam's app info is in a form we cannot use.
+//   XI-2002  A depot chunk continues to fail verification after retrying.
+//   XI-2003  A depot manifest specifies a path that we cannot use.
+//   XI-3000  Insufficient space on the file system.
+//   XI-3001  Unable to write on account of insufficient permissions.
+//   XI-3002  A file system failure for which we have no finer distinction.
+//   XI-3003  A file that needs to be replaced is still in use.
+//   XI-3004  A path within the installation goes through a link.
+//   XI-3005  The kind of a file system entry differs from what is required
+//            by the installation (a file where we need a directory, for
+//            example).
+//   XI-4000  Unable to communicate with the CDN.
+//   XI-4001  Unable to decode a document obtained from the CDN.
+//   XI-4002  An object obtained from the CDN continues to fail verification
+//            after retrying.
+//   XI-4003  The CDN responded with a status that the operation cannot
+//            proceed with.
+//   XI-4004  The release requested for a hold is absent from the channel's
+//            history.
+//   XI-4005  The documents obtained from the CDN cannot be resolved into
+//            a consistent installation.
+//   XI-5001  The executable of the requested client is missing.
+//   XI-5002  Unable to start the requested client.
+//   XI-5003  Unable to find a means of running the client on Linux.
+//   XI-6001  Steam failed to exit for a change to its library.
+//   XI-7000  Unable to start the installed instance of Xi.
+//
+// Once assigned, a code should retain its meaning. In particular, if we
+// eventually remove the implementation that produces a certain failure, we
+// should avoid reusing its code for some unrelated failure. There may still
+// be installations of an older version of Xi producing reports with the
+// original meaning.
+//
+// Note that the template literal type used for the Steam codes only describes
+// their prefix. The code that constructs a failure from an EResult is
+// responsible for producing the remainder in the form described above.
 //
 export type failure_code =
   | "XI-0000" | "XI-0001" | "XI-0002"
@@ -106,12 +162,22 @@ export type failure_code =
   | "XI-6001"
   | "XI-7000";
 
-// The user's choice of shortcuts for the installation. We use the same
-// representation when asking the user which shortcuts to create during
-// installation and when presenting the choices for an existing installation.
+// The user's choice of shortcuts for the installation.
 //
-// Note that whether a particular kind of shortcut can be created on the
-// system is a separate matter (see steam_installed below).
+// We use the same representation for the choices made during installation
+// and for the choice recorded for an existing installation. Once we have an
+// installation, the recorded choice is what we use to establish which
+// shortcuts we are expected to maintain for it.
+//
+// Note that a true value here expresses the user's wish to have the
+// corresponding shortcut. There is no implication that we have already
+// created it or that it still exists on the system.
+//
+// Whether a particular kind of shortcut is applicable to the system is
+// represented separately. For example, we may have recorded that the user
+// wants the game in their Steam library, and they may have since removed
+// Steam from the system. We still want to retain their choice in this case
+// (see steam_installed below).
 //
 export interface shortcut_choice
 {
@@ -120,26 +186,43 @@ export interface shortcut_choice
   readonly steam:   boolean;
 }
 
-// A drive that the machine offers as a candidate installation location. A
-// drive without enough space is still a valid member of the list. Its label
-// may be empty for an unnamed volume, in which case the renderer can fall
-// back to the mount.
+// A drive that we can offer as a candidate location for the installation.
 //
-// The id is how the renderer refers to this choice when sending an intent.
-// The mount is provided for presentation purposes, with the actual choice
-// of the installation location being made by the main process.
+// Note that by candidate we mean a drive on which we could conceivably put
+// the installation. There may be insufficient space on it at the moment.
+// We still want to include such a drive in the view since the user may be
+// able to make enough space available on it.
 //
-// We leave it to the main process to establish whether there is enough
-// space on the drive. The renderer uses enough to decide whether the user
-// can proceed with the installation on this drive. In particular, it
-// shouldn't attempt to arrive at this decision by comparing free_size with
-// the size of the installation. Note that we check this again before
-// committing to the installation, since the amount of free space may have
-// changed in the meantime.
+// There is a distinction here between the information we use to identify
+// the choice and the information that we present to the user. We assign
+// the drive an id which the renderer uses to refer back to it. The mount
+// and the label are provided for presentation purposes.
 //
-// Note that free_size is the amount of space that was available at the
-// time we examined the drive. By the time the user makes their choice,
-// some of this space may have been used by another application.
+// In particular, when we get an intent back from the renderer, we resolve
+// the id in the context of the choices we have made available. There is
+// no provision here for the renderer to supply an arbitrary path at which
+// it would like us to create an installation.
+//
+// The label may be empty, for example, for a volume which the user hasn't
+// named. In this case the mount should give the renderer enough information
+// to come up with a reasonably useful description of the choice.
+//
+// We establish whether there is enough space on the drive in the main
+// process. There are some subtleties to working this out which we would
+// prefer to keep out of the renderer. For example, we may eventually have
+// space requirements peculiar to the file system on which the installation
+// is going to reside.
+//
+// For this reason the renderer uses enough when deciding whether to make
+// the confirmation of this choice available to the user. It can use the
+// byte counts to explain the situation to the user, but it mustn't attempt
+// to arrive at another decision by comparing these counts.
+//
+// Of course, there is only so much we can establish about the available
+// space at the point where we prepare this view. The user may spend a
+// considerable amount of time on the location page and some other process
+// may use up the space in the meantime. We have to check again when we are
+// about to commit to the installation.
 //
 // All sizes are in bytes.
 //
@@ -154,15 +237,25 @@ export interface drive
 
 // A release that we can offer the user to hold.
 //
-// The id is how the renderer refers to the release in an intent, with
-// version being the version as we would normally show it to the user.
-// The machine is responsible for resolving the id to a release that can
-// actually be installed.
+// The id identifies the release in the context of the channel to which it
+// belongs. When the user selects a release in the renderer, we get this id
+// back as part of the intent and resolve it in the main process.
+//
+// Note that the version is what we want to show to the user. We can have
+// more than one build published under the same version, so there is no
+// guarantee that it uniquely identifies a release. This is particularly
+// relevant when presenting the history of a development channel.
+//
+// There is little point in having the renderer know where on the CDN the
+// information about this release resides. We have to obtain and examine
+// that information in the main process before we can install the release
+// anyway.
 //
 // We represent the publication time as an integral number of milliseconds
 // since the Unix epoch. The value must be representable as a JavaScript
-// Date. This leaves the interpretation of the time in terms of the user's
-// locale and time zone to the renderer.
+// Date. This gives the renderer sufficient information to present the time
+// according to the user's local conventions without having to agree with
+// the main process on a particular textual representation of a date.
 //
 export interface release
 {
@@ -171,26 +264,38 @@ export interface release
   readonly published_ms: number;
 }
 
-// The progress of an operation in terms of the number of bytes completed
-// out of the total number of bytes for that operation.
+// The progress of an operation for which we can express the amount of work
+// in terms of bytes.
 //
-// Note that what constitutes the operation depends on the view in which
-// we use this information. In particular, during the initial installation
-// we report progress for the current phase of the download (see below).
-// The renderer should take this into account when presenting consecutive
-// progress updates.
+// There is a certain amount of context that accompanies these two numbers.
+// For example, during the initial installation we first obtain the game
+// from Steam and then obtain IW4x from the CDN. The total for the former
+// ceases to be particularly useful once we get to the latter.
 //
-// Both values are non-negative safe integers (in the JavaScript sense),
-// with done never exceeding total. A zero total denotes an operation for
-// which there are no bytes to transfer. The
-// counts pertain to the current operation (or its current phase), and
-// they needn't remain comparable across a restart of that operation.
+// So the counts describe the work associated with the operation (or its
+// current phase) in whose view we find them. Code that compares consecutive
+// values of progress, for example to estimate the remaining time, has to
+// establish that the values pertain to the same work.
 //
-// Some operations have portions for which we cannot report meaningful
-// byte progress. For example, we may still be resolving what needs to
-// be downloaded, or we may have finished downloading it and be doing
-// the work necessary to commit the installation. In such cases the
-// view has a null progress (see updating below).
+// Both counts are non-negative safe integers in the JavaScript sense, and
+// done cannot exceed total. Note that a zero total is a perfectly valid
+// value here. We may have established what needs to be transferred and
+// found that there is nothing to transfer.
+//
+// Some portions of an operation don't lend themselves particularly well
+// to being expressed in bytes. For example, we may still be working out
+// which files need to be obtained before we can establish the total. Or
+// we may have obtained all the files and be doing the work necessary to
+// put them into use.
+//
+// Where a view needs to accommodate such portions of an operation, we
+// represent the absence of meaningful progress with null (see updating
+// below). This way we can distinguish an operation whose total is yet to
+// be established from one for which we have established a total of zero.
+//
+// Note that done reaching total only tells us that we have accounted for
+// all the bytes represented by these counts. The machine may still have
+// some work to do before it can regard the operation as successful.
 //
 export interface progress
 {
@@ -200,169 +305,310 @@ export interface progress
 
 // The state of obtaining the release history for the installed channel.
 //
-// We may have enough information about the installation to present the
-// ready view before we have managed to obtain its release history. There
-// is little reason to delay presenting the rest of the installation in
-// this case, especially since the user may simply want to start the game.
+// There is a fairly common case where we already know enough about the
+// installation to present the ready view but have yet to communicate with
+// the CDN. In particular, the user may have started Xi simply to make a
+// change to their shortcuts and may have no interest in the release history.
 //
-// Similarly, a failure to obtain the history needn't render the entire
-// installation unavailable. We represent such a failure here so that the
-// renderer can deal with it in the part of the view concerned with the
-// history.
+// It would be unfortunate if we had to wait for the CDN before we could
+// present the installation in such cases. There is even the possibility
+// that we won't be able to reach the CDN at all, in which case we would
+// still like the user to be able to do whatever is possible with the
+// installation we already have.
 //
-// Note that a loaded history with no releases is a valid representation
-// of an empty history. The releases are in the order in which the renderer
-// presents them, newest first, and every one of them is a release the user
-// can hold. The machine still checks the id when it gets the intent.
+// So we represent the state of obtaining the history independently of the
+// state of the installation. Once we have the history, we can present it
+// as another piece of information in the ready view. And if obtaining it
+// fails, we can present the failure in the part of the page concerned with
+// the history.
+//
+// Note that an empty array in loaded means that we successfully obtained
+// the history and found no releases that we can offer the user to hold.
+// We need to distinguish this case from the one where we haven't obtained
+// the history yet.
+//
+// The releases are in presentation order (newest first). We only include
+// releases that we can offer the user to hold at the point where we prepare
+// the view.
+//
+// Of course, this information may become out of date by the time the user
+// selects a release. The machine still has to establish that it can act on
+// the corresponding intent.
 //
 export type history_status =
   | {readonly kind: "loading"}
   | {readonly kind: "failed"; readonly failure: failure}
   | {readonly kind: "loaded"; readonly releases: readonly release[]};
 
-// The information about an existing installation that we present in the
-// ready view. We need much the same information in the views corresponding
-// to operations that the user can initiate from there. For example, during
-// an update we still want to show which version is currently installed.
+// The information about an existing installation that we make available
+// in the ready view.
 //
-// When performing an operation that modifies the installation (updating,
-// changing the shortcuts, removing), we continue to present the information
-// from the last committed installation record. Some of the changes may have
-// already been made on disk by the time we present such a view.
+// We need much the same information for the duration of an operation that
+// originates from ready. Consider an update, for example. The renderer may
+// still want to show which version the user has installed and the channel
+// that the installation follows. There is no good reason for it to have
+// to remember the preceding ready view in order to do so.
 //
-// Note that having this information available to the renderer doesn't
-// imply that the installation is still in a state in which we could start
-// the game. We only start describing the new installation once an update
-// has succeeded: merely starting to download a release doesn't make it the
-// installed release.
+// What we describe here is the installation as of the last successful commit
+// of its record. This is worth spelling out since the physical state of the
+// installation during an operation may differ considerably from what is
+// described by that record.
+//
+// In particular, in the course of an update we may have already replaced
+// some of the files belonging to the preceding release. We may know exactly
+// which release we are going to install and may even have obtained all the
+// files belonging to it. We continue to describe the preceding installation
+// until the machine has successfully committed the change.
+//
+// This gives us a reasonably well-defined point at which the renderer starts
+// presenting the new release as installed. It saves us from having to
+// describe all the intermediate arrangements that the operation may have
+// produced on disk.
+//
+// Note that this information by itself says nothing about whether the
+// installation is currently usable. The kind of the view in which we find
+// it tells us what is happening to the installation.
 //
 export interface ready_fields
 {
+  // The channel and the user-facing version of the committed installation.
+  //
+  // During a change of channel, these continue to describe the preceding
+  // installation until we have successfully completed the change. In
+  // particular, resolving a release from another channel doesn't change
+  // the channel of the installed release.
+  //
   readonly channel: channel;
   readonly version: string;
 
-  // The committed build of the installation within channel, which is how
-  // the renderer identifies the installed release in the history. During
-  // an update it still identifies the preceding build.
+  // The identity of the committed release within the installed channel.
   //
-  // Note that the renderer must never use the version for this: nothing
-  // guarantees that a version is unique within a channel's history.
+  // We need this in the renderer primarily to associate the installed
+  // release with the corresponding entry in the history. For example,
+  // when presenting a number of releases from the nightly channel, we
+  // may want to indicate which of them is currently installed.
+  //
+  // Note that comparing versions for this purpose would be incorrect.
+  // There may be several releases with the same version in the history.
+  // The identity of the build is what lets us distinguish them.
+  //
+  // As with channel and version above, this continues to identify the
+  // preceding release for the duration of an update.
   //
   readonly installed: release_id;
 
-  // The release at which the installation is being held, or null if the
-  // installation is following its channel.
+  // The release at which the installation is being held, or null if we
+  // are following the channel.
   //
-  // We provide the release itself since we may need to present information
-  // about it before we have obtained the release history for the channel.
+  // There is a small complication here in that we may be able to present
+  // the installation before obtaining the history for its channel. We
+  // could have represented the hold as just the release id and expected
+  // the renderer to look it up in the history. This would leave us unable
+  // to present a useful description of the hold until we obtained the
+  // history from the CDN.
   //
-  // If the installation is being held, then held describes the installed
-  // release (that is, held.id is installed). We commit the hold together
-  // with the installation of the corresponding release.
+  // So we provide the description of the held release here independently
+  // of whatever we currently know about the history.
+  //
+  // Note that a hold is part of the committed state of the installation.
+  // We may, for example, need to install an older release in the course
+  // of establishing a hold. Until we have successfully installed it, the
+  // installation retains its preceding hold status.
+  //
+  // As a result, if held is present, held.id is always equal to installed.
+  // A view cannot describe an installation as being held at a release
+  // which we have yet to install.
   //
   readonly held: release | null;
 
-  // The current choice of shortcuts for the installation. We need this
-  // information both to show the user which shortcuts they have chosen
-  // and to provide the initial values when they decide to change this
-  // choice.
+  // The recorded choice of shortcuts for the installation.
   //
-  // Note that this is the choice recorded for the installation. It
-  // doesn't necessarily mean that the corresponding shortcuts still
-  // exist on the system (the user may have removed them by hand).
+  // Besides presenting the current choice to the user, the renderer needs
+  // these values when initializing the controls through which the user can
+  // make another choice.
+  //
+  // Note that the recorded choice remains useful to us in the event that
+  // the shortcuts have disappeared. For example, if the user removes a
+  // desktop shortcut by hand, we still have enough information to establish
+  // that the installation is missing a shortcut which we were expected
+  // to create for it.
+  //
+  // The presence of the shortcuts on the system is established separately
+  // (see missing_shortcuts below).
   //
   readonly shortcuts: shortcut_choice;
 
-  // Whether Steam is installed, which the Steam shortcuts need. This is
-  // independent of the recorded choice: the choice may include Steam after
-  // Steam has been removed. The machine checks again when it changes the
-  // shortcuts.
+  // Whether we found an installation of Steam on the system.
+  //
+  // This is used by the renderer to establish whether it makes sense to
+  // offer the user the choice of adding the game to their Steam library.
+  //
+  // Note that it is possible for shortcuts.steam to be true and
+  // steam_installed to be false. For example, Steam may have been removed
+  // from the system since we recorded the choice. There is no inconsistency
+  // in the view in this case.
+  //
+  // Much like the amount of free space on a drive, this describes something
+  // we established at a particular point in time. Steam may have been
+  // removed by the time the user confirms a change to their shortcuts.
+  // The operation performing the change has to deal with this possibility.
   //
   readonly steam_installed: boolean;
 
-  // What we currently know about the presence of the shortcuts that the
-  // user has chosen for this installation (see shortcuts above). We
-  // establish this in the background since there is little reason to
-  // delay presenting the ready view until we have this information.
+  // What we currently know about the presence on the system of the shortcuts
+  // that the user has chosen for the installation.
   //
-  // Note that we are only concerned here with the shortcuts that the user
-  // has chosen to have. A shortcut that the user hasn't chosen isn't
-  // considered missing.
+  // We establish this separately from obtaining the installation record.
+  // The record gives us enough information to present the installation and
+  // there is little point in delaying this until we have examined the
+  // corresponding entries on the system.
   //
-  // We reset this information to unknown whenever we perform an operation
-  // that may change the shortcuts on the system or when we start another
-  // check.
+  // So initially we may have unknown here. Once we have examined the
+  // shortcuts, we can publish another view indicating whether we found
+  // any of them to be missing.
   //
-  // Note that we may still have a check outstanding at this point. We must
-  // discard its result since it pertains to the shortcuts as they were
-  // before we started this work.
+  // Note that we are only interested in the presence of shortcuts which
+  // we expect to find based on the recorded choice. In particular, if the
+  // user has chosen not to have any shortcuts, then none is a perfectly
+  // valid result.
+  //
+  // We have to be somewhat careful about retaining this information across
+  // operations on the installation. Once we start an operation that may
+  // modify the shortcuts, what we established about their presence before
+  // the operation is of little use to us. We reset it to unknown until we
+  // have had a chance to examine the new arrangement.
+  //
+  // There is another possibility here in that the preceding examination may
+  // still be in progress when we start modifying the shortcuts. Its result
+  // may arrive after we have made the changes. We must discard this result
+  // since it describes the shortcuts as they were before the operation.
   //
   readonly missing_shortcuts: "unknown" | "none" | "some";
 
-  // The release history is for the installed channel only. In particular,
-  // presenting the ready view doesn't require obtaining the histories of
-  // the other channels. Should the user decide to switch channels, we
-  // resolve the installation target as part of that operation.
+  // The history of the installed channel.
+  //
+  // We are only concerned here with the channel that the installation
+  // currently belongs to. There is no need to obtain the history of every
+  // available channel in order to present an existing installation.
+  //
+  // Should the user decide to switch channels, the operation performing
+  // the switch establishes what we can install from the requested channel.
+  // Once we have committed the new installation, we can obtain its history
+  // in the usual way.
+  //
+  // Note that any history we retain during the switch pertains to the
+  // preceding channel. As with missing_shortcuts above, we have to discard
+  // the result of an outstanding request if it arrives after we have
+  // committed an installation to which the result no longer pertains.
   //
   readonly history: history_status;
 
-  // The directory that we are going to remove in its entirety should the
-  // user decide to remove the installation.
+  // The root directory of the installation. The main reason we make it
+  // available to the renderer is so that we can show it to the user when
+  // asking them to confirm the removal of the installation.
   //
-  // We make the directory available to the renderer so that it can tell
-  // the user what is about to be removed. This is particularly relevant
-  // if the user has put some of their own files in this directory since
-  // these files will be removed along with the game.
+  // Note that we are going to remove the entire directory. The user may
+  // have placed some files there since we installed the game and these
+  // will be removed as well. So it seems reasonable to show the user
+  // exactly which directory we intend to remove.
   //
-  // The removal operation takes care of removing the shortcuts created
-  // for the installation. The user can choose whether to have their
-  // settings removed as part of the same operation.
+  // We take care of removing the installation's shortcuts as part of
+  // the same operation. As for the user's settings, we let the user
+  // decide whether to keep them (they may be reinstalling the game).
   //
-  // Note that the intent authorizing the removal doesn't contain a path.
-  // The machine already knows which installation we are removing and
-  // derives the path from that installation. Before removing anything, it
-  // establishes that the directory really is the installation's, since a
-  // damaged record could name something broader, and it asks the user again
-  // if the directory has changed since this view.
+  // Note that the renderer has no need to pass this path back to us
+  // when the user confirms the removal. We know which installation
+  // we are dealing with and can obtain its directory from the
+  // installation record.
+  //
+  // We do, of course, need to establish that what we have in the record
+  // is actually the root of the installation before removing anything.
+  // Think of what could happen if, on account of a bug in the code that
+  // maintains the record, we ended up with the root of the drive here.
+  //
+  // There is another subtlety here: the installation we have when we
+  // receive the confirmation may no longer be the one we had when we
+  // asked for it. In particular, if the installation directory has
+  // changed in the meantime, we need to show the user the new directory
+  // and ask them to confirm its removal.
   //
   readonly root: string;
 }
 
 // The reason why the preceding attempt to sign in was unsuccessful.
 //
-// We distinguish the cases where we can tell the user something useful
-// about what they should do next. If Steam rejected the credentials, for
-// example, then it makes sense to suggest checking what was entered. If
-// Steam is restricting sign-ins, then asking the user to enter the same
-// information again is unlikely to accomplish much.
+// We make a somewhat finer distinction here than we do for most failures
+// since there are several conditions that we can reasonably expect to
+// encounter in the course of signing in and for which we have something
+// useful to suggest to the user.
 //
-// We have other for failures which we cannot reasonably attribute to any
-// of the known cases. In particular, we should only use network if we
-// have established that the failure has something to do with reaching
-// Steam. The known cases are expected conditions and need no code, while
-// other is unexpected and carries one, for the user to report.
+// For example, if Steam rejected the credentials, it makes sense to let
+// the user know that they may have entered the wrong account name or
+// password. If Steam is restricting the rate at which they can sign in,
+// then we would probably do more harm than good by encouraging them to
+// keep entering the same information.
 //
-// Note that other means we couldn't reduce the failure to one of the
-// conditions we normally encounter when signing in. We may still know
-// something about its cause (see the class in failure).
+// We only use one of these reasons if we have established that it describes
+// what happened. In particular, the fact that we didn't manage to sign in
+// doesn't give us sufficient grounds for attributing the failure to the
+// network. There are quite a few things that can go wrong between making
+// the request and obtaining authorization from Steam.
+//
+// For conditions that we expect to encounter during sign-in, the reason is
+// sufficient for the renderer to prepare a useful explanation. For anything
+// we couldn't reduce to one of these conditions, we provide the usual
+// information about the failure so that the user has a code to report.
+//
+// Note that other here means that the failure doesn't fall into one of
+// the conditions for which the sign-in page has special wording. We may
+// still have been able to classify the underlying failure (see failure).
 //
 export type sign_in_failure =
   | {readonly reason: "credentials" | "attempts" | "network"}
   | {readonly reason: "other"; readonly failure: failure};
 
-// The Steam Guard challenge. The domain is that of the email address to
-// which Steam sent the code, which only exists for an email challenge. A
-// device challenge asks for the code generated by Steam's mobile app.
+// The Steam Guard challenge that we are currently dealing with.
 //
-// @@ Steam can also approve a sign-in through the mobile app without any
-//    code, which we don't represent yet.
+// Steam may require the user to supply some additional information before
+// it authorizes a sign-in. What we need from the user depends on how they
+// have configured Steam Guard for their account.
+//
+// In the case of an email challenge, Steam may provide the domain of the
+// address to which it sent the code. We can use this to give the user some
+// indication of where to look for the message. Note that the domain is
+// optional even when we know that Steam issued an email challenge.
+//
+// The device challenge represents the case where we need the user to enter
+// the code generated by the Steam mobile application. There is no email
+// address associated with this challenge, so there is no domain to include
+// in its representation.
+//
+// What we describe here is the challenge itself. The machine retains the
+// information necessary to continue the corresponding attempt to sign in
+// once we get a response from the user.
+//
+// @@ Steam has another means of approving a sign-in through the mobile
+//    application whereby the user can approve the request directly on
+//    the device. We will probably need another kind of challenge for this
+//    case since there is no code for the user to enter in Xi.
 //
 export type steam_guard_challenge =
   | {readonly method: "email"; readonly domain: string | null}
   | {readonly method: "device"};
 
-// The progress of the download, within its current phase (see downloading
-// below).
+// The progress of the initial installation within its current phase.
+//
+// We obtain the base game from Steam before obtaining the IW4x files.
+// These are sufficiently distinct portions of the installation that it
+// makes sense to present their progress separately.
+//
+// In particular, the total for the IW4x portion needn't have any relation
+// to the total for the Steam portion. Once we switch phases, the byte
+// counts pertain entirely to the new phase.
+//
+// The phase also gives the renderer a way of establishing that an estimate
+// based on the progress of the preceding phase is no longer applicable
+// (see downloading below).
 //
 export interface download_fields extends progress
 {
@@ -371,343 +617,784 @@ export interface download_fields extends progress
 
 // The views of the main machine.
 //
+// For every state of the machine that we present to the user, we have a
+// corresponding member of this union. The kind identifies the state and
+// the rest of the member describes the information that is available in
+// that state.
+//
+// Note that quite a few of these views contain nothing besides their kind.
+// This is sufficient for states in which all we can usefully tell the
+// user is that a certain operation is taking place. We can extend the
+// corresponding view once we have something more useful to report about
+// the operation.
+//
+// In particular, there is no need to expose the state of the underlying
+// operation here merely to give the renderer some indication that there
+// is work in progress.
+//
 export type main_view =
 
   // We couldn't read the information necessary to establish the state of
-  // the installation. The renderer has enough information to present
-  // the failure without having to know anything about how this
-  // information is stored.
+  // the installation.
+  //
+  // At this point we may know that there is some information on disk
+  // pertaining to an installation, but we haven't been able to establish
+  // what it describes. For example, there may be an installation record
+  // which we cannot read on account of the permissions on the file.
+  //
+  // We have to be careful about treating such a condition as the absence
+  // of an installation. Doing so could lead us into creating another
+  // installation in a location that is already being used by the existing
+  // one.
+  //
+  // The failure is sufficient for the renderer to present the condition.
+  // There is no need for it to know which file we were reading or how
+  // the information about the installation is stored.
   //
   | {readonly kind: "unreadable"; readonly failure: failure}
 
-  // We need to install Xi itself before proceeding with the installation
-  // of the game. The destination is where the main process is going to
-  // install Xi should the user agree to proceed.
+  // We are running an instance of Xi which needs to be installed before
+  // we can proceed with the installation of the game.
+  //
+  // There is some work that has to take place here independently of the
+  // game installation. In particular, we need an installed instance of
+  // Xi which will remain available to maintain the game once we have
+  // installed it.
+  //
+  // The destination is the location at which we intend to install Xi.
+  // We provide it so that the user knows where Xi itself is going to
+  // reside before authorizing this operation.
+  //
+  // Once the user has authorized the installation, we enter installing_xi
+  // for the duration of the work. The machine takes care of establishing
+  // what needs to happen once the installation of Xi is complete.
   //
   | {readonly kind: "install_xi"; readonly destination: string}
   | {readonly kind: "installing_xi"}
 
-  // We found an existing installation of Xi to which we can hand over
-  // control. The running instance will close once the handover has
-  // succeeded.
+  // We found an installed instance of Xi to which we can hand over
+  // control.
   //
-  // Note that failure to start the installed instance leaves us with
-  // nowhere to hand over control, so we need a view in which we can
-  // present this failure.
+  // The idea here is that once Xi has been installed, starting another
+  // instance from the original distribution should result in the
+  // installed instance taking over. This saves us from having to maintain
+  // the game from a copy of Xi which the user may subsequently remove
+  // from their downloads directory.
+  //
+  // There is an interval between establishing that we have an installed
+  // instance to which we can hand over control and successfully starting
+  // that instance. We present handing_over for the duration of this
+  // interval.
+  //
+  // Note that finding an installed instance doesn't guarantee that we
+  // can start it. If starting it fails, we still have the current instance
+  // available to present the failure to the user.
   //
   | {readonly kind: "handing_over"}
   | {readonly kind: "handover_failed"; readonly failure: failure}
 
+  // The initial page of the game installation.
+  //
+  // There is no information peculiar to an installation that the renderer
+  // needs at this point. Once the user elects to proceed, the machine
+  // starts establishing the information necessary to perform the
+  // installation.
+  //
   | {readonly kind: "welcome"}
 
-  // We may return to the sign-in view several times in the course of
-  // obtaining authorization from Steam. In this case we can populate
-  // the account field from the information we already have and indicate
-  // why the preceding attempt failed.
+  // We need the user to provide the credentials for the Steam account
+  // with which we are going to obtain the game.
   //
-  // Note that these two pieces of information are independent. We can
-  // have an account name to suggest without there having been an
-  // unsuccessful sign-in attempt.
+  // We may get to this state several times in the course of establishing
+  // authorization. For example, we may have attempted to sign in with
+  // the credentials supplied by the user and discovered that Steam
+  // wouldn't accept them.
   //
-  // There is intentionally no provision for populating the password
-  // field from the view. Whatever happens to a password that was used
-  // in an attempt to sign in is a matter for the main process.
+  // It would be somewhat inconvenient if we made the user enter their
+  // account name again in this case. We already have the name available
+  // in the main process and can provide it when preparing another
+  // sign-in view.
+  //
+  // We also provide whatever we established about the preceding failure
+  // so that the renderer can explain why we are asking the user to sign
+  // in again.
+  //
+  // Note that having an account name to suggest is independent of whether
+  // there has been a failure. We may have obtained the account name from
+  // an existing installation record, for example.
+  //
+  // There is deliberately no corresponding provision for the password.
+  // Whatever use the machine makes of a password supplied in an intent
+  // is confined to the main process. If we need the user to supply it
+  // again, the renderer starts with an empty password field.
   //
   | {readonly kind:             "sign_in";
      readonly account:          string | null;
      readonly previous_failure: sign_in_failure | null}
 
+  // An attempt to obtain authorization from Steam is in progress.
+  //
+  // We retain the account name here since it is useful to indicate which
+  // account we are currently attempting to sign in with. This is
+  // particularly helpful if the user has several Steam accounts.
+  //
+  // We may get here in response to the initial submission of credentials
+  // or in response to the submission of additional information requested
+  // by Steam (see steam_guard below).
+  //
+  // From the renderer's point of view, both cases amount to waiting for
+  // the outcome of the attempt. The machine has the information necessary
+  // to distinguish them and to decide what to do with the outcome.
+  //
   | {readonly kind: "signing_in"; readonly account: string}
 
-  // Steam requires some additional information before it will authorize
-  // the sign-in. The method indicates which kind of Steam Guard challenge
-  // we are currently dealing with.
+  // Steam needs some additional information from the user before we can
+  // proceed with the attempt to sign in.
   //
-  // We may know the domain of the email address to which Steam has sent
-  // the code. This is useful for telling the user where to expect the
-  // email, but we must be able to present the challenge without this
-  // information.
+  // We include the challenge in the view so that the renderer can work
+  // out what it needs to ask the user for. For an email challenge, we
+  // may also have the domain of the address to which Steam has sent the
+  // code.
   //
-  // As with the sign-in view, we may return here after an unsuccessful
-  // attempt, in which case we indicate that the preceding code was
-  // rejected without including the code itself in the view. While Steam
-  // checks a submitted code we are in signing_in, so the user can't submit
-  // another one meanwhile.
+  // Note that we may return here after submitting a code to Steam. If
+  // Steam indicates that the code was incorrect, we want to present the
+  // same challenge with an indication that the preceding code was
+  // rejected.
+  //
+  // As with the password in sign_in, we have no reason to include the
+  // rejected code in the view. The fact that the code was rejected is
+  // all the information the renderer needs about the preceding attempt.
+  //
+  // There is a period after submitting the code during which we don't
+  // know whether Steam is going to accept it. We enter signing_in for
+  // this period. In particular, we don't present another challenge and
+  // allow the user to submit another code before we have dealt with the
+  // outcome of the preceding submission.
   //
   | ({readonly kind:       "steam_guard";
       readonly wrong_code: boolean} & steam_guard_challenge)
 
-  // Having signed in successfully doesn't yet tell us whether we can
-  // proceed with the installation. We still need to establish that the
-  // account has access to the game.
+  // Having obtained authorization from Steam, we still need to establish
+  // that we can obtain the game using the authorized account.
   //
-  // If it doesn't, we show which account was used. This should help with
-  // the fairly common situation where someone has more than one Steam
-  // account and has inadvertently signed in with the wrong one.
+  // A successful sign-in tells us that Steam has accepted the account's
+  // credentials. We have yet to establish whether the account has the
+  // entitlement necessary to perform the installation.
+  //
+  // There is a separate view for the case where we have established
+  // that the account doesn't have access to the game. In this case it
+  // would be of little use to report that we failed to sign in, since
+  // signing in is precisely what we have managed to do.
+  //
+  // We include the account in no_game since one fairly common explanation
+  // for this situation is that the user has inadvertently signed in with
+  // another of their accounts. Showing them the account gives them a
+  // chance to establish whether this is what happened.
   //
   | {readonly kind: "checking_ownership"}
   | {readonly kind: "no_game"; readonly account: string}
 
-  // The choice of the channel to install. We can have a selected channel
-  // without having resolved the release that will be installed from it.
-  // It is during resolution that we establish what the installation
-  // will actually consist of.
+  // The choice of the channel from which we are going to install IW4x.
+  //
+  // At the point where we present this choice, we needn't know which
+  // release is currently published in any of the channels. The channel
+  // is what the user selects, and once they have confirmed their choice,
+  // we resolve it into a concrete installation.
+  //
+  // Note that we may return to this view in the course of onboarding.
+  // We retain the selected channel so that the user doesn't have to
+  // make the same choice again when going back to examine some of the
+  // preceding choices.
+  //
+  // Resolving the channel involves establishing what we are going to
+  // install. In particular, we need to know enough about the resulting
+  // installation to establish its space requirements before we can
+  // sensibly offer the user a choice of where to put it.
   //
   | {readonly kind: "channel"; readonly selected: channel | null}
   | {readonly kind: "resolving"; readonly channel: channel}
 
-  // At this point we have established how much space the installation
-  // requires and can offer the user a choice of where to put it.
+  // The choice of the location at which we are going to install the
+  // game.
   //
-  // The selected drive, if any, is identified in terms of the same ids
-  // that appear in drives. The renderer uses these ids to associate the
-  // selection with one of the choices. The ids are unique within drives,
-  // and if selected is not null, then there is a drive with this id in
-  // drives: if a drive that the user had selected is no longer available
-  // when we next examine the drives, we clear the selection. A selected
-  // drive that no longer has enough space stays selected, but the user
-  // can't confirm it.
+  // By the time we get here, we have established the space requirements
+  // of the installation and have examined the drives on the system with
+  // these requirements in mind.
   //
-  // We provide required_size (in bytes) separately from the information
-  // about each drive since we may need to tell the user how much space is
-  // required without reference to any particular drive.
+  // Note that drives contains the choices we can present to the user,
+  // including drives that don't currently have enough space. It is quite
+  // possible that none of the drives in the array has enough space when
+  // we prepare the view.
+  //
+  // We represent the selected drive by its id in the same way as the
+  // intent through which the renderer communicates a new selection to
+  // us. The ids are unique within the array and a non-null selected
+  // always identifies a member of this array.
+  //
+  // This is something we have to account for when we examine the drives
+  // again. Consider a removable drive which the user selected and which
+  // has since been disconnected from the system. We can no longer
+  // present it as the selected member of the list and have to clear
+  // the selection.
+  //
+  // A somewhat different situation is where the selected drive is still
+  // present but no longer has enough space. We retain the selection
+  // in this case. The renderer can still indicate which drive the user
+  // selected and explain why they cannot currently proceed with it.
+  //
+  // We provide the required size separately since it is a property of
+  // the installation we resolved. We may want to present it even when
+  // there are no drives available to choose from.
+  //
+  // As with the sizes in drive, required_size is expressed in bytes.
   //
   | {readonly kind:          "location";
      readonly drives:        readonly drive[];
      readonly required_size: number;
      readonly selected:      drive_id | null}
 
-  // Besides the current choice of shortcuts, the renderer needs to know
-  // whether creating shortcuts in Steam is applicable to this system.
-  // We have this information separately since an unchecked choice doesn't
-  // tell us whether the user can actually select it.
+  // The choice of shortcuts to create for the installation.
+  //
+  // There is relatively little we need to know about the installation
+  // in order to present this choice. We have the current choice and
+  // an indication of whether the Steam library is available to us.
+  //
+  // Note that a false value in choice.steam may mean that the user
+  // doesn't want a Steam shortcut or that they haven't been able to
+  // select one on account of Steam being absent from the system.
+  //
+  // We need to distinguish these cases when presenting the control.
+  // This is why steam_installed is provided independently of the
+  // current choice.
   //
   | {readonly kind:            "shortcuts";
      readonly choice:          shortcut_choice;
      readonly steam_installed: boolean}
 
+  // We are committing to the installation described by the choices
+  // made during onboarding.
+  //
+  // Up to this point we have been establishing what the user wants us
+  // to install. There is some work to be done before we can actually
+  // proceed with obtaining the files for the installation.
+  //
+  // In particular, the information on which we based some of the
+  // choices may have changed since the user made them. The machine
+  // establishes whether the chosen installation can still be carried
+  // out before proceeding.
+  //
   | {readonly kind: "committing"}
+
+  // We are attempting to restore authorization for a Steam account
+  // for which we already have some information.
+  //
+  // This is useful when continuing an installation which we started
+  // previously. We may be able to obtain the necessary authorization
+  // without having the user go through the sign-in procedure again.
+  //
+  // The account is the one for which we are attempting to restore the
+  // authorization. We have no reason to make any of the information
+  // used to perform the restoration available to the renderer.
+  //
   | {readonly kind: "restoring"; readonly account: string}
 
-  // We use the same representation of progress throughout downloading
-  // and the two states involved in pausing the download. In all three
-  // cases we want to show the user how far the installation has progressed
-  // within its current phase.
+  // We are obtaining the files for the installation.
   //
-  // Note that requesting a pause doesn't necessarily cause the underlying
-  // operation to stop at that very instant. There may still be some work
-  // in progress which needs to finish before the operation can acknowledge
-  // the pause. As a result, the progress we report in pausing may continue
-  // to advance. Once we get to paused, it should remain unchanged until
-  // we resume the operation.
+  // There are three states concerned with this portion of the
+  // installation. We may be actively obtaining the files, waiting
+  // for the operation to acknowledge a request to pause, or waiting
+  // for the user to resume an operation that has acknowledged such
+  // a request.
   //
-  // We report progress separately for the two phases of the download.
-  // In particular, upon switching from depots to iw4x, both done and
-  // total pertain to the IW4x download. The renderer shouldn't interpret
-  // this change in the byte counts as a regression in the progress of
-  // the preceding phase.
+  // We use the same representation of progress in all three states.
+  // From the user's point of view it is still the same installation
+  // in progress, and we want to continue presenting how far it has
+  // progressed when the user pauses it.
+  //
+  // There is a subtlety to the distinction between pausing and paused.
+  // When the user asks us to pause the download, there may be some
+  // work already in progress that the operation needs to complete
+  // before it can stop.
+  //
+  // For example, the operation may need to finish dealing with a
+  // portion of the download which it has already started processing.
+  // We can still receive progress updates for the operation during
+  // this interval and should continue presenting them to the user.
+  //
+  // Once the operation has acknowledged the pause, we enter paused.
+  // At this point the progress should remain unchanged until we resume
+  // the operation.
+  //
+  // Note also that the progress is for the current phase of the
+  // download. Once we finish obtaining the game from Steam and start
+  // obtaining IW4x, both counts describe the latter.
+  //
+  // In particular, the renderer should discard any estimate that it
+  // has accumulated from the progress of the preceding phase. The
+  // change in the counts may otherwise appear to be a fairly large
+  // regression in the progress of the installation.
   //
   | ({readonly kind: "downloading"} & download_fields)
   | ({readonly kind: "pausing"} & download_fields)
   | ({readonly kind: "paused"} & download_fields)
 
-  // We have finished downloading what we need for the installation and
-  // are performing whatever work remains before we can present it as
-  // ready. Reaching the end of the download by itself doesn't mean that
-  // the installation is ready for use.
+  // We have obtained what we need for the installation and are doing
+  // whatever work remains before the installation can be put into use.
+  //
+  // There is a temptation to regard the installation as complete once
+  // the download has reached its total. In practice, there may still
+  // be work whose failure would prevent us from presenting the
+  // installation as ready.
+  //
+  // We don't currently have a particularly useful way of expressing
+  // the progress of this work in bytes. We present finishing for its
+  // duration and let the renderer indicate that the installation is
+  // still being completed.
+  //
+  // It is the subsequent transition to ready that establishes that
+  // the installation has been successfully committed.
   //
   | {readonly kind: "finishing"}
 
-  // An operation failed and we don't have a more specific view in which to
-  // present the failure. By the time we get here, the machine must have
-  // established what we can safely do about the failed operation, and it
-  // retains whatever information it needs to retry it.
+  // An operation failed and we have no view peculiar to the condition
+  // which prevented it from completing.
   //
-  // We may know very little about the cause of the failure itself. This
-  // needn't prevent us from making another attempt if we know that doing
-  // so is safe.
+  // By the time we get here, the machine has to have established what
+  // can be done about the failed operation. In particular, if we are
+  // going to offer the user another attempt, we need to retain whatever
+  // information is necessary to make that attempt safely.
   //
-  // Note that the renderer needn't know which operation we were
-  // performing in order to request a retry. The interpretation of such
-  // a request is a matter for the machine, which knows where we failed
-  // and what needs to be done to continue from there.
+  // Note that the information necessary to explain a failure to the
+  // user may have very little to do with the information necessary
+  // to recover from it. We may have failed somewhere in a library
+  // for reasons that we cannot establish with much precision, but
+  // still know that repeating the operation from a certain point is
+  // safe.
+  //
+  // There is no need for the renderer to know what this point is or,
+  // for that matter, which operation it is going to retry. It sends
+  // the retry intent and the machine interprets it in the context of
+  // the failed operation it has retained.
+  //
+  // This arrangement also allows us to change how we recover from an
+  // operation without having to change how the corresponding failure
+  // is presented to the user.
   //
   | {readonly kind: "failed"; readonly failure: failure}
 
-  // A rate limit that prevents us from proceeding with an operation.
-  // Depending on what we have been told by the service imposing the
-  // limit, we may or may not know when we can expect to retry.
+  // We cannot proceed with an operation at the moment on account of
+  // a rate limit imposed by one of the services we use.
   //
-  // If we have a retry time, it is an absolute time expressed as an
-  // integral number of milliseconds since the Unix epoch, representable as
-  // a JavaScript Date. The renderer can use it to indicate approximately
-  // how much longer the user has to wait.
+  // Depending on the information supplied by the service, we may be
+  // able to give the user some indication of when another attempt
+  // is likely to be possible.
   //
-  // Note that the decision to make retry available belongs to the
-  // machine. The retry time is our current estimate of when the operation
-  // may become available again, and reaching it doesn't mean that we have
-  // established that another attempt can be made. The renderer uses
-  // retry_available to decide whether to offer another attempt, and a
-  // change in it arrives like any other change to the view.
+  // We represent this as an absolute time expressed as an integral
+  // number of milliseconds since the Unix epoch, representable as a
+  // JavaScript Date. This allows the renderer to present the remaining
+  // time without having to obtain another view every second merely
+  // to update a countdown.
+  //
+  // Note that we may have no reasonable estimate of the remaining
+  // time, in which case retry_at_ms is null.
+  //
+  // There is an important distinction between the time at which we
+  // expect to be able to retry and the machine having made another
+  // attempt available to the user. The former is information that
+  // we can present to the user. The latter depends on the state of
+  // the machine.
+  //
+  // For example, the renderer may have reached the end of the
+  // countdown but the machine may still be dealing with something
+  // that prevents it from retrying the operation.
+  //
+  // So the renderer uses retry_available to establish whether to
+  // offer another attempt. If this changes, the machine publishes
+  // another view in the usual way.
   //
   | {readonly kind:            "rate_limited";
      readonly retry_at_ms:     number | null;
      readonly retry_available: boolean}
 
   // We couldn't proceed with an operation on account of insufficient
-  // space at the location where it needs to take place.
+  // space at a location where the operation needs to write something.
   //
-  // We need to identify the location since the space requirements of
-  // an operation may concern a different location from the one the user
-  // originally selected for the installation.
+  // There is some additional information we can provide in this case
+  // which makes the failure considerably easier for the user to deal
+  // with. In particular, we can tell them where they need to make
+  // space available and how much space we established was missing.
   //
-  // The sizes are in bytes and reflect what we established when the
-  // operation encountered this condition. The user may have freed some
-  // space by the time they see this view.
+  // Note that the location needn't be the location at which the user
+  // originally chose to install the game. An operation may require
+  // space at another location in the course of preparing its result.
   //
-  // The required_size is the amount of free space that we need at this
-  // location in order to proceed with the operation. The difference between
-  // it and free_size is how much additional space the user would have had
-  // to free at the time we made this determination. Note that we may have
-  // already written some of the files by this point, so this needn't be the
-  // original space requirement of the installation.
+  // Both sizes are expressed in bytes and describe the situation at
+  // the point where we established that we couldn't proceed.
   //
-  // If the system reports that the storage is exhausted without us being
-  // able to establish the shortfall, we present the failure in failed.
+  // The required size is the amount of free space necessary to carry
+  // out the work for which we were checking the available space.
+  // Subtracting free_size from required_size gives us the shortfall
+  // at the point where we made this determination.
+  //
+  // There is a subtlety here in that we may have already performed
+  // quite a bit of the operation by this point. For example, we may
+  // have already obtained some of the files necessary for the
+  // installation. There is no reason for the required size here to
+  // correspond to the size we originally presented during onboarding.
+  //
+  // Of course, the user may have already made some space available
+  // by the time they get to see this view. We check again when we
+  // attempt to proceed with the operation.
+  //
+  // Note that we don't always have enough information to construct
+  // this view. A file system operation may report that the available
+  // space has been exhausted without giving us a reasonable way of
+  // establishing how much more space we need.
+  //
+  // In this case we present the usual failure view with the no_space
+  // class. We should avoid inventing byte counts simply to be able
+  // to use this view.
   //
   | {readonly kind:          "no_space";
      readonly location:      string;
      readonly free_size:     number;
      readonly required_size: number}
 
-  // We have encountered a condition under which this version of Xi
-  // cannot proceed.
+  // We encountered a condition with which this version of Xi cannot
+  // proceed.
   //
-  // We distinguish this case from an ordinary failure since repeating
-  // the operation is unlikely to accomplish anything. The condition
-  // that prevents us from proceeding must first be resolved.
+  // We currently use this view when we find an installation record
+  // written by a newer version of Xi whose representation we don't
+  // support.
   //
-  // Currently there is exactly one such condition, an installation record
-  // written by a newer version of Xi, so the view needs nothing more.
+  // Note that there is nothing necessarily wrong with the installation
+  // in this case. The record may be perfectly valid as far as the
+  // version of Xi which created it is concerned.
+  //
+  // We have to preserve the installation in this situation since we
+  // cannot establish the meaning of all the information recorded for
+  // it. Attempting to recover it using the assumptions made by this
+  // version of Xi could end up damaging an otherwise valid installation.
+  //
+  // There is little point in offering another attempt at the same
+  // operation until the user has dealt with the condition preventing
+  // us from proceeding.
+  //
+  // @@ Currently we have exactly one condition for which we use this
+  //    view, so the kind is sufficient to identify it. If we end up
+  //    using it for something else, we will probably need to describe
+  //    the reason here so that the renderer can suggest something
+  //    appropriate to the user.
   //
   | {readonly kind: "unsupported"}
 
-  // We found a damaged installation and have kept something from it that
-  // the user may need to examine or recover. We make its location
-  // available to the renderer so that we can tell the user where it is.
+  // We encountered a damaged installation and have preserved something
+  // from it which may be useful to the user.
   //
-  // We only enter this state once we have successfully made the copy at
-  // the location reported here.
+  // For example, the information we found on disk may be of some use
+  // when trying to establish what happened to the installation, even
+  // though we couldn't use it to continue maintaining the installation.
+  //
+  // We provide the location at which we kept this information so that
+  // the renderer can tell the user where to find it.
+  //
+  // Note that by the time we get here, the information must actually
+  // have been preserved at the reported location. We cannot present
+  // a path at which we intend to keep a copy and then proceed on the
+  // assumption that making the copy is going to succeed.
+  //
+  // If we fail to preserve the information, we have another failure
+  // to deal with before we can present the installation in this state.
   //
   | {readonly kind: "damaged"; readonly kept: string}
 
-  // We found an installation that requires some recovery work before
-  // we can establish its state. This can happen, for example, if Xi
-  // was terminated in the middle of an operation that modifies the
-  // installation.
+  // We found an installation for which some recovery work is necessary
+  // before we can establish its state.
   //
-  // The machine takes care of the recovery before presenting any of
-  // the views from which the user can operate on the installation.
+  // Consider what happens if the Xi process is terminated in the
+  // middle of an operation that modifies the installation. Depending
+  // on where we were in the operation, there may be some work left
+  // to do to arrive at a consistent installation.
+  //
+  // It is conceivable that we could still read the preceding
+  // installation record at this point. This doesn't necessarily tell
+  // us much about which of the files described by that record are
+  // currently on disk.
+  //
+  // The machine takes care of the recovery before making any
+  // operations on the installation available to the user. Once it
+  // has dealt with whatever was left by the preceding operation,
+  // it can establish the state of the recovered installation and
+  // prepare the corresponding view.
+  //
+  // There is no need for the renderer to know what kind of recovery
+  // is taking place. As far as the user is concerned, we are still
+  // in the process of establishing the state of their installation.
   //
   | {readonly kind: "recovering"}
 
   // We are establishing whether the installation is in a usable state.
-  // Until this work is complete, we don't necessarily have enough
-  // information to present the installation as ready.
   //
-  // Note that we don't currently report progress for this operation.
+  // Having obtained the installation record doesn't necessarily give
+  // us enough information to present the installation as ready.
+  // The actual contents of the installation may have changed since
+  // the record was written.
+  //
+  // For example, the user may have removed something from the
+  // installation by hand since the last time we examined it. We
+  // need to establish what we can reasonably do with the installation
+  // before offering the corresponding operations.
+  //
+  // Note that we don't currently report progress for this work.
   // The renderer can indicate that verification is taking place
-  // without making any assumptions about how much work remains.
+  // without having to make assumptions about which parts of the
+  // installation we are examining.
+  //
+  // @@ If the verification ends up taking a considerable amount of
+  //    time for an otherwise normal installation, we may want to
+  //    report its progress here. We will need to see what constitutes
+  //    a meaningful measure of the work performed by the verification
+  //    before deciding how to represent it.
   //
   | {readonly kind: "verifying"}
 
-  // We retain the information presented in the ready view for operations
-  // that originate from it. For example, during removal the renderer
-  // still needs to know which installation we are removing.
+  // The views of a committed installation for which we have the
+  // information described by ready_fields.
   //
-  // The kind identifies what is currently happening to the installation
-  // and consequently what interaction is appropriate. The fact that
-  // these views contain the same information as ready doesn't imply that
-  // the intents normally available in ready can be acted upon in any of
-  // these states.
+  // There is quite a bit of information that remains useful to the
+  // renderer for the duration of an operation initiated from the
+  // ready view. For example, when removing an installation, we may
+  // still want to present the directory that is being removed.
+  //
+  // We could have expected the renderer to retain the preceding
+  // ready view for this purpose. This would make these views depend
+  // on the renderer having presented ready at some earlier point.
+  //
+  // Instead, we include the information about the last committed
+  // installation in each of these views. A renderer which encounters
+  // removing as its first view has the same information available
+  // to it as one which has presented the installation for some time.
+  //
+  // Note that the presence of ready_fields tells us very little
+  // about what we are currently allowed to do with the installation.
+  // For example, we cannot necessarily start another operation
+  // concerned with the shortcuts of an installation which we are
+  // in the process of removing.
+  //
+  // The kind of the view determines what interaction the renderer
+  // offers, and the machine establishes whether it can act on the
+  // corresponding intents.
   //
   | ({readonly kind: "ready"} & ready_fields)
   | ({readonly kind: "changing_shortcuts"} & ready_fields)
   | ({readonly kind: "removing"} & ready_fields)
 
-  // During an update we have information about two things: the last
-  // committed installation (see ready_fields above) and the progress of
-  // the operation that is going to change it. The progress is null during
-  // the portions of the update for which we have no meaningful byte counts
-  // to report.
+  // We are performing an operation which is going to change the
+  // installed release.
   //
-  // Keeping the two in the same view allows us to continue presenting
-  // the existing installation without having to retain a preceding ready
-  // view in the renderer.
+  // There are two pieces of information we would like to continue
+  // presenting to the user for the duration of this operation.
+  // We have the installation as of the last successful commit,
+  // and we have whatever progress we have made towards committing
+  // another release.
+  //
+  // We include both in the view since otherwise we would have to
+  // expect the renderer to retain some information about the
+  // installation from a preceding view.
+  //
+  // Note that ready_fields continues to describe the preceding
+  // installation even if we have already obtained all the files
+  // belonging to the new release. We start describing the new
+  // installation once the machine has successfully committed it.
+  //
+  // There are portions of the update during which we have no
+  // meaningful byte counts to report. For example, we may still be
+  // establishing what we need to obtain for the new release. Or
+  // we may have obtained everything and be in the process of
+  // committing the new installation.
+  //
+  // We have null progress during these portions of the operation.
+  // This allows the renderer to continue presenting the fact that
+  // an update is in progress without having to come up with some
+  // artificial representation of its progress.
   //
   | ({readonly kind:     "updating";
       readonly progress: progress | null} & ready_fields)
 
-  // The machine is in the process of shutting down. Depending on what
-  // we were doing when the user requested that Xi close, there may
-  // still be some work to complete before we can exit the process.
+  // The machine is in the process of shutting down.
   //
-  // We have a separate view for this interval so that the renderer
-  // can indicate that the request is being acted upon. At this point
-  // we no longer offer the user any operations on the installation.
+  // Depending on what we were doing when the user requested that
+  // Xi close, it may take some time before we are in a position
+  // to exit the process.
+  //
+  // In particular, there may be an operation in progress which
+  // needs an opportunity to leave the installation in a state
+  // from which we can continue the next time Xi is started.
+  //
+  // We present closing for the duration of this work so that the
+  // user can see that the machine has received their request and
+  // is acting upon it.
+  //
+  // Note that once we get here, the purpose of dealing with any
+  // remaining work is to arrive at a point where we can exit the
+  // process. We no longer offer the user operations on the
+  // installation.
   //
   | {readonly kind: "closing"};
 
 // The client that Xi is asked to start when invoked in play mode
 // (xi --play <client>).
 //
-// These names are part of the protocol. We should be able to change the
-// name under which we install a client's executable without having to
-// change how the client is identified here. The same applies to the
-// name under which we present the client to the user.
+// These names form part of the protocol through which we identify a
+// particular client to Xi. For example, we may have created a shortcut
+// which identifies the multiplayer client using one of these names.
+//
+// We should be able to change the name of the executable installed for
+// a client without invalidating such a shortcut. Similarly, we should
+// be able to change the wording with which we present the client to the
+// user without affecting how the client is identified in the protocol.
+//
+// The machine is responsible for establishing which executable in the
+// installation corresponds to the requested client.
 //
 export type client = "iw4x" | "iw4x_mm";
 
-// The views used when running in play mode.
+// The views of the machine used when running in play mode.
 //
-// In this mode the user has already expressed their intention to start
-// a particular client. We present what is happening in the course of
-// fulfilling that request, including any work that needs to be done to
-// the installation before the client can be started.
+// There is a somewhat different purpose to this mode from that of the
+// main machine. By the time we get here, the user has already expressed
+// their intention to start a particular client. What remains for us to
+// do is to establish whether we can start it and to perform whatever
+// work is necessary before doing so.
 //
-// The kinds are named apart from the main views', so that a view of
-// either machine is one view (see below).
+// For example, we may have to update the installation before starting
+// the client. We want to give the user some indication of what is
+// happening during this work, especially since they may have started
+// the game from a shortcut and have little reason to expect to see
+// Xi at all.
+//
+// Note that all these views carry the identity of the requested client.
+// This allows the renderer to continue presenting which client we are
+// attempting to start without having to retain this information from
+// a preceding view.
+//
+// We assign these views kinds distinct from those of the main machine.
+// This allows the renderer to distinguish any view that it receives
+// without having to maintain some separate notion of which machine
+// is currently running (see view below).
 //
 export type play_view =
+
+  // We are establishing whether the requested client can be started
+  // from the current installation and what, if anything, needs to be
+  // done to the installation first.
+  //
+  // At this point we may not yet know whether we need to obtain
+  // another release. The renderer can indicate that we are examining
+  // the installation without making assumptions about what work is
+  // going to follow.
+  //
   | {readonly kind: "play_checking"; readonly client: client}
+
+  // We established that some work needs to be done to bring the
+  // installation up to date before we attempt to start the client.
+  //
+  // As with updating in the main machine, there may be portions of
+  // the operation for which we don't yet have meaningful progress
+  // to report in bytes. We use null for these portions.
+  //
+  // Note that completing the transfer of the files doesn't by itself
+  // establish that we can start the client. We may still have some
+  // work to do before the new installation is usable.
+  //
   | {readonly kind:     "play_updating";
      readonly client:   client;
      readonly progress: progress | null}
+
+  // We have reached the point where we are attempting to start the
+  // requested client.
+  //
+  // Any work on the installation that we established was necessary
+  // before starting the client has been dealt with. The renderer can
+  // now indicate that the game is being started.
+  //
+  // Note that we have yet to establish the outcome of starting the
+  // client. The fact that we are in this state doesn't guarantee that
+  // the executable can be started successfully.
+  //
   | {readonly kind: "launching"; readonly client: client}
 
-  // Something prevented us from proceeding with the normal sequence of
-  // starting the client.
+  // Something prevented us from proceeding with the normal sequence
+  // of starting the requested client.
   //
-  // Depending on what failed, we may still be able to start the client
-  // from the existing installation. The machine establishes whether
-  // this is possible and indicates it here so that the renderer can
-  // offer the user the choice of proceeding.
+  // There is a fairly useful distinction we can make here which
+  // depends on what happened to the installation in the course of
+  // attempting to start the client.
   //
-  // Note that the class of the failure by itself is insufficient for
-  // making this decision. We need to know what happened to the
-  // installation in the course of the failed operation.
+  // Consider, for example, a failure to communicate with the CDN
+  // when checking whether there is another release available. If
+  // we already have a usable installation, then the user may well
+  // prefer to start the release they currently have installed.
+  //
+  // Compare this with a failure to communicate with the CDN after
+  // we have already started modifying the files of the installation.
+  // We cannot assume that the release described by the preceding
+  // installation record can still be started in this case.
+  //
+  // Note that the failures may have exactly the same code and class
+  // in these two cases. There is no reasonable way for the renderer
+  // to work out from the failure alone whether offering to start
+  // the existing installation makes sense.
+  //
+  // The machine has considerably more information about the state
+  // in which we left the installation. It establishes whether we
+  // can offer the user the choice of attempting to start the client
+  // from that installation and indicates this with play_anyway.
+  //
+  // Of course, the machine still has to deal with any failure that
+  // occurs in the course of carrying out the user's choice.
   //
   | {readonly kind:        "play_failed";
      readonly client:      client;
      readonly failure:     failure;
      readonly play_anyway: boolean}
 
-  // As in the main view, the process may still have work to complete
-  // before it can exit. Once here, we no longer start the client, even if
-  // an outstanding update then succeeds.
+  // We are in the process of closing Xi without proceeding with the
+  // request to start the client.
+  //
+  // As with the main machine, we may have some work outstanding
+  // which we need to deal with before we can exit the process.
+  //
+  // There is a case worth pointing out here in that an update may
+  // still be in progress when the user asks us to close Xi. By the
+  // time we get around to dealing with the outcome of the update,
+  // the update may have completed successfully.
+  //
+  // In the normal course of things this would cause us to proceed
+  // with starting the requested client. Once we have entered
+  // play_closing, we mustn't do this. We deal with the outcome of
+  // the update only to the extent necessary to leave the
+  // installation in an appropriate state before exiting.
+  //
+  // The request to close Xi supersedes the preceding request to
+  // start the client.
   //
   | {readonly kind: "play_closing"; readonly client: client};
 
-// A view of either machine, which is what the main process publishes.
+// A view published by the main process.
+//
+// From the point of view of the machinery responsible for getting a
+// presentation to the renderer, there is little difference between
+// the two machines. In either case, we have a description of what the
+// renderer needs to present to the user at a particular point in time.
+//
+// Since the kinds of the two sets of views are distinct, the renderer
+// has enough information in the view itself to establish what it is
+// dealing with. There is no need to communicate the mode in which Xi
+// is running as another piece of state alongside the presentation.
+//
+// This also means that the machinery dealing with the generation of
+// a presentation can remain independent of which machine produced
+// its view (see presentation).
 //
 export type view = main_view | play_view;

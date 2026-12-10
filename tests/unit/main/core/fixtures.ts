@@ -42,13 +42,6 @@ import type {
   transition,
 } from "../../../../xi/main/core/step";
 
-// What the tests of the machine share: states to start from, events to
-// give them, and the values they carry.
-//
-
-// The counters of every state we start from: the next operation is 10, the
-// generation 3, and the next choice 0.
-//
 export function
 make_state (p: phase): state
 {
@@ -58,13 +51,8 @@ make_state (p: phase): state
   };
 }
 
-// The id of the operation that the step under test starts first: the next
-// one of the counters.
-//
 export const next = 10;
 
-// Return the event of an intent sent from the state's current view.
-//
 export function
 intent (s: state, it: secured_intent): event
 {
@@ -77,8 +65,6 @@ outcome (op: op_id, r: result): event
   return {kind: "outcome", op, result: r};
 }
 
-// Return true if the transition changed the generation.
-//
 export function
 advanced (s: state, tr: transition): boolean
 {
@@ -90,9 +76,6 @@ export const download = make_op_id<"mutating"> (3);
 
 export const failure: view_failure = {code: "XI-4000", class: "network"};
 
-// client's stable history, decoded the way the CDN client decodes it, so
-// that its brands are real: r5509, then r5510.
-//
 function
 make_history (): history
 {
@@ -123,8 +106,6 @@ make_client (): component_name
   return c;
 }
 
-// Return the history's two releases, the older first.
-//
 function
 releases_of (h: history): readonly [history_entry, history_entry]
 {
@@ -142,8 +123,6 @@ export const stable_history = make_history ();
 
 export const [older_release, newer_release] = releases_of (stable_history);
 
-// The target of r5510 on stable.
-//
 export const target: core_target = {
   channel: "stable",
   hold:    null,

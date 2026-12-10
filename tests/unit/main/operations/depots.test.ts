@@ -11,8 +11,6 @@ import type {
   steam_ownership,
 } from "../../../../xi/main/core/contract";
 
-// MW2's appinfo, trimmed to the kinds of depot it has.
-//
 function
 manifest (gid: string, size: string): unknown
 {
@@ -136,8 +134,6 @@ test ("a size beyond exact numbers is unexpected", () =>
   expect (select_depots (apps, all)).toBeNull ();
 });
 
-// Real gids are 64-bit, most too large for a number: 10182's, for one.
-//
 test ("a gid beyond exact numbers is kept as it is", () =>
 {
   const apps = make_apps ();

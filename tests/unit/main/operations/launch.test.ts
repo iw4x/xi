@@ -22,11 +22,6 @@ import type {
   client,
 } from "../../../../xi/shared/view";
 
-// The launch against a fake system: the files that exist, the Protons in
-// Steam's library, what each command does, and every command started, run
-// and written, in order.
-//
-
 interface system
 {
   platform?:         "win32" | "linux";
@@ -37,16 +32,10 @@ interface system
   started_by_steam?: boolean;
   wine?:             string | null;
 
-  // The exit codes of the probe's runs, in order (0 when they run out).
-  //
   probes?:           readonly number[];
 
-  // The commands that won't start, by file.
-  //
   refused?:          readonly string[];
 
-  // Whether Steam's process runs, at each look.
-  //
   running?:          readonly boolean[];
 }
 

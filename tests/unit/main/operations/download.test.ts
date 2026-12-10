@@ -91,8 +91,6 @@ sha (algorithm: string, s: string): string
   return createHash (algorithm).update (s).digest ("hex");
 }
 
-// The CDN: each build is one file, iw4x.bin, whose text is the build.
-//
 const cdn_of: cdn = {
   index:   () => Promise.reject (new Error ("no index")),
   history: () => Promise.reject (new Error ("no history")),
@@ -127,8 +125,6 @@ const cdn_of: cdn = {
   },
 };
 
-// The depot: main/a.iwd, and IW4x.bin, which IW4x installs.
-//
 const depot_files: Readonly<Record<string, string>> = {
   "main\\a.iwd": "aaaa",
   "IW4x.bin":    "ZZZZ",
@@ -211,8 +207,6 @@ make_fake (o: options = {}): fake
   };
 }
 
-// The installation, whose root each test gives.
-//
 const i: installation_type = {
   ...installation,
   depots: [{depot: 10183, manifest: "83", size: 8}],
@@ -278,7 +272,6 @@ test ("a depot failure is the download's", async () =>
   expect (await run (f)).toEqual (
     {kind: "failed", failure: {code: "XI-1015", class: "other"}});
 });
-
 
 test ("a record that isn't committed is classified", async () =>
 {

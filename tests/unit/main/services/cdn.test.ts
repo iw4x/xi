@@ -49,9 +49,6 @@ import type {
 
 const root = "https://cdn.test/";
 
-// What the fake server answers each request with, in order: a response, and
-// a network error.
-//
 type answer = Response | Error;
 
 interface server
@@ -132,8 +129,6 @@ const client = make_component ();
 const index  = {format: 1, components: ["client"]};
 const sig    = new AbortController ().signal;
 
-// Return the kind of the result, and the error's kind for a failure.
-//
 function
 kind_of<value> (r: cdn_result<value>): string
 {
@@ -308,9 +303,6 @@ describe ("objects", () =>
 
   const data = Buffer.from ("an object's contents");
 
-  // Return the digest of the bytes, decoded the way the content format
-  // decodes one, so that its brand is real.
-  //
   function
   digest_of (b: Uint8Array): sha256_digest
   {

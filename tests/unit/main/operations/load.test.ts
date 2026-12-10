@@ -65,9 +65,6 @@ afterEach (async () =>
 
 const sig = new AbortController ().signal;
 
-// Return the outcome of a load from the store's and the credential store's
-// answers, with the tree on the test's directories.
-//
 async function
 load (s: store_load,
       c: credentials_load = {kind: "none"}): Promise<load_value | failure>

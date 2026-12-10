@@ -39,10 +39,6 @@ import type {
   view,
 } from "../../../xi/shared/view";
 
-// The stage, with moves that take no time, so that GSAP finishes each one
-// as it starts it and the test sees where the stage ends up.
-//
-
 Reflect.set (globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const instant: motion = {shift: 40, exit: 0, enter: 0};
@@ -62,9 +58,6 @@ at (generation: number, v: view): presentation
   return {generation: make_generation (generation), view: v};
 }
 
-// Render the presentations one after the other on one stage, and return
-// the host, whose page shows its view.
-//
 function
 show (...ps: presentation[]): HTMLElement
 {

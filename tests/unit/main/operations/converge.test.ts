@@ -78,9 +78,6 @@ sha (s: string): string
   return createHash ("sha256").update (s).digest ("hex");
 }
 
-// A CDN that serves the objects of the contents given, by digest, and
-// records the digests asked for. An object can be made to fail.
-//
 interface fake_cdn
 {
   readonly cdn:   cdn;
@@ -205,9 +202,6 @@ describe ("converge", () =>
 
     await run (make_cdn (["one"]), [m]);
 
-    // Give the file a time of whole seconds, which survives being set
-    // again, and let a run record it.
-    //
     const t = 1_700_000_000;
     await utimes (join (root, "a"), t, t);
     await run (make_cdn (["one"]), [m]);
@@ -355,9 +349,6 @@ describe ("recover", () =>
 
   test ("a step done before its mark isn't done twice", async () =>
   {
-    // The place was done, its mark not written: moving a again would take
-    // the new a to b.
-    //
     await mkdir (join (root, ".xi"), {recursive: true});
     await writeFile (join (root, "b"), "one");
     await writeFile (join (root, "c"), "two");

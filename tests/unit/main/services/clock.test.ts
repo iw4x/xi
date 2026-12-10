@@ -12,9 +12,6 @@ import type {
   timers,
 } from "../../../../xi/main/services/clock";
 
-// Timers that the test runs by hand: run() moves the time to the next
-// timer's and calls it.
-//
 interface pending
 {
   readonly at_ms: number;
@@ -49,9 +46,6 @@ make_timers (): fake_timers
   return ft;
 }
 
-// Run the earliest timer that isn't cleared, if any, and return true if
-// there was one.
-//
 function
 run (ft: fake_timers): boolean
 {

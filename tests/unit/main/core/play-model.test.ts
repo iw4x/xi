@@ -48,13 +48,6 @@ import type {
   play_state,
 } from "../../../../xi/main/core/play";
 
-// The model-based test of play mode: random interleavings of outcomes,
-// progress, intents and close, with the invariants checked after every
-// step. As in the main machine's, the test plays the runtime's part: it
-// keeps the operations that the effects start, delivers an outcome only for
-// one of them, and cancelled only for one that was asked to stop.
-//
-
 interface live_op
 {
   readonly operation: operation_name;
@@ -67,7 +60,7 @@ interface world
   s:             play_state;
   readonly live: Map<op_id, live_op>;
   quit:          boolean;
-  closing:       boolean;    // Close was asked for.
+  closing:       boolean;
 }
 
 type command =
@@ -105,8 +98,6 @@ loaded (i: installation | null, journal: boolean): load_value
           journal};
 }
 
-// Return the outcome of the kind, with the value when done.
-//
 function
 outcome_of<t> (k: "done" | "failed" | "cancelled",
                value: t): outcome<t, typeof failure>
@@ -119,9 +110,6 @@ outcome_of<t> (k: "done" | "failed" | "cancelled",
   }
 }
 
-// Return a result that an operation of the name could report, the kind and
-// the value picked by c.
-//
 function
 make_result (operation: operation_name, stopping: boolean, c: number): result
 {
@@ -160,8 +148,6 @@ make_result (operation: operation_name, stopping: boolean, c: number): result
   }
 }
 
-// Return the operations that the phase names.
-//
 function
 owned (p: play_phase): readonly op_id[]
 {
@@ -223,8 +209,6 @@ make_event (w: world, cmd: command): event | null
   }
 }
 
-// Carry out a step and check the invariants.
-//
 function
 advance_world (w: world, e: event): void
 {
@@ -246,13 +230,9 @@ advance_world (w: world, e: event): void
     {
       case "start":
       {
-        // Nothing starts once closing, the client least of all.
-        //
         expect (after.phase.kind).not.toBe ("play_closing");
         expect (w.closing).toBe (false);
 
-        // The new phase owns what it starts.
-        //
         expect (owned (after.phase)).toContain (fx.op);
 
         w.live.set (fx.op, {operation: fx.request.operation,
@@ -286,8 +266,6 @@ advance_world (w: world, e: event): void
     }
   }
 
-  // At most one mutating operation is live, and the state owns it.
-  //
   const mutating = [...w.live].filter (([, o]) => o.class === "mutating");
 
   expect (mutating.length).toBeLessThanOrEqual (1);
@@ -295,13 +273,9 @@ advance_world (w: world, e: event): void
   for (const [op] of mutating)
     expect (owned (after.phase)).toContain (op);
 
-  // Quit only once nothing that can't be left behind is live.
-  //
   if (w.quit)
     expect (mutating).toEqual ([]);
 
-  // Every state but onboarding has a view, and it names the client.
-  //
   const v = play_present (after);
 
   if (after.phase.kind !== "onboarding")

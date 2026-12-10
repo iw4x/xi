@@ -46,9 +46,6 @@ afterEach (async () =>
   await rm (dir, {recursive: true, force: true});
 });
 
-// The shortcuts on the test's directory, with the links Windows would get
-// written as JSON files and the files marked trusted listed.
-//
 interface fake
 {
   readonly io:      shortcuts_io;

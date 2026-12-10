@@ -63,9 +63,6 @@ const history_op = make_op_id<"disposable"> (4);
 const missing_op = make_op_id<"disposable"> (5);
 const mutating   = make_op_id<"mutating"> (6);
 
-// Ready as it is entered: the history and the check both running, and the
-// installed release with its id.
-//
 const fields: ready_fields = {
   installation:    installed,
   installed:       make_release_id (0),
@@ -76,9 +73,6 @@ const fields: ready_fields = {
 
 const ready: Extract<phase, {kind: "ready"}> = {kind: "ready", ...fields};
 
-// Return a state of ready (and of its operations), whose choice counter is
-// past the installed release's id, as it always is.
-//
 function
 in_ready (p: phase): state
 {
@@ -86,8 +80,6 @@ in_ready (p: phase): state
   return {...s, counters: {...s.counters, next_choice: 1}};
 }
 
-// Return the state that ready gets to once its history is in.
-//
 function
 loaded (): state
 {
@@ -97,8 +89,6 @@ loaded (): state
   })).state;
 }
 
-// Return the phase of the state, which must be of the kind given.
-//
 function
 phase_of<k extends phase["kind"]> (s: state, k: k): Extract<phase, {kind: k}>
 {
@@ -117,8 +107,6 @@ is_kind<k extends phase["kind"]> (p: phase,
   return p.kind === k;
 }
 
-// Return the transition of an intent sent from the state's current view.
-//
 function
 ask (s: state, it: Parameters<typeof intent>[1]): transition
 {
@@ -294,8 +282,6 @@ describe ("downloading", () =>
                                       retry_available: false});
     expect (tr.effects).toEqual ([{kind: "schedule", at_ms: 5000}]);
 
-    // Retry is refused until the time has come.
-    //
     expect (ask (tr.state, {kind: "retry"}).state).toBe (tr.state);
 
     const s   = step (tr.state, {kind: "tick", at_ms: 5000}).state;
@@ -321,8 +307,6 @@ describe ("downloading", () =>
                                       free_size:     10,
                                       required_size: 20});
 
-    // @@ Changing the location needs an operation of its own first.
-    //
     expect (ask (tr.state, {kind: "change_location"}).state).toBe (tr.state);
     expect (ask (tr.state, {kind: "retry"}).state.phase).toEqual (
       {...downloading, op: next});
@@ -472,8 +456,6 @@ describe ("ready", () =>
                  {id: make_release_id (0), entry: newer_release}],
     });
 
-    // The id it issued is never issued again.
-    //
     expect (s.counters.next_choice).toBe (2);
     expect (advanced (in_ready (ready), {state: s, effects: []})).toBe (
       true);
@@ -733,10 +715,6 @@ describe ("ready", () =>
     expect (p.missing).toEqual ({status: "unknown", op: next + 1});
   });
 
-  // Regression: the retry entered ready with a check, which the change then
-  // abandoned in the same step, so an operation started that no state
-  // owned.
-  //
   test ("a retried change of the shortcuts starts no check", () =>
   {
     const c  = {desktop: false, menu: true, steam: false};

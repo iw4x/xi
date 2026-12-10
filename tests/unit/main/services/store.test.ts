@@ -133,8 +133,6 @@ describe ("commit", () =>
 {
   test ("commits apply in call order, one at a time", async () =>
   {
-    // Hold the first write until the second commit has been asked for.
-    //
     const gate   = Promise.withResolvers<undefined> ();
     const writes: string[] = [];
 
@@ -188,10 +186,6 @@ describe ("commit", () =>
     expect (await s.commit (second)).toEqual ({kind: "done"});
   });
 
-  // Stop the commit at each of its steps, as a crash would, and check that
-  // the next run finds a whole record: the old one, the new one at the
-  // last step.
-  //
   test.each ([
     {step: "a partial write", ops: (): atomic_ops => ({
       ...node_atomic_ops,

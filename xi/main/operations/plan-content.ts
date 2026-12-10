@@ -18,29 +18,46 @@ import type {
   step,
 } from "./content-state";
 
-// Plan bringing an installation's IW4x files to a target: a pure function
-// of the target's manifests, what Xi owns, and what the survey found.
+// Figure out what needs to be done to bring the IW4x part of an
+// installation to the specified target.
 //
-// We go in the content format's order over a model of the disk: the moves
-// (each only when Xi owns its source), then the removals (only of what Xi
-// owns), then the files, each placed from a staged object unless the model
-// already holds its digest there. Paths compare ignoring case, the way the
-// content format makes them unique.
+// The somewhat interesting aspect of this is that we need to know what
+// the installation will look like after applying the moves and removals
+// before we can figure out which of the target's objects we actually need
+// to download. So we essentially go through the motions of applying the
+// manifests to an in-memory representation of the installation, recording
+// what we would have done to the actual files as we go.
 //
-
+// Note that we need the results of a survey of the installation for this.
+// The contents of a file on disk may have little to do with what we last
+// installed there (the user could have replaced it, for example).
+//
 export interface plan_input
 {
   readonly files:   readonly manifest_file[];
   readonly moves:   readonly manifest_move[];
   readonly removes: readonly removal_path[];
-  readonly owned:   readonly owned_file[];
 
-  // The digest of the file at each surveyed path, null when there is no
-  // file there.
+  // What we have a record of installing on a previous occasion. Note that
+  // a file being in this list does not imply that it still exists.
+  //
+  readonly owned: readonly owned_file[];
+
+  // What we found at the paths that we were interested in for the purposes
+  // of this plan. A null digest means that there is no file at the path.
+  // A path for which we have no entry is one for which we have no such
+  // information.
   //
   readonly disk: ReadonlyMap<file_path, sha256_digest | null>;
 }
 
+// The result of planning a commit. The steps are in the order in which
+// they are to be performed and assume that all the objects listed here
+// have been staged by the time we start performing them.
+//
+// The content is what we should have a record of owning once all the
+// steps have been performed successfully.
+//
 export interface plan
 {
   readonly steps:   readonly step[];
@@ -52,6 +69,13 @@ export interface plan
 function
 key (p: string): string
 {
+  // The content format treats paths that differ only in case as referring
+  // to the same file. We need to use the same notion of path identity here,
+  // including when installing on a case-sensitive filesystem.
+  //
+  // We keep the spelling of the path itself in the corresponding value
+  // for when we need to do something with the file.
+  //
   return p.toLowerCase ();
 }
 
@@ -60,8 +84,20 @@ plan_content (x: plan_input): plan
 {
   const steps: step[] = [];
 
-  // The model: what Xi owns, and the digest at each path we know of, by
-  // their keys.
+  // Let's keep two separate maps of the installation as we expect it to
+  // look at any given point in the commit. The first is what will become
+  // our record of the installation's content and the second is what we
+  // expect to find on disk after performing the steps accumulated so far.
+  //
+  // We need both since knowing that we own a file tells us that we can
+  // remove it, for example, but tells us very little about whether we
+  // can use its contents. Conversely, knowing the digest of a file on
+  // disk does not give us the right to remove it.
+  //
+  // Initially the former comes from the content record of the previous
+  // installation and the latter from the survey. As we work through the
+  // manifests, we make the corresponding changes to these maps so that
+  // the next operation sees the effects of the preceding ones.
   //
   const owned = new Map<string, content_file> (
     x.owned.map ((f) => [key (f.path),
@@ -70,28 +106,74 @@ plan_content (x: plan_input): plan
   const disk = new Map<string, sha256_digest | null> (
     [...x.disk].map (([p, d]) => [key (p), d]));
 
-  // Apply the moves whose source Xi owns and that is on disk. The file
-  // keeps what it has, so its digest moves with it.
+  // Start with the moves. One use for these is to preserve a file across
+  // a change in the layout of the installation without having to fetch
+  // its contents again.
+  //
+  // We perform the moves before dealing with the target's files since
+  // one of the files that we would otherwise have had to download may
+  // end up at the right place as a result of a move.
   //
   for (const m of x.moves)
   {
     const o = owned.get (key (m.from));
     const d = disk.get (key (m.from));
 
+    // There are two things we need to establish before we can arrange
+    // for this move to take place. The source must belong to us and we
+    // must have established that there is a file there to move.
+    //
+    // In particular, it is quite possible for the source to still be in
+    // the content record of an installation from which the user has
+    // manually removed some files. There is little we can do with such
+    // a move. If the destination is needed by the target, we will take
+    // care of populating it below.
+    //
     if (o === undefined || d === undefined || d === null)
       continue;
 
+    // Use the spelling of the source path from the content record. The
+    // manifest may have been written with a different spelling of the
+    // same path in mind. For the destination we use the spelling requested
+    // by the manifest.
+    //
     steps.push ({kind: "move", from: o.path, to: m.to});
 
+    // Now arrange for the rest of the planning to proceed as if we had
+    // already performed this move.
+    //
+    // Note that the digest we associate with the destination is the one
+    // we found at the source during the survey. In particular, if the
+    // user has modified the file since we installed it, it is the
+    // modified file that we are going to end up with at the destination.
+    //
+    // This distinction will become relevant below when we decide whether
+    // the file at the destination can be used as is.
+    //
+    // @@ We carry over the size from the old content record here. If the
+    //    file has been modified, this size may no longer correspond to
+    //    the digest. Should the survey provide us with the size as well?
+    //
     owned.delete (key (m.from));
     owned.set (key (m.to), {path: m.to, size: o.size, sha256: d});
+
+    // There is no longer going to be a file at the source and there is
+    // going to be a file with the surveyed digest at the destination.
+    // Keep this information even if neither path is of any further
+    // interest to the target.
+    //
     disk.set (key (m.from), null);
     disk.set (key (m.to), d);
   }
 
-  // Apply the removals, of the files Xi owns. A directory goes with the
-  // files Xi owns under it, then its directories that are left empty,
-  // deepest first, then itself, which the tree leaves alone unless empty.
+  // Next take care of the removals. The idea here is that a manifest may
+  // specify a file or an entire directory that is no longer part of the
+  // installation. In either case we can only remove files that we have
+  // a record of owning.
+  //
+  // In particular, it should be possible to retire a directory that used
+  // to contain some IW4x files without disturbing anything the user may
+  // have put there in the meantime.
   //
   for (const r of x.removes)
   {
@@ -99,9 +181,18 @@ plan_content (x: plan_input): plan
     {
       const o = owned.get (key (r));
 
+      // Note that here we don't particularly care whether there is still
+      // a file at this path. If there is one, we want it removed. In
+      // either case we want to stop owning the path once the commit is
+      // complete.
+      //
+      // The actual removal operation is expected to cope with the file
+      // having already disappeared.
+      //
       if (o !== undefined)
       {
         steps.push ({kind: "remove_file", path: o.path});
+
         owned.delete (key (r));
         disk.set (key (r), null);
       }
@@ -109,6 +200,19 @@ plan_content (x: plan_input): plan
       continue;
     }
 
+    // A directory removal is a bit more involved since we don't keep a
+    // record of owning directories as such. What we do know is which
+    // files under this directory we own and from that we can figure out
+    // which directories we may be able to get rid of.
+    //
+    // Note that a directory path has a trailing slash. This makes the
+    // prefix comparison sufficient for establishing whether a file is
+    // inside the directory (for example, removing main/iw4x/ won't pick
+    // up a file under main/iw4x-old/).
+    //
+    // Take a snapshot of the matching entries since we are about to
+    // remove them from the map.
+    //
     const prefix = key (r);
     const under  = [...owned.values ()].filter (
       (o) => key (o.path).startsWith (prefix));
@@ -117,11 +221,21 @@ plan_content (x: plan_input): plan
 
     for (const o of under)
     {
+      // Deal with the file in much the same way as we did with an
+      // individual file removal above.
+      //
       steps.push ({kind: "remove_file", path: o.path});
       owned.delete (key (o.path));
       disk.set (key (o.path), null);
 
-      // The file's directories inside the removed one.
+      // Having arranged for this file to be removed, we may now be in a
+      // position to remove its containing directory. And if we manage
+      // to remove that directory, we may be in a position to remove its
+      // parent, and so on up to the directory specified by the removal.
+      //
+      // So collect all these directories while we still have the path
+      // of the file that was in them. We will arrange for their removal
+      // once we have dealt with all the files.
       //
       const ss = o.path.split ("/");
 
@@ -129,16 +243,52 @@ plan_content (x: plan_input): plan
       {
         const d = `${ss.slice (0, n).join ("/")}/`;
 
+        // Stop once we get to the directory that the manifest asked us
+        // to remove. We know we are going up the same path so comparing
+        // the lengths here is sufficient.
+        //
+        // We deal with this directory separately below, since we want
+        // to try removing it even if we found no files under it that
+        // belong to us.
+        //
         if (d.length <= r.length)
           break;
 
+        // We will likely arrive at the same directory from quite a few
+        // files. Collect it once.
+        //
+        // @@ Should we be using the case-insensitive path identity here
+        //    as well? Files with differently spelled directory prefixes
+        //    could result in two removal steps for the same directory.
+        //
         dirs.add (d);
       }
     }
 
+    // Arrange for the directories to be removed starting at the bottom.
+    // If we tried removing a parent before one of its subdirectories,
+    // it would still be non-empty at the time we got to it and would
+    // remain there for no good reason.
+    //
+    // We only need to order directories that are related in this way.
+    // Sorting by the number of path components gives us the desired
+    // order without having to reconstruct the directory hierarchy.
+    //
     const deepest = [...dirs].sort (
       (a, b) => b.split ("/").length - a.split ("/").length);
 
+    // Finally try removing the directory itself.
+    //
+    // Note that these are all attempts to remove empty directories.
+    // We rely on the tree implementation to leave a directory alone
+    // if there is still something in it. In particular, the presence
+    // of a file that we don't own should prevent the removal of its
+    // containing directory and, by extension, any of its parents.
+    //
+    // There may be empty subdirectories that we don't know about since
+    // we had no record of owning files in them. We will leave those
+    // alone for now.
+    //
     for (const d of [...deepest, r])
     {
       const p = directory_of (d);
@@ -148,27 +298,80 @@ plan_content (x: plan_input): plan
     }
   }
 
-  // Place the files whose digest isn't where it belongs. A digest that
-  // some file already has right is copied from it, and otherwise the first
-  // path of a digest gets the object and the others copy from it.
+  // At this point the model of the installation corresponds to what we
+  // expect to have after performing all the moves and removals. We can
+  // now figure out how to populate the paths requested by the target.
+  //
+  // A somewhat common case is to have the same contents installed at
+  // several paths. If we already have these contents at one of the
+  // paths, then it would be a waste to download the corresponding object
+  // only to install it at another.
+  //
+  // And if we do have to download the object, we only need to use the
+  // staged object to populate one of the paths. We can copy the file
+  // installed at that path for the rest of them.
   //
   const sources = new Map<sha256_digest, file_path> ();
 
+  // Do a separate pass over the target's files to find out which of
+  // them we already have with the expected contents.
+  //
+  // The reason we do this separately is that a perfectly good source
+  // for the contents of a file may appear much later in the manifest.
+  // Had we done this as part of the loop below, we could have decided
+  // to download an object before getting to the file from which we
+  // could have copied it.
+  //
+  // Note that by restricting the potential sources to the target's own
+  // files we know that we are not going to replace the contents of any
+  // of these sources in the course of populating the target.
+  //
   for (const f of x.files)
   {
     if (disk.get (key (f.path)) === f.sha256 && !sources.has (f.sha256))
       sources.set (f.sha256, f.path);
   }
 
+  // Keep track of the objects that we will actually need from the CDN.
+  // There is one entry per digest regardless of how many paths in the
+  // target refer to the corresponding contents.
+  //
   const objects = new Map<sha256_digest, number> ();
 
   for (const f of x.files)
   {
+    // We are going to own this path once the commit is complete. This
+    // is true even if we happen to find a file with the expected
+    // contents already there and end up doing nothing to the file.
+    //
+    // Note that here we can use the information from the manifest
+    // unconditionally since the rest of this iteration is concerned
+    // with making sure that this is what we will actually have at the
+    // path by the time the commit is complete.
+    //
     owned.set (key (f.path), {path: f.path, size: f.size, sha256: f.sha256});
 
+    // Bail out early if we already expect the file to have the right
+    // contents. Note that this could be a file that we have just
+    // arranged to move here. The changes we made to the disk map above
+    // account for this case.
+    //
+    // @@ The digest tells us nothing about the executable bit of an
+    //    existing file. Do we need to account for a change to just
+    //    this bit on platforms where it is relevant?
+    //
     if (disk.get (key (f.path)) === f.sha256)
       continue;
 
+    // See if we know of a path that will contain the desired contents
+    // by the time we get to performing this step.
+    //
+    // It could be one of the paths we found in the preceding pass or
+    // one that we have since arranged to populate from a staged object.
+    // In either case the file will be there when we get to the copy
+    // provided we perform the steps in the order in which we produce
+    // them here.
+    //
     const from = sources.get (f.sha256);
 
     if (from !== undefined)
@@ -178,16 +381,51 @@ plan_content (x: plan_input): plan
                    executable: f.executable});
     else
     {
+      // There is no file we can use for these contents so we will have
+      // to get the corresponding object and install it at this path.
+      //
+      // Note that we pass the executable flag of the destination to
+      // the step in both cases. Two paths may have the same contents
+      // with different requirements as far as this flag is concerned.
+      //
       steps.push ({kind:       "place",
                    sha256:     f.sha256,
                    to:         f.path,
                    executable: f.executable});
 
       objects.set (f.sha256, f.size);
+
+      // From this point on we can use this path as a source for any
+      // other file with the same digest. The place step precedes any
+      // copy step that we may produce as a result of this entry.
+      //
+      // In particular, this is what prevents us from producing another
+      // place step for the same object.
+      //
       sources.set (f.sha256, f.path);
     }
+
+    // There is no need to reflect the placement in the disk map at
+    // this point. The target has a single entry per path and so we are
+    // not going to consult the map for this path again. As far as the
+    // availability of its contents at other paths is concerned, this
+    // information is now in the sources map.
+    //
   }
 
+  // Note that there may still be entries in the owned map that did not
+  // come from the target's files. We retain ownership of such files until
+  // a manifest explicitly asks us to remove them (or move them elsewhere).
+  //
+  // In particular, the absence of a file from the target is insufficient
+  // grounds for removing it from the installation. We may need the
+  // ownership information for a removal in some future release.
+  //
+  // The caller can now arrange for the objects to be staged and use the
+  // steps as the basis for the commit journal. The new content record
+  // describes the state that we expect to have once the journal has been
+  // worked through successfully.
+  //
   return {
     steps,
     objects: [...objects].map (([sha256, size]) => ({sha256, size})),
@@ -195,12 +433,25 @@ plan_content (x: plan_input): plan
   };
 }
 
-// Return the directory path, which a directory built from valid segments
-// always is.
+// Obtain a directory path from one of the paths that we constructed
+// while working out which directories to remove.
 //
 function
 directory_of (d: string): directory_path | null
 {
+  // The path should already be valid since we constructed it from
+  // successive leading components of a valid file path and added the
+  // trailing slash. In the other case it came from a manifest removal
+  // that we established was a directory path.
+  //
+  // We still need to establish this as far as the type system is
+  // concerned since the result of constructing the path is just a
+  // string. For now reuse the removal path parser for this.
+  //
+  // @@ A failure to parse the path here would suggest a problem with
+  //    the way we construct these paths. Perhaps this should be a
+  //    contract error?
+  //
   const p = try_parse_removal (d);
   return p !== null && is_directory_path (p) ? p : null;
 }

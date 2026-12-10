@@ -33,9 +33,6 @@ import type {
   sign_in_failure,
 } from "../../../../xi/shared/view";
 
-// A Steam that answers every sign-in with the result given, recording what
-// it was asked to sign in with.
-//
 interface fake
 {
   readonly asked: [session_id, string][];

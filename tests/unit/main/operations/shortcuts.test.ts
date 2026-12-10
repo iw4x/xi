@@ -31,8 +31,6 @@ import type {
   shortcut_choice,
 } from "../../../../xi/shared/view";
 
-// The services of the test, which record each call in order.
-//
 interface fake
 {
   readonly deps:  shortcuts_deps;
@@ -130,8 +128,6 @@ choice_of (c: shortcut_choice): string
   return `${places (c)} ${c.steam ? "steam" : "-"}`;
 }
 
-// Return the value of the outcome, its failure, and "cancelled".
-//
 function
 settled<value> (o: outcome<value, failure>): value | failure | "cancelled"
 {

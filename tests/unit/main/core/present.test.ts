@@ -44,9 +44,6 @@ import type {
   state,
 } from "../../../../xi/main/core/state";
 
-// The entries of client's stable history, decoded the way the CDN client
-// decodes them, so that their brands are real.
-//
 function
 make_entries (): readonly [history_entry, history_entry]
 {
@@ -102,9 +99,6 @@ const ready: ready_fields = {
 
 const planned = {session: ss, account: "user", depots: [], depot_size: 0};
 
-// One phase of every kind. The type makes this complete, so a phase added to
-// the union without an entry here doesn't compile.
-//
 const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
   starting:           {kind: "starting", op: make_op_id<"disposable"> (0)},
   unreadable:         {kind: "unreadable", failure},
@@ -282,9 +276,6 @@ test ("the ready view shows the installation and its history", () =>
   });
 });
 
-// A held installation shows the installed release as held: the hold is
-// committed with the update that installs it.
-//
 test ("a held release is the installed one", () =>
 {
   const held: installation = {
@@ -298,10 +289,6 @@ test ("a held release is the installed one", () =>
     {id: "r7", version: "r5509", published_ms: older.date_ms});
 });
 
-// What a view holds is what present() names, never more: an object of the
-// state that has more fields than its type mustn't carry them to the
-// renderer.
-//
 test ("a view doesn't carry fields beyond those of its type", () =>
 {
   const token = "a-token-that-must-not-leak";

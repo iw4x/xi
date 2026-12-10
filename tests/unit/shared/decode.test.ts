@@ -19,8 +19,6 @@ make_inherited (): Readonly<Record<string, unknown>>
   return v;
 }
 
-// try_plain ()
-//
 test ("an ordinary object is a record, the same object", () =>
 {
   const v = {a: 1};
@@ -59,8 +57,6 @@ test.each (not_records) ("$name isn't a record", (e) =>
   expect (try_plain (e.value)).toBeNull ();
 });
 
-// exact ()
-//
 function
 make_hidden (): Readonly<Record<string, unknown>>
 {
@@ -101,8 +97,6 @@ test.each (shapes) ("$name", (e) =>
   expect (exact (e.value, e.fields)).toBe (e.expected);
 });
 
-// exact_optional ()
-//
 interface optional_shape
 {
   readonly name:     string;
@@ -126,8 +120,6 @@ test.each (optional_shapes) ("a record $name", (e) =>
   expect (exact_optional (e.value, ["a"], ["b"])).toBe (e.expected);
 });
 
-// try_text ()
-//
 test.each (["a", " ", " a ", "\u00e9", "e\u0301", "a\u0000b"]) (
   "the string %j is kept as it is",
   (s) =>
@@ -147,8 +139,6 @@ test.each (not_texts) ("$name isn't text", (e) =>
   expect (try_text (e.value)).toBeNull ();
 });
 
-// try_flag ()
-//
 test.each ([true, false]) ("%s is a flag", (b) =>
 {
   expect (try_flag (b)).toBe (b);

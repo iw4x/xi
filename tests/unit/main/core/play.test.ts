@@ -47,10 +47,6 @@ import type {
   play_transition,
 } from "../../../../xi/main/core/play";
 
-// Play mode's transitions, one by one, from states with the next operation
-// at 10.
-//
-
 const next = 10;
 
 function
@@ -92,8 +88,6 @@ const dop  = make_op_id<"disposable"> (2);
 const id   = make_op_id<"mutating"> (next);
 const did  = make_op_id<"disposable"> (next);
 
-// The target of r5509, the release before the installed one.
-//
 const moved = {
   ...target,
   version: "r5509",

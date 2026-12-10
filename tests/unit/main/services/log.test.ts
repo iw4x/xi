@@ -34,8 +34,6 @@ import type {
 
 const now = new Date ("2026-12-09T23:18:25.123Z");
 
-// A logger at a fixed time, and the lines it wrote.
-//
 function
 make_logger (): {readonly log: json_logger; readonly lines: string[]}
 {

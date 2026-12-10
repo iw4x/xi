@@ -592,9 +592,6 @@ describe ("onboarding", () =>
     ...plan,
   };
 
-  // Two drives: one with room for the depots, the target and the margin,
-  // and one without.
-  //
   const found: found_drive[] = [
     {label: "Data", mount: "D:\\", root: "D:\\IW4x", free_size: 3 * gib},
     {label: "", mount: "E:\\", root: "E:\\IW4x", free_size: 2 * gib},
@@ -618,8 +615,6 @@ describe ("onboarding", () =>
     }));
   }
 
-  // Return the location phase that resolving goes to with both outcomes.
-  //
   function
   locate (steam_installed: boolean): state
   {
@@ -648,8 +643,6 @@ describe ("onboarding", () =>
     return p;
   }
 
-  // Return the state after choosing the first drive in location.
-  //
   function
   choose_first (s: state): state
   {
@@ -939,8 +932,6 @@ describe ("onboarding", () =>
     expect (tr.effects).toEqual (
       [{kind: "start", op: n, request: {operation: "survey"}}]);
 
-    // The drive comes back selected under a new id.
-    //
     const tr2 = step (tr.state, outcome (n, {
       operation: "survey",
       outcome:   {kind:  "done",
@@ -1044,8 +1035,6 @@ describe ("progress and time", () =>
 
 describe ("closing", () =>
 {
-  // Return the phase of closing.
-  //
   function
   closing (live: readonly op_id[]): phase
   {

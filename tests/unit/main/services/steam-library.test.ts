@@ -76,10 +76,6 @@ art (): client_art
           logo:  Buffer.from ("logo")};
 }
 
-// A Steam that runs until asked to exit, and then exits after the given
-// number of looks (never, with null), calling on_exit as it goes, the way
-// Steam writes its lists on its way out.
-//
 interface fake_steam
 {
   readonly process: steam_process;
@@ -161,8 +157,6 @@ read_entries (): Promise<vdf_object[]>
   });
 }
 
-// Write a list with the entries, each given as its fields.
-//
 async function
 write_list (es: readonly Readonly<Record<string, string | number>>[])
   : Promise<void>
@@ -298,8 +292,6 @@ describe ("adding", () =>
 
   test ("a list we don't understand is left alone", async () =>
   {
-    // The key a twice, which parses as one, and so doesn't serialize back.
-    //
     const odd = Buffer.from ([0x01, 0x61, 0x00, 0x78, 0x00,
                               0x01, 0x61, 0x00, 0x79, 0x00,
                               0x08]);
@@ -387,8 +379,6 @@ describe ("removing and missing", () =>
 
 test ("an app id is the CRC-32 with its high bit set, kept signed", () =>
 {
-  // Find a name whose CRC-32 doesn't have the bit already.
-  //
   let n = 0;
 
   while ((crc32 (`"${xi}"${String (n)}`) & 0x80000000) !== 0)

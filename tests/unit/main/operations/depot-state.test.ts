@@ -36,8 +36,6 @@ fp (s: string): file_path
   return p;
 }
 
-// A manifest as steam-user gives it, with its names decrypted.
-//
 const sha_a = "a".repeat (40);
 const sha_b = "b".repeat (40);
 

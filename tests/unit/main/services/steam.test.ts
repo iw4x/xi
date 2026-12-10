@@ -35,10 +35,6 @@ import type {
   steam_guard_challenge,
 } from "../../../../xi/shared/view";
 
-// A Steam of the test: the clients it made with their events, what they
-// were asked, and what reached the runtime. Every client has the apps and
-// depots owned, and its product info answers with the info's promise.
-//
 interface client_record
 {
   readonly options:   steam_client_options;
@@ -57,8 +53,6 @@ interface fake
   readonly owned:    {apps: number[]; depots: number[]};
   readonly info:     PromiseWithResolvers<ReadonlyMap<number, unknown>>;
 
-  // Run the timers due by the time given.
-  //
   advance (ms: number): void;
 }
 
@@ -153,8 +147,6 @@ client_of (f: fake): client_record
   return c;
 }
 
-// Start a sign-in, giving its promise, settled or not.
-//
 function
 start (f: fake,
        x: steam_sign_in = password,
@@ -267,8 +259,6 @@ describe ("Steam Guard", () =>
     f.sessions.submit_code (ss, new secret ("ABCDE"));
     expect (codes).toEqual (["ABCDE"]);
 
-    // The timeout starts again with the code.
-    //
     f.advance (45_000);
     expect (await s.result).toEqual (
       {kind: "failed", failure: {reason: "network"}});
@@ -353,8 +343,6 @@ describe ("the session's credentials", () =>
   });
 });
 
-// Sign in, giving the session.
-//
 async function
 signed_in (f: fake): Promise<void>
 {

@@ -35,9 +35,6 @@ import type {
   steam_sign_in_result,
 } from "../../../../xi/main/core/contract";
 
-// The services, every one refusing, apart from what a test gives, and the
-// log, which takes anything.
-//
 function
 ignore (): void
 {

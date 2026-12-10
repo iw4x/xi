@@ -68,22 +68,53 @@ import type {
   tree_result,
 } from "../core/contract";
 
-// An installation's files.
+// The filesystem representation of an installation.
 //
-// Every call checks each directory from the root down to its path with
-// lstat() before it touches anything, and refuses a link on the way: a
-// link that someone made for a good reason (main/ moved to another drive,
-// say) must not make us write and delete outside the installation. On
-// Windows, lstat() reports junctions as links too.
+// The paths that we get from the content descriptions are relative to the
+// installation directory and have already been checked for validity. This
+// still leaves the question of what is actually at those paths on disk.
 //
-// Node has no openat(), so between a check and the call the file system can
-// still change. Whoever can do that writes with the user's rights inside
-// the installation, and could remove those files directly, so we live with
-// it.
+// For example, a user could have moved main/ to another drive and made a
+// symbolic link to it in the installation directory. From the user's point
+// of view this may be a perfectly reasonable arrangement. From our point
+// of view, removing a file that is no longer part of the installation
+// would then amount to removing a file somewhere else on the system.
+//
+// So, before operating on a path, we examine each directory leading to it,
+// starting with the installation directory itself. If any of these turn
+// out to be symbolic links, then we refuse the operation. Note that on
+// Windows lstat() reports directory junctions as symbolic links too.
+//
+// What we do with the last component of the path depends on the operation.
+// See the discussion in the respective functions below.
+//
+// Note that these checks are subject to the usual race between examining
+// a path and operating on it. Ideally, we would open the installation
+// directory and perform the subsequent operations relative to the open
+// directory descriptors (openat() and friends), but Node doesn't provide
+// this functionality.
+//
+// For now the checks are intended to prevent an operation on a modified
+// installation from inadvertently affecting files elsewhere on the
+// system. We don't claim to protect against someone actively changing the
+// filesystem underneath a running operation.
+//
+// @@ Note that the directories above the installation directory are outside
+//    the scope of these checks. In particular, the installation directory
+//    could itself have been reached through a symbolic link in one of its
+//    ancestors.
+//
+// @@ There is a similar question with hard links. Opening an existing file
+//    for writing could affect another name for the same file outside the
+//    installation. Should we refuse files with more than one link?
 //
 
-// What the checks refuse, thrown inside the class and returned as a value
-// by each of its methods.
+// A refusal to operate on a path that we could otherwise access.
+//
+// There can be quite a few intermediate calls between discovering such a
+// path and the tree function whose result we need to return. So we throw
+// the refusal internally and convert it to a tree_error at the boundary
+// of the operation (see #run()).
 //
 class refusal extends Error
 {
@@ -99,20 +130,34 @@ class refusal extends Error
 function
 refuse (kind: "link" | "blocked", path: string): never
 {
+  // Keep the actual filesystem path at which we stopped. In particular,
+  // when reaching a file fails on one of its parent directories, it is
+  // that directory that the user needs to do something about.
+  //
   throw new refusal ({kind, path});
 }
 
-// Return the entry's lstat(), null when there is none.
+// Return the entry's lstat(), or null if there is no such entry.
 //
 async function
 lstat_of (path: string): Promise<Stats | null>
 {
   try
   {
+    // We need to know what is at this name in the filesystem, including
+    // the case where it is a symbolic link whose target no longer exists.
+    // A stat() of such a link would report that there is no file, which
+    // would lead us to conclude that the name is available for creation.
+    //
     return await lstat (path);
   }
   catch (e)
   {
+    // The absence of an entry is something most of the tree operations
+    // can deal with. An inability to examine an entry, on the other
+    // hand, must propagate to the caller. Otherwise, for example, we
+    // could interpret an inaccessible installation as an empty one.
+    //
     if (not_found (e))
       return null;
 
@@ -133,6 +178,15 @@ export class file_tree implements tree
                platform: NodeJS.Platform = process.platform,
                ops: atomic_ops = node_atomic_ops)
   {
+    // Keep absolute, lexically normalized paths. Apart from making the
+    // paths independent of any subsequent change to the working directory,
+    // this gives us a common representation in which to perform the
+    // removal checks (see remove_all()).
+    //
+    // Note that resolve() doesn't examine the filesystem. In particular,
+    // constructing a tree for an installation that is yet to be created
+    // is fine.
+    //
     this.root      = resolve (root);
     this.#home     = resolve (home);
     this.#platform = platform;
@@ -143,12 +197,29 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // We need to distinguish a missing entry from an entry that we
+      // cannot get to. For example, if the user has a regular file called
+      // main, then main/foo.iwd is inaccessible and creating it would
+      // require dealing with main first.
+      //
+      // Reach the parent directory without creating anything. A missing
+      // directory anywhere along the way implies that the requested
+      // entry doesn't exist either.
+      //
       const segs = segments_of (p);
       const path = await this.#reach (segs.slice (0, -1), false);
 
       if (path === null)
         return {kind: "none"};
 
+      // Examine the last component separately. Here we are interested in
+      // what is at the requested path, so a symbolic link at this point
+      // is a perfectly valid answer.
+      //
+      // This is useful to the caller that is deciding what to do with the
+      // path. It may, for example, be able to replace the link with the
+      // regular file that is supposed to be there (see #replace()).
+      //
       const s = await lstat_of (join (path, segs.at (-1) ?? ""));
 
       if (s === null)
@@ -157,6 +228,11 @@ export class file_tree implements tree
       if (s.isSymbolicLink ())
         return {kind: "other"};
 
+      // The size and modification time are meaningful to the caller for
+      // a regular file. In particular, they allow it to decide whether
+      // the file needs to be examined further without having to read its
+      // contents on every pass over the installation.
+      //
       if (s.isFile ())
         return {kind: "file", size: s.size, mtime_ms: s.mtimeMs};
 
@@ -168,25 +244,54 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // It is quite normal for a file that we are trying to establish the
+      // contents of to be missing (think of an installation that was
+      // interrupted halfway through). Let the caller deal with that case
+      // without having to interpret an I/O error.
+      //
       const path = await this.#file (p);
 
       if (path === null)
         return null;
 
-      // Open the file without following a link that may have appeared since
-      // the check (where the platform can say so).
+      // We have established that the path refers to a regular file as
+      // far as the preceding checks could tell. On platforms where we
+      // have O_NOFOLLOW, we can additionally prevent open() from following
+      // a symbolic link that may have appeared at this name in the
+      // meantime.
+      //
+      // Note that this only applies to the last component of the path.
+      // The race involving its parent directories remains.
       //
       const h = createHash ("sha256");
 
-      await using f = await open_file (path,
-                                       constants.O_RDONLY | this.#nofollow ());
+      await using f = await open_file (
+        path,
+        constants.O_RDONLY | this.#nofollow ());
 
+      // Some of the files we deal with are sufficiently large that we
+      // don't want to have their contents in memory for the duration of
+      // this operation. Feed the hash incrementally as the file is read.
+      //
+      // Note that the file stays open for the entire calculation. Once
+      // opened, replacing its name in the filesystem will not make the
+      // subsequent reads pick up the replacement file. Of course, the
+      // contents of the open file could still be modified.
+      //
       for await (const c of f.readableWebStream ())
       {
         if (c instanceof Uint8Array)
           h.update (c);
       }
 
+      // The rest of the installer represents a digest using the validated
+      // content type. Pass the result through its constructor even though
+      // we know where the string came from.
+      //
+      // A failure here would indicate something amiss with the digest
+      // representation in the program. It cannot be accounted for by
+      // anything in the contents of the file.
+      //
       const d = try_parse_digest (h.digest ("hex"));
 
       if (d === null)
@@ -200,14 +305,41 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // This operation is used to obtain a file that can be written at
+      // arbitrary offsets. The file may already exist with some useful
+      // contents from an earlier operation, so we need to be able to open
+      // it without losing those contents.
+      //
+      // Create any missing directories along the way. By the time we get
+      // to the last component, we have checked that we can reach it without
+      // descending through a symbolic link in the installation tree.
+      //
       const segs = segments_of (p);
       const dir  = await this.#reach (segs.slice (0, -1), true);
       const path = join (dir, segs.at (-1) ?? "");
 
+      // Since we are about to modify the contents of the entry at this
+      // path, we can only proceed if it is either a regular file or there
+      // is nothing there yet.
+      //
+      // In particular, accepting a symbolic link here would allow a
+      // subsequent write through the returned file handle to modify the
+      // link's target.
+      //
       await this.#refuse_non_file (path);
 
-      // Keep what the file has, and set its size, which extends it with
-      // zeros and cuts what is beyond.
+      // Open without O_TRUNC. The caller may already have some of the
+      // required data in the file and will determine which parts still
+      // need to be written.
+      //
+      // We do need the file to have the requested size, though. Setting
+      // the size after opening preserves the contents up to that size
+      // and extends the file with zeros if necessary.
+      //
+      // Note that extending a file this way need not allocate the
+      // corresponding amount of storage. In particular, a successful
+      // truncate() is no indication that all the subsequent writes will
+      // fit on the filesystem.
       //
       const f = await open_file (
         path,
@@ -219,10 +351,25 @@ export class file_tree implements tree
       }
       catch (e)
       {
+        // We have obtained the file handle but haven't handed it to the
+        // caller yet. So it is still up to us to close it if preparing
+        // the file fails.
+        //
+        // Leave the file itself where it is. It may have contained useful
+        // data before we opened it and there is no need to compound the
+        // failure by removing it.
+        //
+        // @@ A failure to close the file here would obscure the original
+        //    error. Should probably preserve the truncate() error in
+        //    this case.
+        //
         await f.close ();
         throw e;
       }
 
+      // From this point on the caller owns the handle through tree_file
+      // and is responsible for closing it, including on failure.
+      //
       return make_file (f);
     });
   }
@@ -231,6 +378,22 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // Keep the downloaded objects under the installation directory so
+      // that placing one at its final destination will normally amount to
+      // renaming a file within the same filesystem.
+      //
+      // The name is derived from the expected contents. This way an
+      // interrupted download can be found again without having to keep
+      // track of an arbitrarily named temporary file.
+      //
+      // Note that the staging directory is created here, but the object
+      // itself is left to the caller. It may already contain some of the
+      // data that the caller needs.
+      //
+      // @@ We return a native filesystem path here, and the last component
+      //    hasn't been examined. The code that opens this path must account
+      //    for the possibility of an unexpected entry at that name.
+      //
       return join (await this.#reach ([".xi", "staging"], true), digest);
     });
   }
@@ -241,8 +404,27 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      const from = join (await this.#reach ([".xi", "staging"], true), digest);
+      // The caller has prepared the object in the staging directory and
+      // established that its contents are suitable for placing at the
+      // destination. All we need to do here is arrange for it to appear
+      // under its final name.
+      //
+      // Note that placing an object consumes the staged file. If the same
+      // contents are needed at another path, the caller will have to
+      // obtain them from somewhere else (for example, by copying the
+      // file we have just placed).
+      //
+      const from = join (
+        await this.#reach ([".xi", "staging"], true),
+        digest);
+
+      // @@ We rely on the staged entry still being the regular file that
+      //    the caller prepared. It may make sense to repeat the file type
+      //    check here, particularly since #replace() may subsequently
+      //    call chmod() on the renamed entry.
+      //
       await this.#replace (from, to, executable);
+
       return null;
     });
   }
@@ -253,14 +435,50 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      // Copy to the staging directory, then rename into place, so that a
-      // link at the destination is replaced and never written through.
+      // A copy is normally how we arrange for contents already present
+      // somewhere in the installation to appear at another path. At this
+      // point the source is expected to exist. If it has disappeared,
+      // then the caller needs to reconsider how it is obtaining the
+      // contents for the destination.
       //
       const src = await this.#existing (from);
-      const tmp = join (await this.#reach ([".xi", "staging"], true), "copy");
 
+      // There are a couple of reasons to go through the staging directory
+      // here. For one, a failure partway through copying the contents
+      // should leave the existing destination file alone. The caller
+      // could still have a use for that file when recovering from the
+      // failure.
+      //
+      // Then there is the possibility of a symbolic link at the
+      // destination. Copying directly to such a path could end up writing
+      // to the link's target. By preparing the contents elsewhere and
+      // renaming the resulting file into place, we replace the directory
+      // entry at the destination.
+      //
+      const tmp = join (
+        await this.#reach ([".xi", "staging"], true),
+        "copy");
+
+      // We use the same temporary name for every copy. This assumes that
+      // the caller serializes operations that use this name. A file left
+      // here by a failed copy can then be reused by the next one.
+      //
+      // @@ Should check that an existing temporary entry is a regular
+      //    file (or remove the entry first). copyFile() can follow a
+      //    symbolic link at the destination, and a link here would
+      //    defeat the reasoning above.
+      //
+      // @@ There is a similar race on the source side: copyFile() opens
+      //    the source by name after we have examined it.
+      //
       await copyFile (src, tmp);
+
+      // Only now that the copy has completed do we touch the destination.
+      // The temporary file becomes the destination file if the rename
+      // succeeds.
+      //
       await this.#replace (tmp, to, executable);
+
       return null;
     });
   }
@@ -271,21 +489,52 @@ export class file_tree implements tree
     {
       const src = await this.#existing (from);
 
-      // A change of case only is a rename to the same file on a file system
-      // that ignores case, and rename(2) does nothing when both names are
-      // the same file (which happens on Linux, with an NTFS drive and with
-      // ext4's casefold). So go through another name first.
+      // There is a somewhat peculiar case of moving a file to a path that
+      // differs from its current path only in case.
+      //
+      // This can happen, for example, when a new release fixes the spelling
+      // of a file name. We need the spelling on disk to agree with the
+      // spelling in the content description, particularly if the
+      // installation is later used on a case-sensitive filesystem.
+      //
+      // On a case-insensitive filesystem the two names may refer to the
+      // same directory entry. In particular, rename(2) can succeed without
+      // doing anything when the source and destination identify the same
+      // file. This is something we can run into on Linux too, for example,
+      // with an NTFS volume or a casefold-enabled ext4 directory.
+      //
+      // So make the original name disappear first by moving the file to
+      // an unrelated name in the staging directory. The subsequent rename
+      // then places the file at the requested destination.
       //
       if (from !== to && from.toLowerCase () === to.toLowerCase ())
       {
-        const tmp = join (await this.#reach ([".xi", "staging"], true),
-                          "move");
+        const tmp = join (
+          await this.#reach ([".xi", "staging"], true),
+          "move");
 
+        // Note that the original path ceases to exist after this rename.
+        // If placing the file at the destination fails, the contents will
+        // be left under the temporary name.
+        //
+        // @@ The temporary name is shared by all such moves. Need to make
+        //    sure the recovery path has dealt with a file left here by an
+        //    earlier interrupted move before attempting another one.
+        //
+        // @@ This takes care of the spelling of the file name. A change
+        //    in the spelling of one of the parent directories on a
+        //    case-insensitive filesystem is a separate problem.
+        //
         await rename (src, tmp);
         await this.#replace (tmp, to, null);
       }
       else
+      {
+        // The normal case needs only one rename. Pass null for the
+        // executable flag since moving a file should preserve its mode.
+        //
         await this.#replace (src, to, null);
+      }
 
       return null;
     });
@@ -295,14 +544,27 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // We could be removing a file that has already been removed by an
+      // earlier attempt at the same operation. This includes the case
+      // where one of its parent directories has since been removed too.
+      //
       const segs = segments_of (p);
       const dir  = await this.#reach (segs.slice (0, -1), false);
 
       if (dir === null)
         return false;
 
-      // Only a file: what is something else on disk isn't what the path
-      // says, and is left alone.
+      // The caller has asked us to remove a regular file that it knows
+      // about. What is currently at this path may have little to do with
+      // that file. For example, the user could have replaced it with a
+      // symbolic link to a file that they are maintaining separately.
+      //
+      // Only remove the entry if it is still a regular file. In the other
+      // cases there is nothing of the requested kind for us to remove.
+      //
+      // Note that we make no attempt to establish that the contents are
+      // still those that the caller expects. Such a decision belongs at
+      // the level where the content description is available.
       //
       const path = join (dir, segs.at (-1) ?? "");
       const s    = await lstat_of (path);
@@ -310,7 +572,12 @@ export class file_tree implements tree
       if (s === null || !s.isFile () || s.isSymbolicLink ())
         return false;
 
+      // A successful result of true means that we actually removed an
+      // entry. The caller can use this, for example, when deciding
+      // whether there is any directory cleanup to do.
+      //
       await unlink (path);
+
       return true;
     });
   }
@@ -325,6 +592,10 @@ export class file_tree implements tree
       if (dir === null)
         return false;
 
+      // Much like remove_file(), we only operate on an entry of the kind
+      // the caller asked us to remove. A symbolic link that happens to
+      // refer to a directory is left alone.
+      //
       const path = join (dir, segs.at (-1) ?? "");
       const s    = await lstat_of (path);
 
@@ -333,11 +604,29 @@ export class file_tree implements tree
 
       try
       {
+        // This is normally called when cleaning up the directories of
+        // files that have just been removed from the installation. The
+        // directory may still contain other files, including files that
+        // the installer knows nothing about.
+        //
+        // Use rmdir() so that the filesystem makes the decision whether
+        // the directory is empty at the time we attempt to remove it.
+        // Examining its contents ourselves would leave a window during
+        // which another file could appear.
+        //
         await rmdir (path);
+
         return true;
       }
       catch (e)
       {
+        // A directory with something still in it is a normal outcome of
+        // this operation. Depending on the platform, we can get either
+        // of these errors in this case.
+        //
+        // The caller can carry on with the rest of the cleanup, leaving
+        // this part of the directory tree where it is.
+        //
         if (error_code (e) === "ENOTEMPTY" || error_code (e) === "EEXIST")
           return false;
 
@@ -350,23 +639,48 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // The state is kept separately from the installed content under
+      // .xi/. Some of the state files live in subdirectories there, so we
+      // have to do much the same directory traversal as for the content
+      // paths.
+      //
       const [segs, name] = state_segments (n);
       const dir = await this.#reach (segs, false);
 
+      // A state file may never have been written, in which case even its
+      // containing directory need not exist yet.
+      //
       if (dir === null)
         return null;
 
       const path = join (dir, name);
 
+      // An unexpected entry at the state file's name is a failure. Treating
+      // it as an absent state file could cause the caller to conclude that
+      // it is safe to start an operation for which there is already some
+      // state on disk.
+      //
       if ((await this.#refuse_non_file (path)) === null)
         return null;
 
       try
       {
+        // The state files are small enough to read in their entirety.
+        // Interpreting the contents is up to the caller. All we establish
+        // here is that the file could be read.
+        //
+        // @@ Could use open() with O_NOFOLLOW here as we do in hash().
+        //    At present readFile() opens the path again after the check
+        //    above.
+        //
         return await readFile (path, "utf8");
       }
       catch (e)
       {
+        // The file could have disappeared between the preceding check
+        // and opening it. As far as the caller is concerned, there is no
+        // state file to read in this case either.
+        //
         if (not_found (e))
           return null;
 
@@ -379,11 +693,34 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // Unlike reading the state, writing it may be the first operation
+      // that requires its directory to exist.
+      //
       const [segs, name] = state_segments (n);
       const path = join (await this.#reach (segs, true), name);
 
+      // Expect the name to be available for creation or occupied by a
+      // regular file. If the state directory has been modified in some
+      // unexpected way, then stop here before proceeding with the
+      // replacement.
+      //
       await this.#refuse_non_file (path);
+
+      // The state describes work that may have to be resumed after the
+      // process exits unexpectedly. Writing it by truncating the existing
+      // file and then writing the new contents would make it possible to
+      // lose the previous state without having recorded the new one.
+      //
+      // Use the atomic file replacement machinery here so that the
+      // recovery code can expect a complete state file on disk, subject
+      // to the platform's durability guarantees (see replace_file()).
+      //
+      // Note that this is a property of replacing the individual state
+      // file. The caller still has to arrange the ordering of state
+      // changes with respect to the changes to the installed content.
+      //
       await replace_file (path, text, this.#ops);
+
       return null;
     });
   }
@@ -392,11 +729,25 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // Removing a state file is intended to be idempotent. In particular,
+      // the caller can repeat the removal during recovery without having
+      // to establish whether the previous attempt got this far.
+      //
       const [segs, name] = state_segments (n);
       const dir = await this.#reach (segs, false);
 
       if (dir !== null)
+      {
+        // These names belong to the installer, so it is fine to remove
+        // a symbolic link at one of them. rm() will remove the link
+        // itself.
+        //
+        // Note that the removal is non-recursive. Finding an actual
+        // directory where we keep a state file would be unexpected and
+        // we leave rm() to fail in this case.
+        //
         await rm (join (dir, name), {force: true});
+      }
 
       return null;
     });
@@ -406,10 +757,29 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
+      // The staging directory is entirely under the installer's
+      // management. Once the caller has established that the staged
+      // contents are no longer needed, there is no reason to examine
+      // them individually before removing them.
+      //
+      // Reach .xi/ and leave staging as the last component of the path
+      // passed to rm(). If staging itself has been replaced with a
+      // symbolic link, then removing that entry is sufficient. We have
+      // no business descending into its target.
+      //
       const dir = await this.#reach ([".xi"], false);
 
       if (dir !== null)
+      {
+        // The next operation that needs a staging directory will create
+        // it. Leaving an empty directory here buys us very little and
+        // would require a more involved cleanup.
+        //
+        // Note that the caller must have stopped any operation that is
+        // still using the staging directory by the time we get here.
+        //
         await rm (join (dir, "staging"), {recursive: true, force: true});
+      }
 
       return null;
     });
@@ -419,53 +789,124 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      // Make sure this is an installation, and not a directory whose
-      // removal would take far more with it.
+      // This is the one operation where we intend to remove everything
+      // under the installation directory, including anything that the
+      // user may have put there since installing the game.
+      //
+      // We had better establish that the directory we are about to
+      // remove is at least plausibly an installation directory. The
+      // presence of .xi/ gives us something to go on here, even if the
+      // contents of the installation state have become unreadable.
+      //
+      // Note that reaching .xi/ includes checking the installation
+      // directory itself. So an installation directory that has since
+      // been replaced with a symbolic link will be refused here.
       //
       const xi = await this.#reach ([".xi"], false);
       const s  = xi === null ? null : await lstat_of (xi);
 
+      // Check .xi/ once more before proceeding. It could have disappeared
+      // since #reach() examined it.
+      //
       if (s === null || !s.isDirectory () || s.isSymbolicLink ())
         refuse ("blocked", this.root);
 
+      // There are some directories that we should never be removing in
+      // their entirety, regardless of how convincing the evidence of an
+      // installation in them happens to be.
+      //
+      // For example, an earlier version of the installer could have
+      // allowed the user to install directly into their home directory.
+      // We may well have a perfectly valid .xi/ there and still have no
+      // business removing the directory containing it.
+      //
+      // The same applies to a directory that contains the home directory
+      // somewhere underneath it. Check for the filesystem root separately
+      // since it may be the root of a different volume from the one the
+      // home directory is on.
+      //
       if (this.root === parse (this.root).root || this.#contains_home ())
         refuse ("blocked", this.root);
 
-      // rm() removes a link as a link, never what it points to.
+      // @@ The presence of .xi/ is a fairly weak indication that the
+      //    directory is exclusively occupied by an installation. We
+      //    rely on the location selection and installation machinery
+      //    to have established that property when creating it.
+      //
+      // @@ The above checks are lexical. A directory reached through
+      //    an alias elsewhere in the filesystem could evade the home
+      //    directory check. Perhaps we should examine the real paths
+      //    as an additional precaution before recursive removal.
+      //
+      // We can now remove the whole directory. There is no need to walk
+      // the installed content description here, which could be incomplete
+      // if the installation was interrupted.
+      //
+      // Note that recursive rm() removes symbolic links encountered in
+      // the directory tree without recursively removing their targets.
+      // This is what allows us to remove an installation with symbolic
+      // links in it, even though most other tree operations will refuse
+      // to descend through them.
       //
       await rm (this.root, {recursive: true, force: true});
+
       return null;
     });
   }
 
-  // Run the call, returning what it gives, a refusal, and an error as a
-  // value.
+  // Run a tree operation and convert any exception into its result.
   //
   async #run<value> (f: () => Promise<value>): Promise<tree_result<value>>
   {
     try
     {
+      // The implementation of an operation can use exceptions to unwind
+      // through the intermediate filesystem calls. In particular, there
+      // is no need to check and propagate a tree_result at every step
+      // of reaching a file.
+      //
+      // The caller of the tree operation always gets the outcome as a
+      // value, as required by the tree contract.
+      //
       return {kind: "done", value: await f ()};
     }
     catch (e)
     {
+      // A refusal carries the reason we deliberately stopped. All the
+      // other exceptions are accounted for as I/O failures (see
+      // to_error()).
+      //
       return {kind: "failed", error: to_error (e)};
     }
   }
 
-  // Return the directory at the segments under the root, after checking
-  // the root and each of them, null when one doesn't exist. Create the
-  // missing ones when asked to, which never gives null.
+  // Return the directory reached by following the specified segments
+  // starting at the installation directory.
+  //
+  // If create is false, then return null on encountering a missing
+  // directory. If create is true, then create the missing directories
+  // and return the resulting path.
   //
   async #reach (s: readonly string[], create: true): Promise<string>;
   async #reach (s: readonly string[], create: false): Promise<string | null>;
+
   async #reach (segs: readonly string[],
                 create: boolean): Promise<string | null>
   {
+    // Start at -1 so that the first iteration examines the installation
+    // directory itself. In particular, an empty segment sequence still
+    // results in the installation directory being examined (think of
+    // reaching the parent of a file directly under the root).
+    //
     let path = this.root;
 
     for (let i = -1; i < segs.length; i++)
     {
+      // Only proceed to the next component after the current directory
+      // has been examined. An lstat() of the complete path would follow
+      // any symbolic links in its intermediate components, which is
+      // precisely what we are trying to avoid here.
+      //
       if (i >= 0)
         path = join (path, segs[i] ?? "");
 
@@ -473,43 +914,97 @@ export class file_tree implements tree
 
       if (s === null)
       {
+        // If we are only trying to reach an existing directory, then
+        // there is no point in proceeding any further. Anything below
+        // this directory is necessarily absent too.
+        //
         if (!create)
           return null;
 
+        // Create one directory at a time. We have already examined its
+        // parent (except when creating the installation directory itself)
+        // and will examine the newly created directory before proceeding
+        // to anything underneath it.
+        //
+        // Note that we don't use recursive mkdir() here. We need to
+        // examine the intermediate entries as we go, including ones
+        // that were already present when the operation started.
+        //
+        // The directory containing the installation directory is expected
+        // to exist by the time we get here.
+        //
         await mkdir (path);
+
+        // Check what we actually have at the name after creating it.
+        // There is still a possibility of the filesystem having changed
+        // since mkdir() returned.
+        //
+        // @@ A directory created by someone else between lstat() and
+        //    mkdir() will currently result in an EEXIST failure. If we
+        //    ever need to accommodate concurrent directory creation,
+        //    could handle that case by examining the entry again.
+        //
         s = await lstat (path);
       }
 
+      // Refuse a symbolic link before considering the type of directory
+      // entry that we need. Apart from preventing the descent, this
+      // allows us to tell the caller why we couldn't proceed.
+      //
       if (s.isSymbolicLink ())
         refuse ("link", path);
 
+      // There may be something else occupying the name. We cannot
+      // proceed without removing or moving that entry and this function
+      // has no business making such a decision.
+      //
       if (!s.isDirectory ())
         refuse ("blocked", path);
     }
 
+    // At this point every directory from the installation directory down
+    // to the returned path has been examined. They were all actual
+    // directories at the respective times we examined them.
+    //
     return path;
   }
 
-  // Return the path of the file, after the checks, null when there is
-  // none.
+  // Return the filesystem path of a regular file in the installation,
+  // or null if the file doesn't exist.
   //
   async #file (p: file_path): Promise<string | null>
   {
+    // Reach the parent separately so that we get the same directory
+    // checks as for all the other content operations. In particular,
+    // the absence of a parent directory is sufficient to account for
+    // the absence of the file.
+    //
     const segs = segments_of (p);
     const dir  = await this.#reach (segs.slice (0, -1), false);
     const path = dir === null ? null : join (dir, segs.at (-1) ?? "");
 
+    // Here we are trying to obtain a path that can subsequently be used
+    // to access the contents of a regular file. Any other kind of entry
+    // at the name is grounds for refusing the operation.
+    //
     return path !== null && (await this.#refuse_non_file (path)) !== null
       ? path
       : null;
   }
 
-  // As above, but fail with ENOENT when there is no file.
+  // As above, except that the file is expected to exist.
   //
   async #existing (p: file_path): Promise<string>
   {
     const path = await this.#file (p);
 
+    // Some operations (copying a file, for example) cannot accomplish
+    // anything useful if the file is missing. Account for this in the
+    // same way as if opening the source file had failed with ENOENT.
+    //
+    // This way the caller doesn't need a special kind of error for a
+    // file whose absence we discovered ourselves.
+    //
     if (path === null)
       throw Object.assign (new Error (`${p} doesn't exist`),
                            {code: "ENOENT"});
@@ -517,85 +1012,196 @@ export class file_tree implements tree
     return path;
   }
 
-  // Refuse a link and anything else that isn't a file at the path, and
-  // return its lstat(), null when there is nothing.
+  // Examine the last component of a path that is going to be used as a
+  // regular file. Return its lstat(), or null if the name is available
+  // for creation.
   //
   async #refuse_non_file (path: string): Promise<Stats | null>
   {
     const s = await lstat_of (path);
 
+    // We use lstat() here so that even a symbolic link with an absent
+    // target occupies the name as far as we are concerned.
+    //
+    // In particular, we must never conclude that a name occupied by a
+    // dangling symbolic link is available for opening with O_CREAT.
+    // Opening such a name could create the link's target.
+    //
     if (s !== null && s.isSymbolicLink ())
       refuse ("link", path);
 
+    // The caller needs a regular file and there may be any number of
+    // other things at this name. We have no use for any of them here
+    // and some (a named pipe, for example) could cause the subsequent
+    // operation to block indefinitely.
+    //
     if (s !== null && !s.isFile ())
       refuse ("blocked", path);
 
     return s;
   }
 
-  // Rename the file to the content path, creating its directories, and
-  // set its executable bit on Linux (null leaves the mode as it is).
+  // Place a prepared file at the specified content path. If executable
+  // is null, then preserve the file's existing mode.
   //
   async #replace (from: string,
                   to: file_path,
                   executable: boolean | null): Promise<void>
   {
+    // By this point the caller has obtained the file that we want to
+    // have at the destination. All that remains is to arrange for the
+    // destination path to be usable and then perform the rename.
+    //
     const segs = segments_of (to);
     const dir  = await this.#reach (segs.slice (0, -1), true);
     const path = join (dir, segs.at (-1) ?? "");
     const s    = await lstat_of (path);
 
+    // Note that we allow a symbolic link at the destination. The rename
+    // operates on the directory entry at this name and will replace the
+    // link without opening its target.
+    //
+    // An actual directory is a different matter. Replacing it with a
+    // regular file would require removing the directory first, possibly
+    // along with contents we know nothing about. Refuse such a path and
+    // leave dealing with it to the user.
+    //
     if (s !== null && s.isDirectory () && !s.isSymbolicLink ())
       refuse ("blocked", path);
 
+    // Note that a successful rename consumes the source path. From this
+    // point on the file is at its destination, regardless of whether we
+    // manage to finish preparing it there.
+    //
+    // We expect the source and destination to be on the same filesystem.
+    // Keeping the staging directory underneath the installation directory
+    // takes care of the usual case.
+    //
+    // @@ An installation directory could contain a mount point. In this
+    //    case rename() can fail with EXDEV, even with all the directory
+    //    checks having succeeded. For now such a layout is unsupported.
+    //
     await rename (from, path);
 
+    // Content files have a prescribed executable status. On the POSIX
+    // platforms we account for this by setting the mode of the placed
+    // file explicitly. This way the result doesn't depend on the mode
+    // with which the staging file happened to have been created.
+    //
+    // Note that we set the whole mode here, so any additional permission
+    // bits on the source file are discarded. Moving a file passes null
+    // to preserve its existing mode.
+    //
+    // @@ A failure here leaves the contents at their final destination
+    //    with a potentially incorrect mode. The caller must account for
+    //    this when deciding whether the file needs any further work on
+    //    the next attempt.
+    //
+    // @@ chmod() operates on the path again and follows a symbolic link
+    //    if one has appeared there. Could we arrange to set the mode of
+    //    the prepared file before renaming it into place?
+    //
     if (executable !== null && this.#platform !== "win32")
       await chmod (path, executable ? 0o755 : 0o644);
   }
 
   #nofollow (): number
   {
+    // On the POSIX platforms we can ask open() to fail if the last
+    // component of the path is a symbolic link. This closes one of the
+    // windows left by examining a file before opening it.
+    //
+    // On Windows Node doesn't expose an equivalent open flag, so all we
+    // have there is the preceding lstat() check.
+    //
     return this.#platform === "win32" ? 0 : constants.O_NOFOLLOW;
   }
 
-  // Return true if the root is the home directory and one of its
-  // ancestors, comparing ignoring case on Windows.
+  // Return true if removing the installation directory would remove the
+  // home directory as well.
   //
   #contains_home (): boolean
   {
+    // On Windows we have to account for the possibility that the two
+    // paths spell a common directory using different case. For the
+    // purposes of refusing removal, assuming case-insensitive names is
+    // the conservative thing to do.
+    //
+    // @@ Filesystems on the other platforms need not be case-sensitive
+    //    either. For now we make the usual platform-specific assumption.
+    //
     const win  = this.#platform === "win32";
     const root = win ? this.root.toLowerCase () : this.root;
     const home = win ? this.#home.toLowerCase () : this.#home;
-    const r    = relative (root, home);
+
+    // We are interested in the position of the home directory relative
+    // to the installation directory.
+    //
+    // An empty relative path means the two directories are the same.
+    // A relative path that doesn't start by going up to a parent
+    // directory means the home directory is somewhere underneath the
+    // installation directory.
+    //
+    // Note that a simple string prefix check wouldn't be sufficient.
+    // For example, /home/user and /home/user2 have a common string
+    // prefix without either directory containing the other.
+    //
+    // There is a further peculiarity on Windows in that relative() can
+    // return an absolute path when the directories are on different
+    // drives. Such a path naturally doesn't establish containment.
+    //
+    const r = relative (root, home);
 
     return r === "" || (!r.startsWith (`..${sep}`) && r !== ".." &&
                         !isAbsolute (r));
   }
 }
 
-// Return the segments of a content path, without a directory's trailing /.
+// Return the individual components of a content path.
 //
 function
 segments_of (p: file_path | directory_path): string[]
 {
+  // The content paths use / as the separator on all platforms. The
+  // directory paths additionally have a trailing /, which would leave
+  // an empty component at the end of the split.
+  //
+  // Note that this function relies on the validity of the content path
+  // types. In particular, it doesn't attempt to deal with paths that
+  // could escape the installation directory via a .. component.
+  //
   return p.split ("/").filter ((s) => s !== "");
 }
 
 function
 error_code (e: unknown): string | null
 {
+  // The system errors that Node gives us normally have a string code,
+  // but there is nothing requiring an arbitrary exception to have one.
+  //
+  // Leave the code absent in this case. The original exception will
+  // still be available to the caller as the cause of the failure.
+  //
   return e instanceof Error && "code" in e && typeof e.code === "string"
     ? e.code
     : null;
 }
 
-// Return the directory segments of the state file, from the root, and its
-// name.
+// Return the directory segments of a state file relative to the
+// installation directory, followed by its file name.
 //
 function
 state_segments (n: state_name): [string[], string]
 {
+  // All the state names are relative to .xi/ and may themselves contain
+  // directory components. Separate the last component so that the
+  // caller can reach the containing directory using the normal directory
+  // checks and then decide how to deal with the state file itself.
+  //
+  // Note that the state names are supplied by the installer. This is
+  // merely the conversion to the representation used by the filesystem
+  // traversal.
+  //
   const segs = [".xi", ...n.split ("/")];
   const name = segs.pop () ?? n;
 
@@ -605,20 +1211,46 @@ state_segments (n: state_name): [string[], string]
 function
 to_error (e: unknown): tree_error
 {
+  // We already have a tree_error in the case of a refusal. Preserve it
+  // since the caller may need to explain what is occupying the path and
+  // preventing the operation from proceeding.
+  //
   if (e instanceof refusal)
     return e.error;
 
+  // Account for the remaining exceptions using the I/O error alternative.
+  // The system error code, if available, allows the caller to recognize
+  // failures that it knows how to deal with (for example, running out
+  // of space).
+  //
+  // Keep the original exception for cases where the code doesn't tell
+  // us enough about what happened.
+  //
   return {kind: "io", code: error_code (e), cause: e};
 }
 
 function
 make_file (f: FileHandle): tree_file
 {
+  // Once the file has been opened, we can perform the remaining
+  // operations using the file handle. In particular, there is no need to
+  // reach the file by name for every read and write.
+  //
+  // Note that replacing the file's directory entry elsewhere in the
+  // program would leave this handle referring to the previously opened
+  // file. The caller has to keep the lifetime of the handle within the
+  // operation that is working on those contents.
+  //
+  // The tree_file contract uses the same result convention as the tree
+  // itself. Arrange for operations that have no useful return value to
+  // share the exception handling machinery.
+  //
   const run = async (g: () => Promise<void>): Promise<tree_result<null>> =>
   {
     try
     {
       await g ();
+
       return {kind: "done", value: null};
     }
     catch (e)
@@ -632,40 +1264,102 @@ make_file (f: FileHandle): tree_file
     {
       try
       {
-        // A read can be partial too, so go on until the end of the file.
+        // The caller asks for a range of bytes in the file, which need
+        // not correspond to what can be obtained with a single read()
+        // call. In particular, a successful read may return fewer bytes
+        // than we asked for without having reached the end of the file.
+        //
+        // Allocate the buffer for the entire range and keep reading into
+        // its remaining portion until we have either obtained everything
+        // the caller asked for or reached the end of the file.
         //
         const b = new Uint8Array (size);
+
         let n = 0;
 
         while (n < size)
         {
+          // The first offset here is into the buffer and the second is
+          // into the file. Both need to advance by the amount we have
+          // already read.
+          //
+          // Note that we always specify the file position explicitly.
+          // The result of reading this range doesn't depend on where a
+          // previous operation on the same handle left its file position.
+          //
           const r = await f.read (b, n, size - n, offset + n);
 
+          // A zero-length read of a non-empty range indicates that we
+          // have reached the end of the file. There is no point in
+          // issuing another read at this position.
+          //
           if (r.bytesRead === 0)
             break;
 
           n += r.bytesRead;
         }
 
+        // The buffer may be larger than the amount of data we managed
+        // to obtain. In particular, Uint8Array initializes the unread
+        // portion to zeros, which we must not pass off as bytes that
+        // came from the file.
+        //
+        // Return a view of the portion that was actually read. The caller
+        // can decide whether a short result is acceptable for the range
+        // it was trying to obtain.
+        //
         return {kind: "done", value: b.subarray (0, n)};
       }
       catch (e)
       {
+        // If we failed after reading some of the range, then the operation
+        // still fails as a whole. The caller can retry the range without
+        // having to establish how far the previous attempt got.
+        //
         return {kind: "failed", error: to_error (e)};
       }
     },
 
     write: (offset, data) => run (async () =>
     {
-      // A write can be partial, so go on until everything is written.
+      // As with reading, a successful write() call need not have dealt
+      // with all the data that we passed to it.
+      //
+      // This is particularly significant here since the caller is likely
+      // to account for the range as having been written once we report
+      // success. So we must keep writing until the entire range has
+      // been dealt with.
       //
       for (let n = 0; n < data.length; )
       {
+        // Use explicit file positions so that the caller can write the
+        // contents in whatever order it obtains them. There is no
+        // requirement for successive writes to be adjacent in the file.
+        //
+        // Note that if a later write fails, the preceding part of the
+        // range remains written. The caller can safely write the entire
+        // range again when retrying the operation.
+        //
         const w = await f.write (data, n, data.length - n, offset + n);
+
+        // @@ We assume a successful write of a non-empty buffer makes
+        //    some progress. Should probably account for a zero-byte
+        //    write explicitly to avoid looping indefinitely if this
+        //    assumption turns out to be wrong.
+        //
         n += w.bytesWritten;
       }
+
+      // Note that success here means all the bytes have been accepted
+      // by the filesystem. It doesn't imply that they have reached
+      // persistent storage. Any stronger guarantee would require
+      // flushing the file at an appropriate point in the operation.
+      //
     }),
 
+    // Closing the handle can fail too, so expose its outcome using the
+    // same convention as the other operations on the file.
+    //
     close: () => run (() => f.close ()),
   };
 }

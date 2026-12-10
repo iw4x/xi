@@ -25,12 +25,6 @@ import type {
   ElectronApplication,
 } from "@playwright/test";
 
-// Installing Xi from an AppImage, on Linux. Xi runs from the packaged test
-// build here, with APPIMAGE naming a script that stands in for the
-// AppImage: the installed copy is that script, and starting it records
-// that it ran, and what it got of APPIMAGE.
-//
-
 const executable = join ("out", "Xi-linux-x64", "xi");
 
 let home = "";
@@ -45,8 +39,6 @@ test.afterEach (async () =>
   await rm (home, {recursive: true, force: true});
 });
 
-// Write the script that stands in for an AppImage at path.
-//
 async function
 write_appimage (path: string, started: string): Promise<void>
 {
@@ -69,8 +61,6 @@ launch (appimage: string): Promise<ElectronApplication>
   });
 }
 
-// Wait until the file is there, and return what it holds.
-//
 async function
 wait_for (path: string): Promise<string>
 {

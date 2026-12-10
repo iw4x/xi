@@ -2,12 +2,32 @@ import type {
   ReactNode,
 } from "react";
 
-// The icons of the boards, drawn in the current colour so that the
-// stylesheet colours them. They are decoration: what they stand for is
-// always in the text next to them.
+// The icons used throughout the boards.
+//
+// The drawings are made in terms of the current colour, with the actual
+// colour coming from the stylesheet. This way an icon follows the appearance
+// of whatever it is part of without having to know anything about the state
+// of the board.
+//
+// Note that all the icons here are decorative as far as accessibility is
+// concerned. The meaning of an icon should be apparent from the text of the
+// surrounding element. In the case of a button that consists entirely of an
+// icon, it is the responsibility of the button to provide an accessible name.
+//
+// Most of the drawings consist of strokes. Where a part of a drawing needs
+// to be filled in (the indicator light on a drive, for example), we mark it
+// with the fill class and let the stylesheet take care of it. See the
+// corresponding rules before changing how an icon is drawn.
 //
 
-// The longer paths, which don't fit on the line of their element.
+// Keep the longer paths out of the markup so that we can still read the
+// structure of the drawing without having to work around a particularly
+// long attribute value.
+//
+// Note that the coordinates belong to the view box of the icon in which
+// the path is used. If we reuse a path in an icon of a different size, we
+// normally want to retain its original view box and let SVG scale it (see
+// the update icon below for an example).
 //
 const flask_path =
   "M9.5 3.5h5M10.5 3.5v5.2L5.6 17.4A2 2 0 0 0 7.4 20.5h9.2" +
@@ -29,7 +49,12 @@ const eye_path =
   "M2.5 10s2.8-5.5 7.5-5.5S17.5 10 17.5 10s-2.8 5.5-7.5 5.5" +
   "S2.5 10 2.5 10z";
 
-// The heads' icons, 64 pixels.
+// The icons that go into the heads of the boards. These are drawn on a
+// 64 by 64 coordinate grid and have a nominal size of 64 pixels.
+//
+// A board selects an icon according to what it is presenting to the user.
+// We can tell from the choice of icon whether it needs the appearance of
+// a failure (see HeadIcon()).
 //
 export type head_icon =
   | "person" | "shield" | "updates" | "drive" | "shortcuts"
@@ -38,6 +63,21 @@ export type head_icon =
 export function
 HeadIcon ({icon}: {readonly icon: head_icon}): ReactNode
 {
+  // All the head icons occupy the same amount of space on the board and
+  // have pretty much the same drawing conventions. So we can take care
+  // of the enclosing SVG here and leave head_paths() to supply the actual
+  // drawing.
+  //
+  // The one bit of variation in the enclosing element is the failure
+  // class. The offline and full drive icons are currently only used to
+  // explain a failure, so we can infer the appearance from the icon
+  // without having to pass it separately from each board.
+  //
+  // @@ If we start using these icons to present ordinary status
+  //    information (for example, to indicate that an installation is
+  //    available offline), then we will probably want the board to
+  //    specify the appearance explicitly.
+  //
   return (
     <svg className={icon === "error" || icon === "offline" || icon === "full"
       ? "head-icon failure"
@@ -51,9 +91,24 @@ HeadIcon ({icon}: {readonly icon: head_icon}): ReactNode
   );
 }
 
+// Return the contents of the SVG element supplied by HeadIcon(). All the
+// coordinates below are in terms of its 64 by 64 view box.
+//
+// Note that where a drawing consists of several elements, we return a
+// fragment. There is no need for an intervening SVG group since the
+// elements already inherit the drawing properties from the enclosing SVG.
+//
 function
 head_paths (icon: head_icon): ReactNode
 {
+  // Keep the drawings complete within their respective cases so that it
+  // is possible to work on one without having to piece it together from
+  // several functions.
+  //
+  // There should be a drawing for every value of head_icon. In particular,
+  // there is no generic drawing to fall back on if we forget to provide
+  // one when adding a new icon.
+  //
   switch (icon)
   {
     case "person":
@@ -63,6 +118,7 @@ head_paths (icon: head_icon): ReactNode
           <path d="M12 56c1.5-11 9.5-18 20-18s18.5 7 20 18" />
         </>
       );
+
     case "shield":
       return (
         <>
@@ -70,11 +126,22 @@ head_paths (icon: head_icon): ReactNode
           <path d="M24 32l6 6 11-12" />
         </>
       );
+
     case "updates":
+      // We use the same drawing for the update row on the ready board.
+      // Keep the path in one place so that the two remain recognizably
+      // the same icon. The row adjusts the stroke to account for the
+      // smaller size at which it is displayed.
+      //
       return (
         <path d={arrows_path} />
       );
+
     case "drive":
+      // The indicator light is a solid circle. At this size an outlined
+      // circle would leave very little room for the interior of the
+      // circle, especially with the stroke used by the head icons.
+      //
       return (
         <>
           <rect x="8" y="14" width="48" height="36" rx="6" />
@@ -82,6 +149,7 @@ head_paths (icon: head_icon): ReactNode
           <circle className="fill" cx="46" cy="43" r="2.5" />
         </>
       );
+
     case "shortcuts":
       return (
         <>
@@ -89,7 +157,12 @@ head_paths (icon: head_icon): ReactNode
           <path d="M24 54h16M32 44v10M26 32l10-10M28 22h8v8" />
         </>
       );
+
     case "error":
+      // Draw the dot of the exclamation mark as a filled circle so that
+      // its size is independent of the stroke used for the rest of the
+      // drawing.
+      //
       return (
         <>
           <circle cx="32" cy="32" r="24" />
@@ -97,7 +170,17 @@ head_paths (icon: head_icon): ReactNode
           <circle className="fill" cx="32" cy="43.5" r="2.75" />
         </>
       );
+
     case "offline":
+      // The signal arcs have gaps where the diagonal crosses them. If we
+      // were to draw the complete arcs and then draw the diagonal over
+      // them, the strokes would run into one another and the resulting
+      // drawing would be somewhat difficult to read.
+      //
+      // We leave the gaps in the geometry itself. In particular, we
+      // don't need to know the background colour of the board to make
+      // the diagonal distinguishable from the signal arcs.
+      //
       return (
         <>
           <path d={signal_path} />
@@ -107,7 +190,12 @@ head_paths (icon: head_icon): ReactNode
           <path d="M12 10l40 44" />
         </>
       );
+
     case "full":
+      // The filled portion of the drive is part of the drawing and does
+      // not represent the actual amount of space used. The board supplies
+      // the relevant figures separately.
+      //
       return (
         <>
           <rect x="8" y="16" width="48" height="32" rx="6" />
@@ -117,7 +205,13 @@ head_paths (icon: head_icon): ReactNode
   }
 }
 
-// The choices' icons, 24 pixels for the cards and 20 for the switches.
+// The icons that accompany the choices presented to the user.
+//
+// There are two sizes here. The icons in the choice cards are drawn on a
+// 24 by 24 grid, and those accompanying the shortcut switches on a 20 by
+// 20 grid. The latter have their own drawings since simply scaling down
+// a card icon would make its strokes and the spaces between them rather
+// small.
 //
 export type choice_icon =
   | "stable" | "nightly" | "devel" | "drive"
@@ -126,28 +220,49 @@ export type choice_icon =
 export function
 ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
 {
+  // Here we keep the enclosing SVG with the drawing since the choice of
+  // icon determines both the coordinate system and the class used to
+  // style the element.
+  //
+  // There is intentionally no size argument. We know where each of these
+  // icons is used and can give it the appropriate treatment here. The
+  // stylesheet determines how much space the resulting element occupies
+  // in the choice.
+  //
   switch (icon)
   {
     case "stable":
+      // This is essentially the same drawing as the shield in a board's
+      // head, except that the proportions have been worked out for the
+      // smaller coordinate grid.
+      //
       return (
         <svg className="choice-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
           <path d="M8.8 12.2l2.2 2.2 4.2-4.4" />
         </svg>
       );
+
     case "nightly":
       return (
         <svg className="choice-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z" />
         </svg>
       );
+
     case "devel":
       return (
         <svg className="choice-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d={flask_path} />
         </svg>
       );
+
     case "drive":
+      // The smaller rendition of the drive icon. We use a horizontal
+      // stroke to suggest the front of the drive and retain the filled
+      // indicator light so that it still looks like the drive in the
+      // board's head.
+      //
       return (
         <svg className="choice-icon" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="6" width="18" height="12" rx="2.5" />
@@ -155,13 +270,21 @@ ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
           <path d="M6.5 12h6" />
         </svg>
       );
+
     case "desktop":
+      // From here on the icons accompany the shortcut switches. Note
+      // the smaller view box and the switch-icon class.
+      //
+      // The drawing has no knowledge of whether the switch is on. The
+      // appearance of the surrounding control communicates that state.
+      //
       return (
         <svg className="switch-icon" viewBox="0 0 20 20" aria-hidden="true">
           <rect x="2.5" y="3" width="15" height="10" rx="1.75" />
           <path d="M7.5 17h5M10 13v4" />
         </svg>
       );
+
     case "menu":
       return (
         <svg className="switch-icon" viewBox="0 0 20 20" aria-hidden="true">
@@ -171,7 +294,12 @@ ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
           <rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.25" />
         </svg>
       );
+
     case "steam":
+      // Represent the Steam library as a list with a distinguished entry.
+      // The text accompanying the switch identifies the library as Steam,
+      // so there is no need to reproduce the Steam logo here.
+      //
       return (
         <svg className="switch-icon" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M3 5h14M3 10h14M3 15h8" />
@@ -181,7 +309,12 @@ ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
   }
 }
 
-// The small icons: the notes' (16 pixels), the rows' and the buttons'.
+// The remaining icons used by the boards, most of which accompany a small
+// piece of text or appear inside a button.
+//
+// Note that small in this context refers to the size at which we display
+// the icon. The view box may be considerably larger, as is the case with
+// the update row's icon, which reuses the drawing from the board's head.
 //
 export type small_icon =
   | "info" | "warning" | "close" | "back" | "next" | "chevron"
@@ -190,9 +323,20 @@ export type small_icon =
 export function
 SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
 {
+  // As with ChoiceIcon(), the enclosing SVG is part of the drawing here.
+  // The size of the coordinate grid depends on where the icon is used
+  // and, in some cases, whether we are reusing an existing drawing.
+  //
+  // Note that the class of an icon need not be unique to its drawing.
+  // For example, the two directions of the button arrow use the same
+  // class since they occupy the same place in their respective buttons.
+  //
   switch (icon)
   {
     case "info":
+      // Keep the dot filled in. At 16 pixels there isn't really enough
+      // room to draw it as a stroked circle of this radius.
+      //
       return (
         <svg className="small-icon" viewBox="0 0 16 16" aria-hidden="true">
           <circle cx="8" cy="8" r="6.5" />
@@ -200,7 +344,11 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           <circle className="fill" cx="8" cy="5" r="0.9" />
         </svg>
       );
+
     case "warning":
+      // Use a different outline from the information icon so that the
+      // two kinds of notes remain distinguishable without their colour.
+      //
       return (
         <svg className="small-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M8 2.2L14.3 13.2H1.7z" />
@@ -208,20 +356,41 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           <circle className="fill" cx="8" cy="11.4" r="0.85" />
         </svg>
       );
+
     case "close":
+      // Note that the 12 by 12 view box describes the drawing and has
+      // nothing to do with how large an area the user can click on. The
+      // enclosing button takes care of that.
+      //
       return (
         <svg className="close-icon" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M2 2l8 8M10 2l-8 8" />
         </svg>
       );
+
     case "back":
+      // The path is the horizontal reflection of the one used for the
+      // forward direction below. Both directions use the same coordinate
+      // grid so that we can substitute one for the other without
+      // affecting the layout of a button.
+      //
       return (
         <svg className="arrow-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M10 3L5 8l5 5" />
         </svg>
       );
+
     case "next":
     case "chevron":
+      // The forward arrow of a button and the chevron that indicates
+      // there is something beyond a row happen to have exactly the
+      // same geometry.
+      //
+      // We still distinguish the two at the interface level since their
+      // appearance in the respective controls is governed by different
+      // stylesheet rules. This way we can adjust the size of a chevron
+      // without affecting the forward arrows in the buttons.
+      //
       return (
         <svg className={icon === "next" ? "arrow-icon" : "chevron-icon"}
           viewBox="0 0 16 16"
@@ -229,8 +398,21 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           <path d="M6 3l5 5-5 5" />
         </svg>
       );
+
     case "eye":
     case "eye_off":
+      // Both variants have the same outline and pupil. The off variant
+      // simply adds a diagonal across the drawing. Keeping the common
+      // part here means that the position and proportions of the eye
+      // stay the same when the user toggles the visibility of a
+      // password.
+      //
+      // Note that this function knows nothing about the visibility of
+      // the password itself. In particular, whether the icon describes
+      // the current state of the field or the action performed by the
+      // button is for the caller to decide. The accessible name of the
+      // button should describe the action.
+      //
       return (
         <svg className="eye-icon" viewBox="0 0 20 20" aria-hidden="true">
           <path d={eye_path} />
@@ -238,14 +420,34 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           {icon === "eye_off" && <path d="M3.5 3.5l13 13" />}
         </svg>
       );
+
     case "row_updates":
+      // Reuse the drawing from the head icon, retaining its original
+      // coordinate system. SVG will scale it to whatever size is
+      // specified for a row icon in the stylesheet.
+      //
+      // The stroke needs some special treatment here since a stroke
+      // that looks reasonable at 64 pixels can end up rather faint
+      // when the entire drawing is scaled down to the size of a row
+      // icon. Hence the thick class.
+      //
+      // @@ If we find ourselves having to compensate for much more
+      //    than the stroke width, it will probably make sense to draw
+      //    a separate version on the smaller coordinate grid.
+      //
       return (
         <svg className="row-icon" viewBox="0 0 64 64" aria-hidden="true">
           <path className="thick"
             d={arrows_path} />
         </svg>
       );
+
     case "row_shortcuts":
+      // The shortcut row uses the familiar external link symbol. Its
+      // path was drawn for the smaller coordinate grid in the first
+      // place, so there is no special provision for scaling down a
+      // larger drawing as there is with the update icon.
+      //
       return (
         <svg className="row-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d={link_path} />
@@ -254,11 +456,37 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
   }
 }
 
-// The boards' spinner: an arc turning on a faint track.
+// The spinner used to indicate that the board is waiting for something.
+//
+// The drawing consists of a stationary track with an arc moving along
+// its circumference. The stylesheet takes care of producing the arc
+// from a circle and animating it.
+//
+// Note that the spinner is an indeterminate activity indicator. It
+// doesn't know how much of the operation has been completed, nor does
+// it have any connection to the lifetime of the operation. The board
+// decides when to display it according to the state it is presenting.
 //
 export function
 Spinner ({size}: {readonly size: "small" | "normal"}): ReactNode
 {
+  // Both sizes use exactly the same drawing. The size class determines
+  // the displayed dimensions, leaving the geometry of the spinner
+  // unchanged.
+  //
+  // The two circles must have the same centre and radius so that the
+  // moving arc follows the stationary track. We draw the track first
+  // since the arc is supposed to appear on top of it.
+  //
+  // Note that there is no animation logic in the component itself.
+  // Once rendered, the SVG contains everything the stylesheet needs to
+  // animate it without involving React. We only need to render the
+  // component again if its size changes, for example.
+  //
+  // As with the other icons, the spinner is hidden from assistive
+  // technology. The board should provide a textual indication of what
+  // it is waiting for.
+  //
   return (
     <svg className={`spinner ${size}`} viewBox="0 0 50 50" aria-hidden="true">
       <circle className="spin-track" cx="25" cy="25" r="20" />

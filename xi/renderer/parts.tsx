@@ -25,31 +25,67 @@ import type {
   progress,
 } from "../shared/view";
 
-// The parts that pages are made of: the shell with its round buttons, the
-// head, the notes, the progress bar, and the pieces of text they show.
+// The common parts of which the pages are composed.
 //
-
+// The idea here is to keep the individual pages concerned with what we are
+// asking of (or telling) the user and have the mechanics of presenting a
+// page in one place. For example, a page with a form should be able to say
+// which form is to be submitted by the Next button without having to arrange
+// for the button to appear in the appropriate place itself.
+//
 export interface page_props
 {
   readonly send:     send;
   readonly children: ReactNode;
 
-  // A form's column starts at the same height on every form, so that one
-  // follows the other in place. Everything else is centred.
+  // There are two ways in which we position the contents of a page. For
+  // pages with forms we want the contents to start at a common height so
+  // that, as the user proceeds through the installation, the next form
+  // appears more or less in place of the previous one. Otherwise, centre
+  // the contents in the available space.
+  //
+  // The width is that of the contents, independent of the space occupied
+  // by the buttons on either side of it.
   //
   readonly layout?:  "form" | "centred";
   readonly width?:   400 | 440 | 480 | 560;
 
-  // The round buttons at the sides: back sends go_back, and next submits
-  // the page's form, which disabled stops.
+  // Whether the user can go back from this page. This is something the
+  // caller knows from the presentation it is rendering.
   //
   readonly back?:    boolean;
+
+  // The Next button, if any, submits the form identified here. Note that
+  // the form itself belongs to the page's contents and we don't need to
+  // know anything about what is in it in order to submit it.
+  //
   readonly next?:    {readonly form: string; readonly disabled: boolean};
 }
 
 export function
 Page ({send, children, layout, width, back, next}: page_props): ReactNode
 {
+  // Note that the buttons belong to the page and are outside its contents.
+  // This allows us to position them relative to the entire page and have
+  // the contents occupy whatever width is appropriate for this particular
+  // step of the installation.
+  //
+  // There is always a way for the user to ask to close the window. Whether
+  // we can actually close it at this point is something for the main
+  // process to decide (we may have some work to finish before we can exit,
+  // for example). The same goes for going back, with the page telling us
+  // whether we should offer this possibility in the first place.
+  //
+  // The Next button is a submit button despite being outside the form.
+  // HTML provides for this via the form attribute, which is rather handy
+  // here since the page's form can deal with submission in the usual way.
+  // In particular, pressing Enter in one of its inputs can go through the
+  // same submission path as clicking this button.
+  //
+  // Note that the disabled state pertains to this button. The form's
+  // submission handler still needs to make sure it can submit what it
+  // currently contains.
+  //
   return (
     <div className={`page ${layout ?? "centred"}`}>
       <button type="button"
@@ -81,11 +117,20 @@ Page ({send, children, layout, width, back, next}: page_props): ReactNode
   );
 }
 
-// IW4x's wordmark, with the 4 in green.
+// The IW4x wordmark as text.
 //
 export function
 Wordmark ({size}: {readonly size?: "small"}): ReactNode
 {
+  // Spell out the wordmark here and leave its appearance to the stylesheet
+  // (the span allows us to colour the 4 independently of the rest of the
+  // text). This way we can use the same wordmark at the head of a page and
+  // in places where there is considerably less space for it.
+  //
+  // Its use here is decorative, so hide it from assistive technology. The
+  // page in which it appears should have a heading of its own that makes
+  // sense when read without the wordmark.
+  //
   return (
     <div className={size === "small" ? "wordmark small" : "wordmark"}
       aria-hidden="true">
@@ -94,8 +139,7 @@ Wordmark ({size}: {readonly size?: "small"}): ReactNode
   );
 }
 
-// The head of a page: its icon (the wordmark when there is none), the
-// title, and the line under it.
+// The heading common to the installation pages.
 //
 export function
 Head ({icon,
@@ -104,6 +148,18 @@ Head ({icon,
                readonly title: string;
                readonly lead?: ReactNode}): ReactNode
 {
+  // Some pages have an icon associated with what is happening on them.
+  // For those where there is no particularly meaningful icon we use the
+  // IW4x wordmark in its place. We represent this choice explicitly so
+  // that the caller has to decide what makes sense for its page.
+  //
+  // The title is the actual heading of the page. The text underneath it,
+  // if any, is a paragraph and can contain markup (for example, we may
+  // wish to set off a part of the explanation in bold).
+  //
+  // Omit the paragraph altogether if the caller hasn't supplied one since
+  // it would otherwise participate in the layout of the contents.
+  //
   return (
     <>
       {icon === "wordmark" ? <Wordmark /> : <HeadIcon icon={icon} />}
@@ -113,12 +169,19 @@ Head ({icon,
   );
 }
 
-// A note: information, and a warning.
+// A piece of information accompanying the contents of a page.
 //
 export function
 Note ({kind, children}: {readonly kind:     "info" | "warning";
                          readonly children: ReactNode}): ReactNode
 {
+  // Use the kind of note to select its appearance. The text should explain
+  // the significance of what we are telling the user on its own since the
+  // user may have no way of distinguishing the two icons (or their colours).
+  //
+  // Note that we treat the entire thing as a paragraph. The children should
+  // consequently be something that can appear inside a paragraph.
+  //
   return (
     <p className={`note ${kind}`}>
       <SmallIcon icon={kind} />
@@ -127,11 +190,21 @@ Note ({kind, children}: {readonly kind:     "info" | "warning";
   );
 }
 
-// The code of a failure, which the user can select to quote it.
+// The error code accompanying the explanation of a failure.
 //
 export function
 Code ({f}: {readonly f: failure}): ReactNode
 {
+  // The explanation of a failure can be fairly generic since there is only
+  // so much that makes sense to tell the user about what went wrong. The
+  // error code, on the other hand, gives someone looking into the problem
+  // something more useful to work with.
+  //
+  // Make an exception to the usual text selection behaviour of the page
+  // for the code itself so that the user can copy it when reporting a
+  // problem. There is little reason to make them transcribe it from the
+  // screen.
+  //
   return (
     <p className="note code">
       <b>Error code <span className="selectable">{f.code}</span></b>
@@ -139,7 +212,8 @@ Code ({f}: {readonly f: failure}): ReactNode
   );
 }
 
-// A page that says what is happening, with the spinner.
+// A page for an operation whose progress we cannot meaningfully express
+// as a fraction of the work to be done.
 //
 export function
 Busy ({send, title, lead, back}: {readonly send:  send;
@@ -147,6 +221,19 @@ Busy ({send, title, lead, back}: {readonly send:  send;
                                   readonly lead?: string;
                                   readonly back?: boolean}): ReactNode
 {
+  // There isn't anything for the user to do on this page except wait
+  // (though in some cases we may be able to let them go back). All we can
+  // tell them is what is happening and show that we are doing something.
+  //
+  // Note that we don't pass the lead to Head() here. We want a separate
+  // element with status semantics so that changes to the explanation
+  // within the same page can be announced by assistive technology.
+  //
+  // Keep this element around even if we don't currently have anything
+  // to say in it. In particular, we may receive the initial presentation
+  // of the page without an explanation and get one on a subsequent
+  // presentation of the same operation.
+  //
   return (
     <Page send={send} back={back === true}>
       <Head icon="wordmark" title={title} />
@@ -156,8 +243,8 @@ Busy ({send, title, lead, back}: {readonly send:  send;
   );
 }
 
-// Return the size in the units people read sizes in, the way Windows and
-// GNOME's file managers show them (powers of 1000).
+// Return a size suitable for showing to the user in the installation
+// pages. Use decimal units (1 GB is 1000 MB).
 //
 export function
 format_size (bytes: number): string
@@ -166,32 +253,79 @@ format_size (bytes: number): string
   let n = bytes;
   let u = 0;
 
+  // Find the largest unit in which we can express the size without the
+  // integral part becoming zero. For example, there isn't much point in
+  // expressing 500 MB as 0.5 GB when we have a perfectly good unit for
+  // expressing the former.
+  //
+  // Stop at the last unit we know about. Presumably we won't be dealing
+  // with installations whose size makes this particularly interesting.
+  //
+  // @@ We use decimal units throughout the installer. Note that Windows
+  //    Explorer uses binary quantities under some of the same unit names,
+  //    so the sizes the user sees there may differ from what we say here.
+  //
   while (n >= 1000 && u < units.length - 1)
   {
     n /= 1000;
     u++;
   }
 
+  // For small quantities in a given unit keep one decimal place since
+  // rounding to the nearest integer would lose a fair amount of useful
+  // information (consider the difference between 1.1 GB and 1.4 GB).
+  //
+  // Once we get to two digits we can afford to lose the fractional part.
+  // This is especially useful in a progress display where the value is
+  // changing frequently and we have relatively little space to show it.
+  // For a quantity expressed in bytes we have the exact value already.
+  //
   return u === 0
     ? `${String (bytes)} bytes`
     : `${n.toFixed (n < 10 ? 1 : 0)} ${units[u] ?? ""}`;
 }
 
-// Return how long the seconds take, the way the boards say it.
+// Return a human-readable estimate of the time remaining.
 //
 export function
 format_left (seconds: number): string
 {
+  // Once we are down to less than a minute it makes sense to tell the
+  // user approximately how many seconds are left. Round up since saying
+  // there are no seconds left on an operation which hasn't finished yet
+  // would be somewhat confusing.
+  //
+  // In fact, we keep saying there is one second left even if the estimate
+  // has reached zero. The page will stop showing the estimate once the
+  // operation has moved on to its next state.
+  //
   if (seconds < 60)
   {
     const s = Math.max (1, Math.ceil (seconds));
     return s === 1 ? "1 second left" : `${String (s)} seconds left`;
   }
 
+  // For longer operations an estimate to the nearest minute seems quite
+  // sufficient. There is little reason to suggest that we know how many
+  // seconds a download which takes several minutes is going to take.
+  //
+  // Round up here too so that, for example, 65 seconds is about two
+  // minutes left.
+  //
+  // @@ At some point it may make sense to express sufficiently long
+  //    estimates in hours. For now the number of minutes is probably
+  //    good enough for the amount of data we expect to download.
+  //
   const m = Math.ceil (seconds / 60);
   return m === 1 ? "About 1 minute left" : `About ${String (m)} minutes left`;
 }
 
+// A point from which we measure the progress of an operation.
+//
+// Note that done need not be zero. The operation may have been in progress
+// for some time by the time the page that estimates its duration gets to
+// see it.
+//
 interface sample
 {
   readonly done:  number;
@@ -199,36 +333,111 @@ interface sample
   readonly at_ms: number;
 }
 
-// Return the seconds left at the rate the page has seen, null until it has
-// seen enough: the bytes since the first sample over the time since, once
-// five seconds have passed. A new phase (another total, fewer bytes) starts
-// over from its first sample.
+// Estimate the number of seconds remaining at the average rate of progress
+// observed by this instance of the page. Return null if we haven't observed
+// enough of the operation to come up with a useful estimate.
+//
+// The estimate is for display purposes only. The completion of an operation
+// is established by the main process.
 //
 export function
 useEstimate (p: progress | null, now_ms: () => number): number | null
 {
+  // What we need to know is how much work has been done over a period of
+  // time. Since the progress we receive is cumulative, we only need to
+  // keep the value at the beginning of the period and can work out the
+  // rest from the latest progress.
+  //
+  // Keep the sample for the lifetime of this instance of the page. There
+  // is no need to schedule a render when we establish the sample since
+  // there is nothing useful to display until we receive further progress.
+  //
+  // @@ Note that we establish (and potentially replace) the sample in the
+  //    course of rendering the page. This assumes that a render which
+  //    doesn't end up being committed can still serve as an observation
+  //    of progress. It may make sense to move the sampling out of the
+  //    render altogether at some point.
+  //
   const first = useRef<sample | null> (null);
 
+  // Bail out if we don't yet have progress from which we can work out the
+  // remaining amount of work.
+  //
+  // Note that we leave any previous sample alone in this case. A temporary
+  // absence of progress does not in itself tell us that the operation has
+  // started afresh.
+  //
   if (p === null || p.total === 0)
     return null;
 
   const t = now_ms ();
   const f = first.current;
 
+  // Establish the point from which we are going to measure progress if
+  // this is the first usable progress we have received.
+  //
+  // We may need to do this again in the course of an installation. For
+  // example, once we are done downloading the Steam depots we may be
+  // presented with progress for downloading the IW4x files. It wouldn't
+  // make much sense to include the time spent downloading the depots in
+  // the estimate for the latter.
+  //
+  // For now we infer that we are dealing with a new sequence of progress
+  // if the total amount of work has changed or if the amount done has
+  // fallen below that of our initial sample.
+  //
+  // @@ This is admittedly somewhat of a heuristic. In particular, we
+  //    won't notice a restart of the operation with the same total if
+  //    the new done is at least as large as that of the initial sample.
+  //    Perhaps the presentation should eventually identify the sequence
+  //    of progress to which a value belongs.
+  //
   if (f === null || f.total !== p.total || p.done < f.done)
   {
     first.current = {done: p.done, total: p.total, at_ms: t};
     return null;
   }
 
+  // Work out how many bytes per second we have been getting on average
+  // since establishing the sample. Note that the clock returns milliseconds
+  // whereas we want the rate in bytes per second.
+  //
+  // We subtract the amount already done at the time of the sample since
+  // we have no idea how long it took to do that part of the work. This
+  // matters, for example, if we are resuming a partially downloaded
+  // installation and the first progress we see already accounts for
+  // several gigabytes of data.
+  //
+  // We deliberately keep measuring from the initial sample for the time
+  // being. This should give us a reasonably steady estimate in the
+  // presence of the usual short-lived variations in the download rate.
+  //
+  // @@ The flip side of this is that the longer the operation has been
+  //    running the less responsive the estimate becomes to a sustained
+  //    change in the rate. We will probably want to see how this behaves
+  //    in practice before introducing some form of moving average.
+  //
+  // @@ Note that any time spent paused is included in elapsed if the
+  //    instance of the page survives the pause. Whether this is what
+  //    we want is another question.
+  //
   const elapsed = (t - f.at_ms) / 1000;
   const rate    = (p.done - f.done) / elapsed;
 
+  // Give the operation a few seconds to get going before telling the user
+  // how long we think it is going to take. The first bit of progress may
+  // be fairly unrepresentative of the rate at which the rest of the work
+  // will proceed.
+  //
+  // We need to have made some progress during this time for the calculation
+  // to make sense. If we have, the estimate is simply the amount of work
+  // remaining divided by the rate at which we have been doing it.
+  //
   return elapsed < 5 || rate <= 0 ? null : (p.total - p.done) / rate;
 }
 
-// The progress bar with its percentage and sizes, and an indeterminate one
-// while there is nothing to count.
+// A progress bar for an operation which may or may not have progress that
+// can be expressed in bytes.
 //
 export function
 Bar ({p,
@@ -239,12 +448,53 @@ Bar ({p,
               readonly extra?: string;
               readonly size?:  "small"}): ReactNode
 {
-  const known   = p !== null && p.total !== 0;
+  // We can receive progress without yet knowing how much work there is
+  // to do. In this case we have no way of working out what fraction of
+  // the operation has been completed and the only useful thing we can
+  // indicate with the bar is that the operation is in progress.
+  //
+  // Note that this is distinct from having made no progress on an
+  // operation whose total we know. In that case we have a perfectly
+  // meaningful value of zero percent.
+  //
+  const known = p !== null && p.total !== 0;
+
+  // Round the percentage down so that we don't show 100% before all the
+  // bytes accounted for by the progress have been processed. For example,
+  // on a sufficiently large download the last half a percent can still
+  // represent quite a bit of data.
+  //
+  // Use the same value for the width of the fill and for the percentage
+  // we tell the user so that the two agree.
+  //
   const percent = known ? Math.floor (p.done * 100 / p.total) : 0;
-  const sizes   = known
+
+  // The sizes underneath the bar serve to put the percentage into context.
+  // Knowing that we have downloaded 90% is considerably more useful if we
+  // can see whether the remaining 10% amounts to a few megabytes or a few
+  // gigabytes.
+  //
+  // Note that we format the two sizes independently. Near the beginning
+  // of a download we may, for example, have downloaded 50 MB of a total
+  // of 20 GB.
+  //
+  const sizes = known
     ? `${format_size (p.done)} of ${format_size (p.total)}`
     : "";
 
+  // Use the same markup for the determinate and indeterminate forms of
+  // the bar. The stylesheet takes care of animating the fill when there
+  // is no percentage for us to set its width to.
+  //
+  // Note that in the indeterminate case we omit aria-valuenow altogether.
+  // Supplying zero here would tell assistive technology that the operation
+  // has made zero percent progress, which is something we don't know.
+  //
+  // Similarly, there are no numbers to show underneath an indeterminate
+  // bar. In particular, we don't show the extra text independently of the
+  // numbers since it will normally be an estimate derived from the same
+  // progress.
+  //
   return (
     <div className={size === "small" ? "bar small" : "bar"}>
       <div className={known ? "track" : "track indeterminate"}
@@ -265,11 +515,29 @@ Bar ({p,
   );
 }
 
-// Return what to tell the user about a failure of the class.
+// Return the explanation of a failure to accompany its error code.
 //
 export function
 failure_text (f: failure): string
 {
+  // The failure has already been classified by the time it reaches the
+  // renderer. The idea behind the classification is that we can group
+  // failures for which there is more or less the same thing the user can
+  // do to recover.
+  //
+  // For example, there can be any number of reasons for a network operation
+  // to fail, most of which the user couldn't do much about individually.
+  // What they can do is check their connection and ask us to try the
+  // operation again.
+  //
+  // Note that the error code remains available separately for the cases
+  // where someone needs to establish what actually went wrong.
+  //
+  // We keep the switch exhaustive so that introducing another class of
+  // failure entails deciding what we are going to tell the user about it.
+  // The other class is for failures for which we haven't been able to
+  // come up with anything particularly useful to suggest.
+  //
   switch (f.class)
   {
     case "network":
@@ -285,11 +553,25 @@ failure_text (f: failure): string
   }
 }
 
-// Return the platform's name for its menu of applications.
+// Return what the user is likely to know their system's menu of installed
+// applications as.
 //
 export function
 menu_name (): string
 {
+  // The distinction here is purely in what we call the menu in the UI.
+  // We don't make any decisions about how to install a shortcut based on
+  // this information (that is something the main process deals with).
+  //
+  // As such, checking the user agent seems sufficient for our purposes.
+  // On Windows the name of the menu is fairly well established. On Linux
+  // it depends somewhat on the desktop environment, so for now we use a
+  // name that should make sense to most users.
+  //
+  // @@ On GNOME this would presumably be called the applications overview.
+  //    Is there a better common name for this without getting into which
+  //    desktop environment we happen to be running under?
+  //
   return navigator.userAgent.includes ("Windows")
     ? "Start menu"
     : "Applications menu";

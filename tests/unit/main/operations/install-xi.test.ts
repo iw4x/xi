@@ -54,8 +54,6 @@ afterEach (async () =>
 
 const sig = new AbortController ().signal;
 
-// A log that records what it is told.
-//
 function
 make_log (whats: string[]): logger
 {
@@ -63,9 +61,6 @@ make_log (whats: string[]): logger
   return {debug: push, info: push, warn: push, error: push};
 }
 
-// The operation's deps in base, with a start that suspends on the gate and
-// records what exists when it is called.
-//
 function
 make_deps (gate: () => Promise<undefined>,
            seen: string[][],
@@ -102,8 +97,6 @@ describe ("install_xi", () =>
     const d = make_deps (() => gate.promise, seen, []);
     const r = make_install_xi (d) (null, sig, () => {});
 
-    // Let the files be written, and hold the start there.
-    //
     await expect.poll (() => seen.length).toBe (1);
 
     const [appimage, entry] = seen[0] ?? [];

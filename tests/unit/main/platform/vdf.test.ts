@@ -8,8 +8,6 @@ import {
   vdf_object,
 } from "../../../../xi/main/platform/vdf";
 
-// A shortcuts.vdf the way Steam writes one, with one entry.
-//
 function
 document (): Uint8Array
 {

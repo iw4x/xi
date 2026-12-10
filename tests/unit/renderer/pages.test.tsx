@@ -42,29 +42,16 @@ import type {
   view,
 } from "../../../xi/shared/view";
 
-// Render a view's page into the document, recording the intents it sends,
-// and drive it the way a user would.
-//
-
-// Tell React that updates run inside act (), which flushes them before
-// act () returns.
-//
 Reflect.set (globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 interface rendered
 {
   readonly sent: intent[];
 
-  // Return the element the selector finds, throwing if there is none.
-  //
   find (selector: string): HTMLElement;
 
-  // Return the n-th element the selector finds, throwing if there is none.
-  //
   nth (selector: string, n: number): HTMLElement;
 
-  // Return the button with the label (its text, else its aria-label).
-  //
   button (label: string): HTMLButtonElement;
 
   click (e: HTMLElement): void;
@@ -125,9 +112,6 @@ render (v: view): rendered
     return e;
   };
 
-  // Return the input of the label: the one inside it, the one it is for,
-  // and else the input with the label as its aria-label.
-  //
   const input = (label: string): HTMLInputElement =>
   {
     const l = [...host.querySelectorAll ("label")].find (
@@ -173,8 +157,6 @@ render (v: view): rendered
       });
     },
 
-    // Paste the text, the way the clipboard's event reaches React.
-    //
     paste: (e, text): void =>
     {
       const ev = new Event ("paste", {bubbles: true, cancelable: true});
@@ -185,18 +167,12 @@ render (v: view): rendered
 
     update: show,
 
-    // Type into the field whose label starts with the text, the way the
-    // user's typing reaches React (the input's value, then its event).
-    //
     type: (label, text): void =>
     {
       const i = input (label);
 
       act (() =>
       {
-        // React watches the value through the input's own property, so
-        // set it through the prototype's setter, as the browser does.
-        //
         Reflect.set (HTMLInputElement.prototype, "value", text, i);
         i.dispatchEvent (new Event ("input", {bubbles: true}));
       });
@@ -228,8 +204,6 @@ const fields: ready_fields = {
 
 const failure = {code: "XI-3002", class: "other"} as const;
 
-// One view of each kind, so every page renders at least once.
-//
 const samples: {readonly [k in view["kind"]]: view_of<k>} = {
   unreadable:         {kind: "unreadable", failure},
   install_xi:         {kind: "install_xi", destination: "/home/u/.local"},

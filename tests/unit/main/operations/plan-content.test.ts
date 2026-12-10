@@ -51,8 +51,6 @@ rp (s: string): removal_path
   return p;
 }
 
-// A digest made of one hex digit, for short tests.
-//
 function
 dg (c: string): sha256_digest
 {
@@ -95,8 +93,6 @@ input (o: {readonly files?:   readonly manifest_file[];
   };
 }
 
-// Return the steps as short strings.
-//
 function
 steps_of (x: plan_input): string[]
 {

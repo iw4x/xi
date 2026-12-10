@@ -1,9 +1,4 @@
-/* Xi's pages, after the Xi boards of the onboarding canvas: the sizes,
-   spacing and colours are the boards', dark and light. */
-
-/* Inter, the boards' font, bundled, since the page can't load it from the
-   web and the system's fallbacks are wider than the layouts allow. Its
-   Latin subset is all the pages' English needs. */
+/* The stylesheet for Xi's pages, based on libadwaita. */
 
 @font-face
 {
@@ -50,8 +45,7 @@
   --on-danger:    #0b0c0b;
   --scrim:        rgb(0 0 0 / 0.6);
 
-  --font: "Inter Variable", Inter, "Segoe UI", Cantarell, system-ui,
-          sans-serif;
+  --font: "Inter Variable", Inter, "Segoe UI", Cantarell, system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
 }
 
@@ -102,10 +96,6 @@ html, body, #xi, .stage
   margin: 0;
 }
 
-/* The window is transparent and has no frame, so the page draws the
-   canvas's shell itself: the ground with rounded corners, clipped to them.
-   The page is what moves the window, its controls excepted. */
-
 body
 {
   color: var(--text);
@@ -130,10 +120,6 @@ button, input, select, a, label
 {
   user-select: all;
 }
-
-/* The page: the close button at the top right, the back and next buttons
-   at the sides, the footer, and the column, which a form starts at the
-   same height on every form, and everything else centres. */
 
 .page
 {
@@ -258,13 +244,18 @@ svg .fill
 
 .close-icon      { width: 12px; height: 12px; stroke-width: 1.6; }
 .arrow-icon      { width: 16px; height: 16px; stroke-width: 1.8; }
-.chevron-icon    { width: 14px; height: 14px; stroke-width: 1.8; color: var(--muted); }
+.chevron-icon    { width: 14px; height: 14px; stroke-width: 1.8; }
 .small-icon      { width: 16px; height: 16px; stroke-width: 1.4; }
 .eye-icon        { width: 20px; height: 20px; stroke-width: 1.5; }
 .choice-icon     { width: 24px; height: 24px; stroke-width: 1.6; }
-.switch-icon     { width: 20px; height: 20px; stroke-width: 1.5; color: var(--muted); }
-.row-icon        { width: 18px; height: 18px; stroke-width: 1.5; color: var(--muted); }
+.switch-icon     { width: 20px; height: 20px; stroke-width: 1.5; }
+.row-icon        { width: 18px; height: 18px; stroke-width: 1.5; }
 .row-icon .thick { stroke-width: 6; }
+
+.chevron-icon, .switch-icon, .row-icon
+{
+  color: var(--muted);
+}
 
 .head-icon
 {

@@ -66,10 +66,6 @@ import type {
   runtime_deps,
 } from "../../../../xi/main/runtime/runtime";
 
-// The fakes: every operation that the runtime starts suspends on a deferred
-// promise that the test settles, the clock's time and timers are the
-// test's, and everything published, logged and exited is recorded.
-//
 interface started
 {
   readonly op:     op_id;
@@ -168,16 +164,12 @@ make_fakes (): fakes
   return f;
 }
 
-// Let every promise callback that is ready run.
-//
 async function
 flush (): Promise<void>
 {
   await new Promise<void> ((r) => {setImmediate (r);});
 }
 
-// Return the operation the runtime started n-th.
-//
 function
 nth (f: fakes, n: number): started
 {
@@ -189,16 +181,12 @@ nth (f: fakes, n: number): started
   return s;
 }
 
-// Return the transition into the phase, with the effects given.
-//
 function
 into (p: phase, ...fx: transition["effects"]): transition
 {
   return {state: make_state (p), effects: fx};
 }
 
-// Return the last view published.
-//
 function
 shown (f: fakes): presentation | undefined
 {
@@ -213,8 +201,6 @@ intent_of (rt: runtime<state>, it: secured_intent): event
           intent:     it};
 }
 
-// The transition into downloading, with the download started.
-//
 function
 downloading_started (): transition
 {
@@ -388,9 +374,6 @@ describe ("operations", () =>
     expect (rt.state ()).toBe (before);
   });
 
-  // Regression: the operation was registered only once run() had returned,
-  // so this progress was dropped.
-  //
   test ("progress reported while starting waits in the queue", () =>
   {
     const f   = make_fakes ();
@@ -592,8 +575,6 @@ describe ("contract violations", () =>
     const rt = new runtime (f.deps, boot ({kind: "installed"}));
     const op: op_id = make_op_id<"disposable"> (0);
 
-    // An outcome of another operation under the load's id.
-    //
     rt.dispatch ({
       kind:   "outcome",
       op,
@@ -637,8 +618,6 @@ describe ("contract violations", () =>
       {kind: "failed", failure: {code: "XI-0001", class: "other"}});
     expect (f.started.length).toBe (1);
 
-    // Welcome would accept this.
-    //
     const n = f.published.length;
     rt.dispatch (intent_of (rt, {kind: "begin"}));
 

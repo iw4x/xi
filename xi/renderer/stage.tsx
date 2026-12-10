@@ -18,21 +18,41 @@ import type {
   view,
 } from "../shared/view";
 
-// The moves between views, the way libadwaita's navigation moves its pages:
-// a step forward slides the new content in from the right, a step back from
-// the left, and anything else (a failure, a waiting page, the first view)
-// only fades, since the user didn't choose to go there. Only the content
-// moves: the close button and the footer stay, and so do the back and next
-// buttons from one form to the next.
+// The stage on which we present the views. The idea here is to approximate
+// the way libadwaita moves between the pages of a navigation view, with the
+// direction of the movement giving the user some sense of where they are
+// in the installation process.
 //
-// The page shown stays until its exit is done, and then gives way to the
-// latest presentation, whatever came in the meantime. A presentation of the
-// same generation (progress, a sign-in that goes busy) is shown at once.
+// We slide the content to the left when advancing through the steps of the
+// installation and to the right when going back. There are views for which
+// such a direction would make little sense (say, a failure reported by the
+// main process). In this case we simply fade from one view to the other.
+//
+// There is a bit of subtlety in how we go about replacing the view. The main
+// process may have moved through several states by the time we are done
+// animating the view currently on the screen. We don't particularly want
+// to present all these intermediate states, some of which may no longer
+// make sense by the time the user sees them. So we arrange to pick up the
+// most recent presentation at the end of the outgoing animation.
+//
+// Note that the stage only deals with how a presentation gets onto the
+// screen. As far as the main process is concerned, a presentation takes
+// effect as soon as it is published. The time it takes us to get around to
+// showing it is entirely a renderer-side concern.
 //
 
-// The steps in their order, by the kinds of view that show each. The
-// waiting pages between them (signing in, resolving) aren't steps: they
-// only fade, so that a step after one doesn't seem to go back.
+// The order in which the user normally encounters the steps of the
+// installation.
+//
+// Note that a step may be represented by several kinds of view. For example,
+// as far as navigation is concerned, pausing a download leaves us at the
+// download step. We would get some rather strange-looking movements if we
+// assigned each of these views a position of its own.
+//
+// We leave the transient views (signing in, resolving, etc.) out of this
+// sequence. There is no particularly useful notion of going forward or back
+// from one of these views, especially since the same kind of operation may
+// eventually be performed from several places in the installation process.
 //
 const steps: readonly (readonly view["kind"][])[] = [
   ["welcome"],
@@ -45,7 +65,13 @@ const steps: readonly (readonly view["kind"][])[] = [
   ["ready"],
 ];
 
-// The forms, whose back and next buttons stay put between them.
+// The views that use the form layout.
+//
+// From the user's point of view, the navigation buttons belong to the
+// surrounding window for as long as they are going through the forms. The
+// contents of the form change underneath them. Once we leave this part of
+// the installation, the buttons become part of the outgoing content since
+// the next view may have an entirely different arrangement of controls.
 //
 const forms: readonly view["kind"][] = [
   "sign_in", "steam_guard", "channel", "location", "shortcuts",
@@ -54,10 +80,15 @@ const forms: readonly view["kind"][] = [
 function
 step_of (k: view["kind"]): number
 {
+  // Use the position of the group containing this kind as the position of
+  // the step. A kind that is absent from steps has no position in the
+  // navigation sequence, which findIndex() conveniently represents as -1.
+  //
   return steps.findIndex ((s) => s.includes (k));
 }
 
-// Return 1 for a step forward, -1 for a step back, and 0 for anything else.
+// Return 1 for a step forward, -1 for a step back, and 0 if the transition
+// has no direction.
 //
 export function
 direction (from: view["kind"], to: view["kind"]): number
@@ -65,13 +96,34 @@ direction (from: view["kind"], to: view["kind"]): number
   const a = step_of (from);
   const b = step_of (to);
 
+  // Note that both views must have a position in the sequence for their
+  // relative order to tell us anything useful. For example, if we are
+  // coming from the resolving view, treating its position of -1 as an
+  // actual position would make every subsequent transition appear to be
+  // a step forward.
+  //
+  // We are only interested in the sign of the difference. Skipping over
+  // several steps (say, when Steam Guard isn't required) should look much
+  // the same as advancing by one step.
+  //
+  // A difference of zero gives us a fade between two views belonging to
+  // the same step.
+  //
   return a === -1 || b === -1 ? 0 : Math.sign (b - a);
 }
 
-// How far the content slides, in pixels, and how long each half takes, in
-// seconds. The exit is short and speeds up, the entrance longer and slows
-// down, so that the new view seems to arrive more than the old one
-// lingers.
+// The parameters governing the movement of the content. Distances are in
+// CSS pixels and durations are in seconds, as expected by GSAP.
+//
+// We keep the displacement fairly small. Sliding the content across the
+// entire width of the window would imply that the two views are laid out
+// next to each other, which isn't really the case here. We replace the
+// contents of the window partway through the transition.
+//
+// The outgoing half is deliberately shorter than the incoming half. Once
+// the user has asked to proceed, we want to get the old view out of the way
+// fairly quickly and give the new one a little more time to settle into
+// place.
 //
 export interface motion
 {
@@ -80,29 +132,65 @@ export interface motion
   readonly enter: number;
 }
 
-export const normal_motion: motion = {shift: 40, exit: 0.15, enter: 0.3};
+export const normal_motion: motion  = {shift: 40, exit: 0.15, enter: 0.3};
 export const reduced_motion: motion = {shift: 0, exit: 0.1, enter: 0.1};
 
-// Return the motion the user's system asks for.
+// Return the motion parameters corresponding to the system's current
+// preference.
 //
 export function
 motion_of_system (): motion
 {
+  // In the reduced-motion case we get rid of the spatial movement but
+  // retain a short fade. This lets us use the same machinery for replacing
+  // the view in either case. In particular, there is still a well-defined
+  // point at which the old presentation gives way to the new one.
+  //
+  // Note that we only read the preference at the time of the call. There
+  // is nothing here that would cause us to pick up a subsequent change
+  // to the system setting.
+  //
+  // @@ Should we arrange for this preference to be tracked for as long as
+  //    the window is open? Presumably this would be done by the caller
+  //    that supplies the motion parameters to Stage.
+  //
   return window.matchMedia ("(prefers-reduced-motion: reduce)").matches
     ? reduced_motion
     : normal_motion;
 }
 
-// Return the elements that move between the two views: the content, and
-// the side buttons unless both are forms.
+// Return the elements of the currently mounted view that participate in
+// the transition from a to b.
+//
+// Note that this function is called for both halves of the transition,
+// with the contents of box corresponding to the view we are animating at
+// the time of the call.
 //
 function
 moving (box: HTMLElement, a: view["kind"], b: view["kind"]): Element[]
 {
+  // The somewhat special case is that of moving between two forms. Here
+  // we want the side buttons to remain visually stationary, as if they
+  // were part of the window frame. The next form will supply its own
+  // buttons when it is mounted, presumably at the same positions.
+  //
+  // If either end of the transition uses a different layout, then we
+  // include the side buttons in the animation. For example, when going
+  // from the welcome view to the sign-in form, we want the navigation
+  // controls of the form to appear along with its content.
+  //
   const sides = forms.includes (a) && forms.includes (b)
     ? []
     : [...box.querySelectorAll (".side")];
 
+  // The page layout marks the movable content explicitly. This allows us
+  // to leave such things as the footer in place without having to know
+  // much about the structure of the individual pages.
+  //
+  // Note that we collect the actual DOM elements here. Once React replaces
+  // the contents of the stage, we will have to collect them afresh for the
+  // incoming half of the animation.
+  //
   return [...box.querySelectorAll ("[data-content]"), ...sides];
 }
 
@@ -113,35 +201,133 @@ Stage ({p, m, children}: {
   readonly children: (p: presentation) => ReactNode;
 }): ReactNode
 {
+  // There are two presentations that we have to keep track of here. The
+  // presentation passed to us (p) is the one the main process currently
+  // wants the user to see. The presentation in shown identifies the
+  // generation that we have allowed onto the stage so far.
+  //
+  // The two will normally refer to the same generation. During an outgoing
+  // animation, p may advance through several generations with shown still
+  // referring to the one whose contents we are animating.
+  //
+  // The first presentation can go straight into shown since there is
+  // nothing on the stage to animate out of the way.
+  //
   const [shown, set_shown]   = useState (p);
+
+  // The animation is split into two halves with a React render in between.
+  // We first animate the existing DOM elements out of view, then let React
+  // replace the contents of the stage, and finally animate the newly
+  // mounted elements into view.
+  //
+  // We need to represent this intermediate state explicitly since setting
+  // shown at the end of the outgoing animation doesn't mean that React has
+  // already installed the new elements in the DOM.
+  //
+  // Once the incoming animation completes, we are free to start another
+  // transition if there has been a change of generation in the meantime.
+  //
   const [phase, set_phase]   = useState<"idle" | "leaving" | "entering"> (
     "idle");
+
   const box    = useRef<HTMLDivElement> (null);
+
+  // Keep the kind of the outgoing view across the render in which we
+  // replace shown. We will still need to know where we came from when
+  // deciding how to bring the new content in.
+  //
   const from   = useRef<view["kind"]> (p.view.kind);
+
+  // The completion callback of the outgoing animation may run some time
+  // after the render that started it. By then the presentation captured
+  // by that render may be several generations out of date.
+  //
+  // So keep the most recently supplied presentation somewhere the callback
+  // can get to without having to restart the animation every time the main
+  // process publishes something.
+  //
   const latest = useRef (p);
 
   latest.current = p;
 
-  // The same view is shown as it changes, and another one waits for the
-  // move.
+  // A generation identifies a particular incarnation of a page. There
+  // may be quite a few presentations of that page during its lifetime
+  // (think of the progress updates during a download).
+  //
+  // As long as we are still being presented with the generation on the
+  // stage, pass the new presentation straight through to the page. It
+  // would be quite undesirable to have the progress bar fade out and
+  // back in every time its value changes. This should work even when we
+  // are still animating the page into view.
+  //
+  // Once the generation changes, we hold on to shown until the outgoing
+  // animation completes. Note that shown is the presentation with which
+  // we admitted this generation onto the stage. It may be older than the
+  // last presentation of this generation that we actually rendered.
+  //
+  // @@ Perhaps we should retain the most recently rendered presentation
+  //    of the outgoing generation? Otherwise, for example, a progress
+  //    indicator could momentarily revert to an earlier value as we start
+  //    animating it out.
   //
   const current = p.generation === shown.generation ? p : shown;
 
-  // Start the exit when another view comes and nothing moves.
+  // See if there is a new generation waiting to be presented and, if so,
+  // start moving the current one out of the way.
+  //
+  // We do this in a layout effect since we need to operate on the DOM
+  // corresponding to the render that just committed. We can then make the
+  // stage inert and start the animation before the browser gets around
+  // to painting it.
   //
   useLayoutEffect (() =>
   {
     const b = box.current;
 
+    // Bail out if there is already an animation in progress. Its
+    // completion will eventually get us back here with whatever
+    // presentation happens to be current at that point.
+    //
+    // A change to a presentation of the same generation requires no
+    // animation since the render has already made it visible.
+    //
     if (phase !== "idle" || p.generation === shown.generation || b === null)
       return;
 
+    // At this point the DOM still corresponds to shown. We know which
+    // view we are leaving and which view prompted us to leave it, so we
+    // can work out how to move the existing content.
+    //
+    // Note that the destination may change after we start the animation.
+    // For now we let the outgoing half finish in the direction in which
+    // it started. We will work out the incoming half based on the view
+    // that we actually end up showing.
+    //
     const d = direction (shown.view.kind, p.view.kind);
 
     from.current = shown.view.kind;
+
+    // Make the stage inert for the duration of the outgoing animation.
+    // There is little point in letting the user continue interacting with
+    // a page once the main process has advanced beyond it. In particular,
+    // some of the controls may still be visible for a few frames after
+    // the presentation that gave them meaning has been superseded.
+    //
+    // We apply this to the entire stage, including the controls that
+    // remain visually stationary between forms. Their eventual replacements
+    // may look identical but will belong to a different generation.
+    //
     b.inert = true;
     set_phase ("leaving");
 
+    // A forward transition moves the old content to the left, hence the
+    // negation of d here. The new content will eventually come in from the
+    // right. For a transition with no direction (d is zero), we leave the
+    // content where it is and only animate its opacity.
+    //
+    // We accelerate slightly as the content leaves so that it gets out of
+    // the way without much apparent hesitation.
+    //
     gsap.to (moving (b, shown.view.kind, p.view.kind), {
       x:          -d * m.shift,
       opacity:    0,
@@ -149,13 +335,35 @@ Stage ({p, m, children}: {
       ease:       "power1.in",
       onComplete: () =>
       {
+        // By now the content taking part in the outgoing animation is
+        // invisible and we can let React replace the page.
+        //
+        // Note that we deliberately pick up latest.current here. Consider
+        // the case where the main process publishes a waiting view and
+        // then completes the operation before we are done animating the
+        // preceding form out. Showing the waiting view at this point
+        // would serve little purpose and would incur another transition
+        // before the user gets to see the result of the operation.
+        //
+        // Changing shown schedules the render of the new view. Setting
+        // the phase to entering lets the other layout effect know what to
+        // do with its elements once React has committed that render.
+        //
         set_shown (latest.current);
         set_phase ("entering");
       },
     });
   }, [p, shown, phase, m]);
 
-  // Bring the new view in once it is on the page.
+  // Bring in the new content.
+  //
+  // The separation into two effects is fairly significant. The completion
+  // callback above still runs in the context of the outgoing animation.
+  // Even after calling set_shown() there, we cannot assume that the new
+  // page's elements are available to us.
+  //
+  // By the time this effect runs, React has committed the render associated
+  // with the entering phase and we can get at the new elements.
   //
   useLayoutEffect (() =>
   {
@@ -164,21 +372,98 @@ Stage ({p, m, children}: {
     if (phase !== "entering" || b === null)
       return;
 
+    // Work out the direction again using the kind of the view we actually
+    // ended up showing. It need not be the kind that prompted the outgoing
+    // animation.
+    //
+    // For example, we may have started leaving a form in anticipation of
+    // showing the next form and received a failure presentation in the
+    // meantime. In this case we simply fade the failure into view.
+    //
     const d = direction (from.current, shown.view.kind);
+
+    // Similarly, collect the elements based on the contents of the stage
+    // now. The elements we animated out may have ceased to exist as part
+    // of the render that got us here.
+    //
+    // @@ There is a potential asymmetry here if the destination changes
+    //    during the outgoing animation. In particular, the decision to
+    //    include the side buttons may differ between the two halves.
+    //    This is worth revisiting if we see any of the controls flicker
+    //    or remain hidden in such cases.
+    //
     const e = moving (b, from.current, shown.view.kind);
 
+    // The newly mounted page belongs to the generation we have admitted
+    // onto the stage, so we can make it interactive again. There is no
+    // particular reason to make the user wait until the contents have
+    // finished settling into place.
+    //
+    // Note that the main process may already have advanced to another
+    // generation. The intent handling on its side must account for the
+    // possibility of receiving an intent from a superseded presentation.
+    //
     b.inert = false;
 
+    // Set the initial position and opacity explicitly since these elements
+    // may have just been created and will normally have their final
+    // appearance as far as the stylesheet is concerned.
+    //
+    // Doing this in a layout effect allows GSAP to establish the initial
+    // appearance before the browser paints the new content. Otherwise
+    // there could be a frame in which the new page appears in its resting
+    // position before jumping to the starting position of the animation.
+    //
+    // We decelerate fairly noticeably as the content comes to rest. The
+    // intention is for most of the movement to happen early, with the
+    // remaining time spent settling the content into its final position.
+    //
     gsap.fromTo (e, {x: d * m.shift, opacity: 0}, {
       x:          0,
       opacity:    1,
       duration:   m.enter,
       ease:       "power3.out",
+
+      // Once the movement is over, return control of these properties to
+      // the stylesheet. Leaving the inline properties set by GSAP on the
+      // elements could interfere with subsequent changes to their
+      // appearance, particularly if React happens to reuse the elements
+      // for another presentation.
+      //
       clearProps: "transform,opacity",
-      onComplete: () => {set_phase ("idle");},
+
+      onComplete: () =>
+      {
+        // There may already be another generation waiting for us by now.
+        // Returning to idle gives the outgoing effect another opportunity
+        // to compare the presentation on the stage with the one currently
+        // supplied by the main process.
+        //
+        // This way we finish the transition already underway and converge
+        // on the latest presentation without maintaining a queue of views
+        // to animate through.
+        //
+        set_phase ("idle");
+      },
     });
   }, [shown, phase, m]);
 
+  // @@ Both effects currently assume that their animations can run to
+  //    completion. We should revisit their lifetime if the stage can be
+  //    unmounted during a transition or if the motion parameters can
+  //    change with an animation in progress. In particular, we would
+  //    probably want to arrange for the outstanding GSAP animations to
+  //    be killed as part of the effect cleanup.
+  //
+
+  // Keep the stage itself mounted throughout the transitions. It gives us
+  // a stable DOM element on which to manage inertness and from which to
+  // find the elements belonging to whichever page is currently mounted.
+  //
+  // The caller supplies the actual page for the presentation we have
+  // selected. This is the extent of the stage's involvement in deciding
+  // what gets rendered.
+  //
   return (
     <div className="stage" ref={box}>
       {children (current)}

@@ -57,9 +57,6 @@ afterEach (async () =>
 
 const token = "a-refresh-token";
 
-// An encryptor that reverses the bytes, which is enough to tell ciphertext
-// from plaintext, and one that can't decrypt.
-//
 function
 make_encryptor (available = true, decrypts = true): encryptor
 {
@@ -97,9 +94,6 @@ make_store (enc: encryptor = make_encryptor (),
   return new file_credential_store (path, enc, r.log);
 }
 
-// Return the account and the token's value of a load, null for none, and
-// the kind otherwise.
-//
 function
 saved (l: credentials_load): [string, string] | null | string
 {
@@ -215,9 +209,6 @@ describe ("remove", () =>
 
     expect ((await make_store ().remove ()).kind).toBe ("failed");
   });
-  // The runtime doesn't wait for a save, so a removal can be asked for
-  // while one is still encrypting.
-  //
   test ("a removal waits for the save asked for before it", async () =>
   {
     const d = Promise.withResolvers<Uint8Array> ();

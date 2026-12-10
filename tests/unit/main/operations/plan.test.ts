@@ -20,8 +20,6 @@ import type {
   steam_result,
 } from "../../../../xi/main/core/contract";
 
-// A Steam whose ownership and app info answer with the results given.
-//
 function
 run (ownership: steam_result<steam_ownership>,
      info: steam_result<ReadonlyMap<number, unknown>> = {kind: "cancelled"})

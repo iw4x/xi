@@ -20,14 +20,8 @@ import {
   test,
 } from "@playwright/test";
 
-// The packaged test build, which npm run e2e makes first.
-//
 const executable = join ("out", "Xi-linux-x64", "xi");
 
-// A first start, with a home of its own: there is no record and no token,
-// so Xi welcomes without asking anything of the network, and Not now goes
-// through the machine's closing to its exit.
-//
 test ("a first start welcomes, and Not now quits", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
@@ -47,10 +41,6 @@ test ("a first start welcomes, and Not now quits", async () =>
     await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
       .toBeVisible ();
 
-    // The page draws the window's shell, so there is no menu. Electron
-    // can't tell us whether a window has a frame, so that much only shows
-    // on the screen.
-    //
     expect (await xi.evaluate ((e) =>
       e.Menu.getApplicationMenu () === null &&
       e.BrowserWindow.getAllWindows ().every ((w) => !w.isMenuBarVisible ())))
@@ -67,9 +57,6 @@ test ("a first start welcomes, and Not now quits", async () =>
   }
 });
 
-// A record that doesn't decode, as the draft Xi's version 1 doesn't: the
-// store keeps it aside, and starting over is a first run.
-//
 test ("a damaged record starts over", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));

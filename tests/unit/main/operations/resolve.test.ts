@@ -49,9 +49,6 @@ interface file_spec
   readonly sha256: string;
 }
 
-// A build of a component on the fake CDN: its history entry's fields and
-// its manifest's files, moves and removes.
-//
 interface build_spec
 {
   readonly build:    string;
@@ -103,9 +100,6 @@ done<value> (v: value | null): cdn_result<value>
     : {kind: "done", value: v};
 }
 
-// The CDN of the test: every component of the platform with one build of
-// its own (a file of its name), unless the test gives it a history.
-//
 interface fake
 {
   readonly cdn:       cdn;
@@ -139,9 +133,6 @@ make_cdn (histories: Readonly<Record<string, readonly build_spec[]>> = {},
       return Promise.resolve (
         {kind: "failed", error: {kind: "status", status: 404}});
 
-    // Answer the others a tick later, the way a server does, so that a
-    // failure can come first.
-    //
     return new Promise ((r) => {setImmediate (() => {r (done (v));});});
   };
 
@@ -194,8 +185,6 @@ make_cdn (histories: Readonly<Record<string, readonly build_spec[]>> = {},
 
 const stable: channel = "stable";
 
-// Resolve on the fake CDN, giving the value, the failure, or "cancelled".
-//
 async function
 resolve (f: fake,
          hold: history_entry | null = null,
@@ -373,10 +362,6 @@ describe ("failures", () =>
                                       !r.endsWith ("aborted"))).toEqual ([]);
   });
 
-  // The others are aborted when one fails, and theirs come back as
-  // cancellations, which must not stand for the failure (the order of the
-  // results is the components', not the order they settled in).
-  //
   test ("a later component's failure isn't a cancellation", async () =>
   {
     const cs   = components_of ("linux");

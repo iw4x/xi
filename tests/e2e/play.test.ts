@@ -17,11 +17,6 @@ import {
   test,
 } from "@playwright/test";
 
-// Play mode, from a shortcut's --play, with a home of its own and so no
-// installation: play mode hands over to the main machine, whose welcome
-// takes the window.
-//
-
 const executable = join ("out", "Xi-linux-x64", "xi");
 
 const handover = "play mode without an installation hands over to onboarding";
@@ -46,8 +41,6 @@ test (handover, async () =>
     await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
       .toBeVisible ();
 
-    // The main machine's window is the main size again, not the splash's.
-    //
     expect (await xi.evaluate ((e) =>
       e.BrowserWindow.getAllWindows ().map ((w) => w.getSize ())))
       .toEqual ([[960, 600]]);

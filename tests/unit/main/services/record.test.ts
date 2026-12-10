@@ -29,8 +29,6 @@ const held: record = {
   },
 };
 
-// Return the JSON value of the record, as JSON.parse() gives it.
-//
 function
 json_of (r: record): unknown
 {
@@ -46,9 +44,6 @@ test.each ([
   expect (try_parse_record (json_of (r))).toEqual (r);
 });
 
-// Return the record's JSON with one value replaced, at the path of field
-// names given.
-//
 function
 with_value (path: readonly string[], v: unknown): unknown
 {

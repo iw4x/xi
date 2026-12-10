@@ -20,8 +20,6 @@ import type {
 
 type record = Record<string, unknown>;
 
-// Return the component name, failing the test if it isn't one.
-//
 function
 make_component (s: string): component_name
 {
@@ -41,8 +39,6 @@ const digest =
 const time = "2026-12-08T16:20:37.613Z";
 const ms   = Date.UTC (2026, 11, 8, 16, 20, 37, 613);
 
-// A valid manifest of client, with the fields given replacing its own.
-//
 function
 make_manifest (fields: Readonly<record> = {}): record
 {
@@ -58,8 +54,6 @@ make_manifest (fields: Readonly<record> = {}): record
   };
 }
 
-// A manifest whose files have these paths.
-//
 function
 make_files_manifest (paths: readonly unknown[]): record
 {
@@ -68,8 +62,6 @@ make_files_manifest (paths: readonly unknown[]): record
   });
 }
 
-// A manifest whose only file has this entry.
-//
 function
 make_file_manifest (file: Readonly<record>): record
 {
@@ -77,9 +69,6 @@ make_file_manifest (file: Readonly<record>): record
                                   ...file}]});
 }
 
-// A valid history of client's stable channel, with the fields given
-// replacing its own.
-//
 function
 make_history (fields: Readonly<record> = {}): record
 {
@@ -96,8 +85,6 @@ make_history (fields: Readonly<record> = {}): record
   };
 }
 
-// A history whose only release has these fields.
-//
 function
 make_entry_history (entry: Readonly<record>): record
 {
@@ -111,8 +98,6 @@ interface entry
   readonly value: unknown;
 }
 
-// The index.
-//
 test ("an index decodes", () =>
 {
   expect (try_parse_index ({format: 1, components: ["client", "client-x64"]}))
@@ -144,8 +129,6 @@ test.each (bad_indexes) ("an index with $name is refused", (e) =>
   expect (try_parse_index (e.value)).toBeNull ();
 });
 
-// The manifest.
-//
 test ("a manifest decodes", () =>
 {
   expect (try_parse_manifest (make_manifest (), client)).toEqual ({
@@ -193,9 +176,6 @@ test ("a version of 256 characters is valid", () =>
     .toBe (v);
 });
 
-// Many deep paths, which are cheap to check since we never build their
-// directories as strings.
-//
 test ("deep paths decode", () =>
 {
   const ps = Array.from ({length: 100},
@@ -211,8 +191,6 @@ test ("a component name of 128 characters is valid", () =>
   expect (try_parse_component ("c".repeat (128))).toBe ("c".repeat (128));
 });
 
-// A digest names one object, which any number of files can share.
-//
 test ("files sharing an object decode", () =>
 {
   const m = try_parse_manifest (make_manifest ({files: [
@@ -258,8 +236,6 @@ test.each (bad_manifests) ("a manifest with $name is refused", (e) =>
   expect (try_parse_manifest (e.value, client)).toBeNull ();
 });
 
-// The files.
-//
 const bad_files: readonly entry[] = [
   {name: "a negative size",       value: {size: -1}},
   {name: "a fractional size",     value: {size: 1.5}},
@@ -281,8 +257,6 @@ test.each (bad_files) ("a file with $name is refused", (e) =>
     .toBeNull ();
 });
 
-// The paths, as the paths of files.
-//
 const good_paths: readonly string[] = [
   "iw4x (mm).exe",
   "main/iw4x/x86/iw_dlc3_00.iwd",
@@ -357,8 +331,6 @@ test.each (bad_paths) ("the path %j is refused", (p) =>
   expect (try_parse_manifest (make_files_manifest ([p]), client)).toBeNull ();
 });
 
-// Collisions between the files of a manifest.
-//
 interface collision
 {
   readonly paths:    readonly string[];
@@ -388,8 +360,6 @@ test.each (collisions) ("$paths collide: $expected", (e) =>
   expect (r === null).toBe (e.expected);
 });
 
-// Moves and removes.
-//
 const good_operations: readonly entry[] = [
   {name: "a change of case",
    value: {moves: [{from: "a", to: "A"}]}},
@@ -403,9 +373,6 @@ const good_operations: readonly entry[] = [
    value: {removes: ["main/a", "main/b"]}},
 ];
 
-// Return the moves and removes of the entry, and the same in reverse order,
-// since whether they are valid mustn't depend on their order.
-//
 function
 make_orders (v: unknown): record[]
 {
@@ -483,14 +450,6 @@ test.each (bad_operations) ("a manifest with $name is refused", (e) =>
     expect (try_parse_manifest (make_manifest (o), client)).toBeNull ();
 });
 
-// The removals checked against a pairwise implementation of the same rules,
-// for every ordered collection of up to three paths from a small set, which
-// also shows that the order of the paths doesn't matter.
-//
-// Return true if the two removal paths conflict: the same location ignoring
-// case, a shared directory spelled in two ways, and a file that the other
-// path needs as a directory.
-//
 function
 conflicts (p: string, q: string): boolean
 {
@@ -526,9 +485,6 @@ const removal_paths: readonly string[] = [
   "a", "A", "a/", "a/b", "A/b", "a/b/", "a/c", "b", "b/", "a/B",
 ];
 
-// Return every ordered collection of up to n of the paths, repetitions
-// included.
-//
 function
 make_collections (n: number): string[][]
 {
@@ -557,8 +513,6 @@ test ("removals agree with the pairwise rules in every order", () =>
   }
 });
 
-// The history.
-//
 test ("a history decodes", () =>
 {
   expect (try_parse_history (make_history (), client, "stable")).toEqual ({
@@ -575,8 +529,6 @@ test ("a history decodes", () =>
   });
 });
 
-// A channel can go back to a build, and the publisher's clock can go back.
-//
 test ("a history keeps a repeated build and dates going back", () =>
 {
   const h = try_parse_history (make_history ({releases: [
@@ -600,9 +552,6 @@ test.each (good_builds) ("the build %j is valid", (b) =>
                              "stable")).not.toBeNull ();
 });
 
-// A promotion can give a build the version of its tag, so the same build
-// can come back under another version.
-//
 test ("a repeated build under another version decodes", () =>
 {
   const h = try_parse_history (make_history ({releases: [
@@ -675,8 +624,6 @@ test.each ([
   expect (p !== null && is_directory_path (p)).toBe (e.directory);
 });
 
-// Return the removal paths, which are file paths without a trailing /.
-//
 function
 removals (ps: readonly string[]): removal_path[]
 {
