@@ -260,6 +260,87 @@ describe ("operations", () =>
     expect (rt.live ()).toBe (0);
   });
 
+  test ("a failed outcome is logged with its code", async () =>
+  {
+    const f = make_fakes ();
+
+    new runtime (f.deps, boot ({kind: "installed"}));
+    nth (f, 0).done.resolve ({
+      operation: "load",
+      outcome:   {kind:    "failed",
+                  failure: {code: "XI-3001", class: "in_use"}},
+    });
+    await flush ();
+
+    expect (f.logs).toContainEqual ({
+      level:  "warn",
+      what:   "operation failed",
+      fields: {operation: "load", code: "XI-3001", class: "in_use"},
+    });
+  });
+
+  test ("a failed sign-in is logged with its reason", async () =>
+  {
+    const f = make_fakes ();
+    const t = into ({kind: "welcome"});
+
+    const rt = new runtime (f.deps, t);
+    rt.dispatch ({kind:       "intent",
+                  generation: rt.state ().counters.generation,
+                  intent:     {kind: "begin"}});
+    rt.dispatch ({kind:       "intent",
+                  generation: rt.state ().counters.generation,
+                  intent:     {kind:     "sign_in",
+                               account:  "user",
+                               password: new secret ("p")}});
+    nth (f, 0).done.resolve ({
+      operation: "sign_in",
+      outcome:   {kind: "failed", failure: {reason: "credentials"}},
+    });
+    await flush ();
+
+    expect (f.logs).toContainEqual ({
+      level:  "warn",
+      what:   "operation failed",
+      fields: {operation: "sign_in", reason: "credentials"},
+    });
+  });
+
+  test ("an internal failure is logged by its kind", async () =>
+  {
+    const f = make_fakes ();
+
+    new runtime (f.deps, boot ({kind: "installed"}));
+    nth (f, 0).done.resolve ({
+      operation: "load",
+      outcome:   {kind: "failed", failure: {kind: "internal"}},
+    });
+    await flush ();
+
+    expect (f.logs).toContainEqual ({
+      level:  "warn",
+      what:   "operation failed",
+      fields: {operation: "load", kind: "internal"},
+    });
+  });
+
+  test ("a done outcome isn't logged as a failure", async () =>
+  {
+    const f = make_fakes ();
+
+    new runtime (f.deps, boot ({kind: "installed"}));
+    nth (f, 0).done.resolve ({
+      operation: "load",
+      outcome:   {kind:  "done",
+                  value: {record:  {kind: "missing"},
+                          token:   null,
+                          journal: false}},
+    });
+    await flush ();
+
+    expect (f.logs.filter ((l) => l.level === "warn")).toEqual ([]);
+  });
+
   test ("a rejected operation fails as internal", async () =>
   {
     const f = make_fakes ();

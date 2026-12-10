@@ -318,7 +318,11 @@ export class runtime<s>
     }
 
     l.settled = p.then (
-      (r) => {this.#settle (op, r);},
+      (r) =>
+      {
+        this.#log_failure (r);
+        this.#settle (op, r);
+      },
       (x: unknown) =>
       {
         this.#deps.log.error ("operation failed unexpectedly",
@@ -326,6 +330,25 @@ export class runtime<s>
                               {operation: rq.operation});
         this.#settle (op, internal_result (rq.operation));
       });
+  }
+
+  // Log a failed outcome, so that the code the user sees has its line in
+  // the log.
+  //
+  #log_failure (r: result): void
+  {
+    const o = r.outcome;
+
+    if (o.kind !== "failed")
+      return;
+
+    const f = o.failure;
+
+    this.#deps.log.warn ("operation failed", "reason" in f
+      ? {operation: r.operation, reason: f.reason}
+      : "code" in f
+        ? {operation: r.operation, code: f.code, class: f.class}
+        : {operation: r.operation, kind: f.kind});
   }
 
   #settle (op: op_id, r: result): void
