@@ -170,10 +170,11 @@ const tree = (): file_tree => new file_tree (root, join (base, "home"));
 async function
 prepare (f: fake,
          skip: ReadonlySet<string> = new Set (),
-         sig = new AbortController ().signal): Promise<prepared>
+         sig = new AbortController ().signal,
+         reports: [number, number][] = []): Promise<prepared>
 {
   const p = await prepare_depots ({steam: f.steam}, tree (), ss, plan, skip,
-                                  sig);
+                                  sig, (d, t) => {reports.push ([d, t]);});
 
   if (!("manifests" in p))
     throw new Error (`not prepared: ${p.kind}`);
@@ -301,6 +302,19 @@ describe ("resuming", () =>
     expect (await readFile (join (root, "main/b.ff"), "utf8")).toBe ("dddd");
   });
 
+  test ("checking the files there reports as their chunks match", async () =>
+  {
+    await mkdir (join (root, "main"));
+    await writeFile (join (root, "main/a.iwd"), "aaaaXXXXcc");
+    await writeFile (join (root, "IW4x.dll"), "MW2!");
+    await writeFile (join (root, "main/b.ff"), "short");
+
+    const reports: [number, number][] = [];
+    await prepare (make_fake (), undefined, undefined, reports);
+
+    expect (reports).toEqual ([[0, 18], [4, 18], [6, 18], [10, 18], [10, 18]]);
+  });
+
   test ("another manifest's journal is checked like none", async () =>
   {
     await mkdir (join (root, ".xi"), {recursive: true});
@@ -371,7 +385,8 @@ describe ("failures", () =>
     };
 
     expect (await prepare_depots ({steam: s}, tree (), ss, plan, new Set (),
-                                  new AbortController ().signal)).toEqual (
+                                  new AbortController ().signal,
+                                  () => {})).toEqual (
       {kind: "failed", failure: {code: "XI-2003", class: "other"}});
   });
 

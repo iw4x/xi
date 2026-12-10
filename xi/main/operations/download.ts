@@ -123,7 +123,9 @@ make_download (deps: download_deps): download
     // therefore end much like the actual download (for example, we can get
     // rate-limited before downloading a single chunk).
     //
-    const p = await prepare_depots (deps, t, x.session, i.depots, skip, sig);
+    const p = await prepare_depots (
+      deps, t, x.session, i.depots, skip, sig,
+      (done, total) => {report ({phase: "depots", done, total});});
 
     if (!("manifests" in p))
       return ended (p);

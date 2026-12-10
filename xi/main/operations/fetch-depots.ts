@@ -350,7 +350,8 @@ manifest_of (deps: depot_deps,
 async function
 check_file (t: tree,
             f: depot_file,
-            sig: AbortSignal): Promise<Set<number> | null>
+            sig: AbortSignal,
+            matched: (size: number) => void): Promise<Set<number> | null>
 {
   // Since we size the files before writing any of their contents, an
   // unfinished file should already have the size specified in the
@@ -401,7 +402,10 @@ check_file (t: tree,
         throw new stop ({kind: "cancelled"});
 
       if (sha1 (value_of (await h.read (c.offset, c.size))) === c.sha)
+      {
         ok.add (i);
+        matched (c.size);
+      }
     }
   }
   finally
@@ -428,7 +432,9 @@ prepare_depots (deps: depot_deps,
                 ss: session_id,
                 depots: readonly depot_plan[],
                 skip: ReadonlySet<string>,
-                sig: AbortSignal): Promise<prepared | depot_end>
+                sig: AbortSignal,
+                report: (done: number, total: number) => void)
+  : Promise<prepared | depot_end>
 {
   return ended (async () =>
   {
@@ -454,6 +460,27 @@ prepare_depots (deps: depot_deps,
     let total = 0;
     let done  = 0;
 
+    // Before we start looking at what is already on disk, obtain the
+    // manifests for all the depots that we are going to install.
+    //
+    // Note that checking the existing files can take a fair amount of
+    // time if, for example, the user is reinstalling the game into a
+    // directory that already contains most of it. We would like to
+    // report meaningful progress during this part of the installation
+    // as well.
+    //
+    // If we were to obtain each manifest as we got around to checking
+    // its files, we would have no way of knowing how much work remains
+    // in the subsequent depots. The total against which we report
+    // progress would keep growing as we obtained more manifests.
+    //
+    // So we obtain them all upfront and keep each manifest alongside
+    // the depot plan from which it was obtained. By the time we start
+    // examining the files on disk, we know the full extent of the
+    // installation and can report progress against a fixed total.
+    //
+    const ps: (readonly [depot_plan, depot_manifest])[] = [];
+
     for (const p of depots)
     {
       const full = await manifest_of (deps, t, ss, p, sig);
@@ -477,7 +504,16 @@ prepare_depots (deps: depot_deps,
       };
 
       manifests.push (m);
+      ps.push ([p, m]);
 
+      for (const f of m.files)
+        total += f.size;
+    }
+
+    report (done, total);
+
+    for (const [p, m] of ps)
+    {
       // We are going to construct a new journal describing the work
       // that remains relevant to the installation we are preparing.
       // The old journal is a source of information for doing so.
@@ -494,13 +530,6 @@ prepare_depots (deps: depot_deps,
 
       for (const f of m.files)
       {
-        // Account for the whole file irrespective of how much of it
-        // we have. This is the total that we will be reporting during
-        // the download, including when there is very little left to
-        // fetch.
-        //
-        total += f.size;
-
         // If the journal is for the same version of the depot, then
         // its chunk numbers have the same meaning as those in the
         // manifest that we are working with.
@@ -595,7 +624,14 @@ prepare_depots (deps: depot_deps,
         // can be reused is by looking at the contents of the files
         // themselves.
         //
-        const ok = await check_file (t, f, sig);
+        const before = done;
+        const ok = await check_file (t, f, sig, (n) =>
+        {
+          done += n;
+          report (done, total);
+        });
+
+        done = before;
 
         if (ok === null)
           continue;
@@ -623,6 +659,7 @@ prepare_depots (deps: depot_deps,
       }
 
       journal.set (p.depot, d);
+      report (done, total);
     }
 
     // At this point we know the extent of the work that remains
