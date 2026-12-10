@@ -448,6 +448,32 @@ export const xi: policy = {
       dynamic:      true,
     },
 
+    // The implementations of the Steam services that we use when running
+    // the end-to-end tests. The idea is to exercise as much of Xi as we
+    // can with the actual implementation, substituting only the parts
+    // that would otherwise require us to talk to Steam.
+    //
+    // Note that from the point of view of the rest of the application,
+    // these are implementations of the same service interfaces that we
+    // use in a normal build. There should be no need for the code using
+    // these services to know which implementation it was given.
+    //
+    // The only place where we make this distinction is the composition
+    // root, where we arrange for these implementations to be loaded
+    // conditional on XI_TEST. We want to keep it this way so that none
+    // of this code makes its way into the release bundle.
+    //
+    {
+      name:         "testing",
+      path:         "xi/testing/",
+      tsconfig:     "tsconfig.main.json",
+      imports:      [],
+      type_imports: ["services"],
+      packages:     [],
+      builtins:     true,
+      dynamic:      false,
+    },
+
     // The composition root of Xi. This is where we instantiate the
     // concrete implementations of the various interfaces and arrange
     // for them to work together in the context of an Electron
@@ -486,6 +512,7 @@ export const xi: policy = {
         "services",
         "platform",
         "shared",
+        "testing",
       ],
       type_imports: [],
       packages:     ["*", "electron", "steam-user", "velopack"],

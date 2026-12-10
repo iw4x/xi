@@ -252,6 +252,20 @@ const main: Configuration = {
     new steam_key_plugin (),
     new velopack_plugin (),
 
+    // Make the kind of build we are doing known to the application
+    // at compile time. We use XI_TEST in the composition root to
+    // arrange for the end-to-end tests to run without having to
+    // interact with the actual services.
+    //
+    // Note that we want webpack to be able to see that the code
+    // conditional on XI_TEST is unreachable in a release build.
+    // The idea is that the references to the test implementations
+    // go away along with the code that would have instantiated them,
+    // leaving webpack free to omit the implementations themselves
+    // from the resulting bundle.
+    //
+    new webpack.DefinePlugin ({XI_TEST: JSON.stringify (build === "test")}),
+
     // steam-user loads its LZMA decoder with a require of a name it
     // computes, which webpack turns into a context that contains nothing.
     // Give that context the one name we provide (see the file).

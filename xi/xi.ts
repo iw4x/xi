@@ -236,6 +236,13 @@ import type {
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
 
+// Whether this is the build that the end-to-end tests run (see
+// forge.config.mts). It is a constant that webpack substitutes, so in the
+// release build the branches it guards are gone, along with the fakes in
+// testing/ that only those branches load.
+//
+declare const XI_TEST: boolean;
+
 type platform = "win32" | "linux";
 
 const cdn_root = "https://cdn.iw4x.io/";
@@ -1541,6 +1548,33 @@ main (): Promise<void>
     return a;
   };
 
+  // For the purposes of the end-to-end tests we can substitute a Steam
+  // client that serves generated depots and use a different CDN root.
+  //
+  // Note that we start with the same values as in the release build
+  // and only change them if the test explicitly asks us to. This way
+  // we can run a test against Steam and the actual CDN using the same
+  // code paths as in the release build. The code that arranges for
+  // the substitutions is itself only included in the test build.
+  //
+  let make_client = make_steam_client;
+  let root        = cdn_root;
+
+  if (XI_TEST)
+  {
+    const t = process.env["XI_TEST_STEAM"];
+    const c = process.env["XI_TEST_CDN"];
+
+    if (t !== undefined)
+    {
+      const m = await import ("./testing/steam");
+      make_client = m.make_test_steam (m.parse_test_steam (t));
+    }
+
+    if (c !== undefined)
+      root = c;
+  }
+
   // Make the Steam service with the implementation of a client that
   // we defined above.
   //
@@ -1554,7 +1588,7 @@ main (): Promise<void>
   // as the other events that the runtime receives.
   //
   const steam = new steam_sessions ({
-    make_client: make_steam_client,
+    make_client,
     clock,
     log,
     events:      {
@@ -1585,7 +1619,7 @@ main (): Promise<void>
   // that we want to use in the running application.
   //
   const cdn = new http_cdn ({
-    root:  cdn_root,
+    root,
 
     // Identify ourselves to the CDN. Its Cloudflare configuration may
     // reject requests that appear to have originated from certain

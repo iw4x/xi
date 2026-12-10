@@ -1,0 +1,341 @@
+import {
+  createHash,
+} from "node:crypto";
+
+import {
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+
+import {
+  createServer,
+  type Server,
+} from "node:http";
+
+import {
+  dirname,
+  join,
+  resolve,
+} from "node:path";
+
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from "@playwright/test";
+
+const executable = join ("out", "Xi-linux-x64", "xi");
+
+const components = ["client",
+                    "rawfiles",
+                    "client-x64",
+                    "assets-x64",
+                    "dlc",
+                    "steam-helper",
+                    "launcher"];
+
+const channels = ["stable", "nightly", "devel"];
+
+function
+sha256 (b: string | Buffer): string
+{
+  return createHash ("sha256").update (b).digest ("hex");
+}
+
+async function
+put (root: string, path: string, data: string | Buffer): Promise<void>
+{
+  await mkdir (dirname (join (root, path)), {recursive: true});
+  await writeFile (join (root, path), data);
+}
+
+async function
+make_cdn (root: string): Promise<void>
+{
+  await put (root, "components.json",
+             JSON.stringify ({format: 1, components}));
+
+  for (const c of components)
+  {
+    for (const ch of channels)
+    {
+      const devel   = ch === "devel";
+      const content = Buffer.alloc ((devel ? 1024 : 64) * 1024,
+                                    `${c}-${ch}`);
+      const digest  = sha256 (content);
+      const version = devel ? "2.0.0" : "1.0.0";
+      const build   = `${c}-${version}`;
+      const date    = "2026-12-01T00:00:00.000Z";
+      const m       = JSON.stringify ({
+        format:    1,
+        component: c,
+        version,
+        created:   date,
+        files:     [{path:   `iw4x/${c}.bin`,
+                     size:   content.length,
+                     sha256: digest}],
+        moves:     [],
+        removes:   [],
+      });
+
+      await put (root, `objects/${digest.slice (0, 2)}/${digest}`, content);
+      await put (root, `components/${c}/builds/${build}.json`, m);
+      await put (root, `components/${c}/${ch}.json`, m);
+      await put (root, `components/${c}/${ch}.history.json`, JSON.stringify ({
+        format:    1,
+        component: c,
+        channel:   ch,
+        releases:  [{build, version, date}],
+      }));
+    }
+  }
+}
+
+function
+serve (root: string): Promise<Server>
+{
+  const piece = 64 * 1024;
+  const s     = createServer ((rq, rs) =>
+  {
+    const path = join (root, new URL (rq.url ?? "/", "http://x").pathname);
+
+    readFile (path).then (async (b) =>
+    {
+      rs.writeHead (200, {"Content-Length": b.length});
+
+      for (let o = 0; o < b.length; o += piece)
+      {
+        if (o !== 0)
+          await new Promise ((r) => {setTimeout (r, 20);});
+
+        rs.write (b.subarray (o, o + piece));
+      }
+
+      rs.end ();
+    }, () =>
+    {
+      rs.writeHead (404);
+      rs.end ();
+    });
+  });
+
+  return new Promise ((done) =>
+  {
+    s.listen (0, "127.0.0.1", () => {done (s);});
+  });
+}
+
+function
+port_of (s: Server): number
+{
+  const a = s.address ();
+
+  if (a === null || typeof a === "string")
+    throw new Error ("no port");
+
+  return a.port;
+}
+
+function
+series_of (page: Page, name: string): Promise<number[]>
+{
+  return page.evaluate ((n) =>
+  {
+    const w: unknown = Reflect.get (window, n);
+
+    return Array.isArray (w)
+      ? w.filter ((x): x is number => typeof x === "number")
+      : [];
+  }, name);
+}
+
+const base = resolve ("out", "e2e");
+
+async function
+with_xi (name: string,
+         f: (xi: ElectronApplication, page: Page) => Promise<void>)
+  : Promise<void>
+{
+  const dir = join (base, `${name}-${String (process.pid)}`);
+  const cdn = join (dir, "cdn");
+
+  await rm (dir, {recursive: true, force: true});
+  await make_cdn (cdn);
+
+  const server = await serve (cdn);
+
+  try
+  {
+    const home = join (dir, "home");
+    const xi   = await electron.launch ({
+      executablePath: executable,
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share"),
+                       XI_TEST_CDN:
+                         `http://127.0.0.1:${String (port_of (server))}/`,
+                       XI_TEST_STEAM:   JSON.stringify ({files:    6,
+                                                         size:     512 * 1024,
+                                                         chunk:    64 * 1024,
+                                                         delay_ms: 200})},
+    });
+
+    await f (xi, await xi.firstWindow ());
+    await xi.close ();
+  }
+  finally
+  {
+    server.close ();
+    await rm (dir, {recursive: true, force: true});
+  }
+}
+
+async function
+onboard (page: Page): Promise<void>
+{
+  const next = page.getByRole ("button", {name: "Next"});
+
+  await page.getByRole ("button", {name: "Sign in to Steam"}).click ();
+  await page.getByLabel ("Account name").fill ("test");
+  await page.getByLabel ("Password", {exact: true}).fill ("test");
+  await next.click ();
+
+  await expect (page.getByText ("Choose your updates")).toBeVisible ();
+  await next.click ();
+
+  await expect (page.getByText ("Choose where to install")).toBeVisible ();
+
+  if (await next.isDisabled ())
+    await page.getByRole ("radio").first ().click ();
+
+  await next.click ();
+
+  await expect (page.getByText ("Add shortcuts")).toBeVisible ();
+  await next.click ();
+}
+
+function
+ready (page: Page): Promise<void>
+{
+  return expect (page.getByText ("IW4x is ready"))
+    .toBeVisible ({timeout: 60_000});
+}
+
+test ("the download's bar never goes back, through a pause", async () =>
+{
+  await with_xi ("download", async (_xi, page) =>
+  {
+    await page.evaluate (() =>
+    {
+      const widths: number[]   = [];
+      const percents: number[] = [];
+
+      Reflect.set (window, "widths", widths);
+      Reflect.set (window, "percents", percents);
+
+      const record = (xs: number[], s: string | null | undefined): void =>
+      {
+        const x = parseFloat (s ?? "");
+
+        if (!Number.isNaN (x) && xs.at (-1) !== x)
+          xs.push (x);
+      };
+
+      new MutationObserver (() =>
+      {
+        const t = document.querySelector<HTMLElement> (".track");
+
+        record (widths, t?.querySelector<HTMLElement> (".fill")?.style.width);
+        record (percents, t?.getAttribute ("aria-valuenow"));
+      }).observe (document.body, {subtree:         true,
+                                  childList:       true,
+                                  attributes:      true,
+                                  attributeFilter: ["style",
+                                                    "aria-valuenow"]});
+    });
+
+    await onboard (page);
+
+    await expect.poll (async () =>
+      (await series_of (page, "widths")).some ((w) => w > 0)).toBe (true);
+
+    await page.getByRole ("button", {name: "Pause"}).click ();
+    await page.getByRole ("button", {name: "Resume"}).click ();
+    await ready (page);
+
+    const widths   = await series_of (page, "widths");
+    const percents = await series_of (page, "percents");
+
+    expect (percents.at (-1)).toBe (100);
+    expect (percents).toEqual (percents.toSorted ((a, b) => a - b));
+    expect (widths).toEqual (widths.toSorted ((a, b) => a - b));
+  });
+});
+
+test ("the bar follows a switch of channel", async () =>
+{
+  await with_xi ("switch", async (_xi, page) =>
+  {
+    await onboard (page);
+    await ready (page);
+
+    await page.evaluate (() =>
+    {
+      const widths: number[] = [];
+
+      Reflect.set (window, "widths", widths);
+
+      new MutationObserver (() =>
+      {
+        const f = document.querySelector<HTMLElement> (".track .fill");
+        const w = parseFloat (f?.style.width ?? "");
+
+        if (!Number.isNaN (w) && widths.at (-1) !== w)
+          widths.push (w);
+      }).observe (document.body, {subtree:         true,
+                                  childList:       true,
+                                  attributes:      true,
+                                  attributeFilter: ["style"]});
+    });
+
+    await page.getByRole ("button", {name: /^Updates/}).click ();
+    await page.getByText ("Devel").click ();
+    await page.getByRole ("button", {name: "Switch"}).click ();
+
+    await expect (page.getByText ("Updating IW4x")).toBeVisible ();
+    await expect (page.getByText ("Updating IW4x")).toBeHidden ({
+      timeout: 30_000});
+
+    const widths = await series_of (page, "widths");
+
+    expect (Math.max (...widths)).toBeGreaterThan (50);
+    expect (widths).toEqual (widths.toSorted ((a, b) => a - b));
+  });
+});
+
+test ("the release's list is the page's own", async () =>
+{
+  await with_xi ("select", async (_xi, page) =>
+  {
+    await onboard (page);
+    await ready (page);
+
+    await page.getByRole ("button", {name: /^Updates/}).click ();
+
+    const select = page.locator ("select");
+
+    await select.click ();
+
+    expect (await select.evaluate ((e) => getComputedStyle (e).appearance))
+      .toBe ("base-select");
+    expect (await page.locator ("option").first ().evaluate ((e) =>
+      getComputedStyle (e).borderRadius)).toBe ("6px");
+
+    await page.screenshot ({path: join (base, "select.png")});
+  });
+});

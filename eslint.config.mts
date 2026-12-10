@@ -52,7 +52,8 @@ const main     = ["xi/xi.ts",
                   "xi/preload.ts",
                   "xi/steam-user.d.ts",
                   "xi/steam-user-lzma.ts",
-                  "xi/main/**/*.ts"];
+                  "xi/main/**/*.ts",
+                  "xi/testing/**/*.ts"];
 const renderer = ["xi/renderer/**/*.ts",
                   "xi/renderer/**/*.tsx",
                   "tests/unit/renderer/**/*.tsx"];
@@ -552,9 +553,14 @@ export default defineConfig (
         // Note that we only need the exception for main_window and
         // its preload at the moment.
         //
+        // The same goes for XI_TEST, the constant that we define for
+        // webpack ourselves (see forge.config.mts), spelled the way
+        // such constants usually are.
+        //
         {
           selector: "variable",
-          filter:   {regex: "^MAIN_WINDOW(_PRELOAD)?_WEBPACK_ENTRY$",
+          filter:   {regex:
+            "^(MAIN_WINDOW(_PRELOAD)?_WEBPACK_ENTRY|XI_TEST)$",
                      match: true},
           format:   null,
         },
