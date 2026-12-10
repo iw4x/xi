@@ -283,6 +283,16 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
 
       return load (s);
     }
+    // The store has already set the damaged file aside, so starting over is
+    // a first run.
+    //
+    case "damaged":
+    {
+      if (it.kind !== "start_over")
+        return stay (s);
+
+      return go (s, s.counters, {kind: "welcome"}, []);
+    }
     case "welcome":
     {
       if (it.kind !== "begin")

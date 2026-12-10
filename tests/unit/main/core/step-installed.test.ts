@@ -763,14 +763,21 @@ describe ("ready", () =>
   });
 });
 
-describe ("not yet designed", () =>
+describe ("damaged", () =>
 {
-  // @@ Starting over needs an operation of its own first.
-  //
-  test ("damaged refuses start_over", () =>
+  test ("start_over is a first run", () =>
+  {
+    const tr = ask (make_state ({kind: "damaged", kept: "/x"}),
+                    {kind: "start_over"});
+
+    expect (tr.state.phase).toEqual ({kind: "welcome"});
+    expect (tr.effects).toEqual ([]);
+  });
+
+  test ("refuses anything else", () =>
   {
     const s = make_state ({kind: "damaged", kept: "/x"});
 
-    expect (ask (s, {kind: "start_over"}).state).toBe (s);
+    expect (ask (s, {kind: "begin"}).state).toBe (s);
   });
 });

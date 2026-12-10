@@ -1,6 +1,9 @@
 import {
+  access,
+  mkdir,
   mkdtemp,
   rm,
+  writeFile,
 } from "node:fs/promises";
 
 import {
@@ -43,6 +46,45 @@ test ("a first start welcomes, and Not now quits", async () =>
 
     await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
       .toBeVisible ();
+
+    const closed = xi.waitForEvent ("close");
+
+    await page.getByRole ("button", {name: "Not now"}).click ();
+    await closed;
+  }
+  finally
+  {
+    await rm (home, {recursive: true, force: true});
+  }
+});
+
+// A record that doesn't decode, as the draft Xi's version 1 doesn't: the
+// store keeps it aside, and starting over is a first run.
+//
+test ("a damaged record starts over", async () =>
+{
+  const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
+  const data = join (home, ".config", "Xi");
+
+  try
+  {
+    await mkdir (data, {recursive: true});
+    await writeFile (join (data, "state.json"), "{\"version\": 1}");
+
+    const xi = await electron.launch ({
+      executablePath: executable,
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share")},
+    });
+
+    const page = await xi.firstWindow ();
+
+    await page.getByRole ("button", {name: "Start over"}).click ();
+    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+      .toBeVisible ();
+    await access (join (data, "state.json.damaged"));
 
     const closed = xi.waitForEvent ("close");
 
