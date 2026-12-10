@@ -39,7 +39,9 @@ const root = import.meta.dirname;
 //
 const shared   = ["xi/shared/**/*.ts"];
 const main     = ["xi/xi.ts", "xi/preload.ts", "xi/main/**/*.ts"];
-const renderer = ["xi/renderer/**/*.ts", "xi/renderer/**/*.tsx"];
+const renderer = ["xi/renderer/**/*.ts",
+                  "xi/renderer/**/*.tsx",
+                  "tests/unit/renderer/**/*.tsx"];
 const tools    = ["*.ts", "*.mts", "eslint/**/*.mts", "tests/**/*.ts"];
 
 const source = [...shared, ...main, ...renderer];
@@ -419,6 +421,16 @@ export default defineConfig (
           selector: ["function", "variable"],
           filter:   {regex: "^[A-Z]", match: true},
           format:   ["PascalCase"],
+        },
+
+        // The DOM's Window interface, which the renderer extends with
+        // what the preload exposes (window.xi). Declaration merging needs
+        // the DOM's own spelling.
+        //
+        {
+          selector: "interface",
+          filter:   {regex: "^Window$", match: true},
+          format:   null,
         },
 
         // Similarly, allow the conventional spelling of React hooks.

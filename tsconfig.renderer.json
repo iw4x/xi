@@ -72,7 +72,15 @@
     // configuration of the loader used by webpack must agree with
     // what we specify here.
     //
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+
+    // The renderer imports its stylesheet (import "./style.css"), which
+    // webpack extracts into a file of its own. TypeScript resolves such
+    // an import to a declaration file named after it (style.d.css.ts)
+    // only with this option, and so does our boundary rule, which
+    // resolves imports the way TypeScript does.
+    //
+    "allowArbitraryExtensions": true
   },
 
   // In addition to the renderer proper, check everything in xi/shared
@@ -92,6 +100,9 @@
   // might not find out about the problem until we needed to call this
   // function from the renderer.
   //
+  // The renderer's tests are here too: they render its pages into a
+  // document, so they need the same view of the page as the renderer.
+  //
   // Note that these patterns only establish the initial set of files
   // that make up the program. If one of these files imports something
   // from outside this set (say, from xi/main), TypeScript will normally
@@ -100,6 +111,7 @@
   "include": [
     "xi/renderer/**/*.ts",
     "xi/renderer/**/*.tsx",
-    "xi/shared/**/*.ts"
+    "xi/shared/**/*.ts",
+    "tests/unit/renderer/**/*.tsx"
   ]
 }

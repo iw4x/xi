@@ -1,0 +1,481 @@
+/* Xi's pages, after the Xi boards of the onboarding canvas: a centred
+   column on a plain ground, pill buttons, round back and next buttons at
+   the sides. The palette is the boards' own, dark and light. */
+
+:root
+{
+  color-scheme: dark light;
+
+  --ground:     #121312;
+  --text:       #f2f2f0;
+  --muted:      #a6aba5;
+  --faint:      #8a8f89;
+  --surface:    #1b1c1b;
+  --raised:     #2a2c2a;
+  --border:     #2a2c2a;
+  --accent:     #8fd629;
+  --accent-hi:  #b5ec66;
+  --on-accent:  #0b0c0b;
+  --accent-text: #8fd629;
+  --warning:    #e8b34a;
+  --error-text: #f2b8b5;
+  --error-ground: #2a1717;
+  --error-border: #4a2626;
+
+  --font: Inter, "Segoe UI", Cantarell, system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light)
+{
+  :root
+  {
+    --ground:     #f7f7f5;
+    --text:       #161716;
+    --muted:      #575c56;
+    --faint:      #646963;
+    --surface:    #eeefec;
+    --raised:     #e6e7e3;
+    --border:     #e0e1dd;
+    --accent-text: #4d8a00;
+    --error-text: #8c1d18;
+    --error-ground: #fbeceb;
+    --error-border: #f0c9c6;
+  }
+}
+
+*
+{
+  box-sizing: border-box;
+}
+
+html, body, #xi
+{
+  height: 100%;
+  margin: 0;
+}
+
+body
+{
+  background: var(--ground);
+  color: var(--text);
+  font: 400 16px/1.5 var(--font);
+  user-select: none;
+}
+
+/* The page: a centred column, with the close button at the top right and
+   the back and next buttons at the sides. */
+
+.page
+{
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  padding: 48px 96px;
+}
+
+.column
+{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 560px;
+  text-align: center;
+}
+
+.column.narrow
+{
+  max-width: 400px;
+}
+
+.column.wide
+{
+  max-width: 640px;
+}
+
+.footer
+{
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+h1
+{
+  margin: 0 0 12px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+h1.logo
+{
+  margin-bottom: 24px;
+  font-size: 72px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+h1.logo span
+{
+  color: var(--accent);
+}
+
+h2
+{
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.lead
+{
+  margin: 0 0 32px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.note
+{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 32px;
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.note.error
+{
+  border-color: var(--error-border);
+  background: var(--error-ground);
+  color: var(--error-text);
+}
+
+.note.warning
+{
+  color: var(--warning);
+}
+
+.code
+{
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.path
+{
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 13px;
+}
+
+/* Buttons: pills for actions, round ones for the close, back and next
+   buttons. */
+
+button
+{
+  font: 600 15px var(--font);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:disabled
+{
+  cursor: default;
+  opacity: 0.45;
+}
+
+button:focus-visible, input:focus-visible
+{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.actions
+{
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.pill
+{
+  height: 44px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--raised);
+}
+
+.pill.primary
+{
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pill.primary:hover:not(:disabled)
+{
+  background: var(--accent-hi);
+}
+
+.pill.danger
+{
+  background: var(--error-ground);
+  color: var(--error-text);
+}
+
+.round
+{
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--raised);
+}
+
+.round.close
+{
+  top: 12px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+}
+
+.round.back, .round.next
+{
+  top: calc(50% - 22px);
+  width: 44px;
+  height: 44px;
+}
+
+.round.back
+{
+  left: 24px;
+}
+
+.round.next
+{
+  right: 24px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Fields. */
+
+form
+{
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  margin: 0;
+}
+
+.field
+{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.field input
+{
+  height: 44px;
+  width: 100%;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: 400 16px var(--font);
+  user-select: text;
+}
+
+.field input.code-input
+{
+  text-align: center;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+/* Lists of choices: boxed rows, one of which may be selected. */
+
+.list
+{
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 0 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  text-align: left;
+}
+
+.row
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+
+.row:first-child
+{
+  border-top: 0;
+}
+
+.row .grow
+{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.row .title
+{
+  font-weight: 600;
+}
+
+.row .subtitle
+{
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.row .subtitle.warning
+{
+  color: var(--warning);
+}
+
+.row[aria-checked="true"] .title
+{
+  color: var(--accent-text);
+}
+
+.row input[type="checkbox"]
+{
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.mark
+{
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+
+.row[aria-checked="true"] .mark
+{
+  border: 6px solid var(--accent);
+}
+
+/* Progress. */
+
+progress
+{
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  margin: 0 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--raised);
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar
+{
+  background: var(--raised);
+}
+
+progress::-webkit-progress-value
+{
+  background: var(--accent);
+}
+
+.spinner
+{
+  width: 40px;
+  height: 40px;
+  margin: 0 0 24px;
+  border: 4px solid var(--raised);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin
+{
+  to
+  {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce)
+{
+  .spinner
+  {
+    animation-duration: 3s;
+  }
+}
+
+/* The ready page: sections down the column. */
+
+.sections
+{
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  text-align: left;
+}
+
+.sections .list
+{
+  margin: 0;
+}
+
+.sections .actions
+{
+  justify-content: flex-start;
+  margin-top: 12px;
+}

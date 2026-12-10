@@ -2,16 +2,17 @@ import {
   defineConfig,
 } from "vitest/config";
 
-// The configuration for running the unit tests. For now we run all of
-// them in Node without any provisions for emulating the environment in
-// which the renderer code normally runs.
+// The configuration for running the unit tests. They run in Node, apart
+// from the renderer's, which ask for happy-dom's emulation of the page in
+// their own files (@vitest-environment), since they render into a
+// document and click through it.
 //
 // Note that we limit the search for tests to tests/unit/ since the
 // end-to-end tests in tests/e2e/ are run by Playwright.
 //
 export default defineConfig ({
   test: {
-    include:     ["tests/unit/**/*.test.ts"],
+    include:     ["tests/unit/**/*.test.ts", "tests/unit/**/*.test.tsx"],
     environment: "node",
 
     // The idea is that we should be able to run any of the tests
