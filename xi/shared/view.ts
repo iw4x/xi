@@ -369,7 +369,9 @@ export interface download_fields extends progress
   readonly phase: "depots" | "iw4x";
 }
 
-export type view =
+// The views of the main machine.
+//
+export type main_view =
 
   // We couldn't read the information necessary to establish the state of
   // the installation. The renderer has enough information to present
@@ -673,9 +675,12 @@ export type client = "iw4x" | "iw4x_mm";
 // fulfilling that request, including any work that needs to be done to
 // the installation before the client can be started.
 //
+// The kinds are named apart from the main views', so that a view of
+// either machine is one view (see below).
+//
 export type play_view =
-  | {readonly kind: "checking"; readonly client: client}
-  | {readonly kind:     "updating";
+  | {readonly kind: "play_checking"; readonly client: client}
+  | {readonly kind:     "play_updating";
      readonly client:   client;
      readonly progress: progress | null}
   | {readonly kind: "launching"; readonly client: client}
@@ -692,7 +697,7 @@ export type play_view =
   // making this decision. We need to know what happened to the
   // installation in the course of the failed operation.
   //
-  | {readonly kind:        "failed";
+  | {readonly kind:        "play_failed";
      readonly client:      client;
      readonly failure:     failure;
      readonly play_anyway: boolean}
@@ -701,4 +706,8 @@ export type play_view =
   // before it can exit. Once here, we no longer start the client, even if
   // an outstanding update then succeeds.
   //
-  | {readonly kind: "closing"; readonly client: client};
+  | {readonly kind: "play_closing"; readonly client: client};
+
+// A view of either machine, which is what the main process publishes.
+//
+export type view = main_view | play_view;

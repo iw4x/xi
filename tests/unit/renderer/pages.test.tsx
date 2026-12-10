@@ -220,6 +220,16 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
   removing:           {kind: "removing", ...fields},
   updating:           {kind: "updating", progress: null, ...fields},
   closing:            {kind: "closing"},
+  play_checking:      {kind: "play_checking", client: "iw4x"},
+  play_updating:      {kind:     "play_updating",
+                       client:   "iw4x_mm",
+                       progress: {done: 1, total: 2}},
+  launching:          {kind: "launching", client: "iw4x_mm"},
+  play_closing:       {kind: "play_closing", client: "iw4x"},
+  play_failed:        {kind:        "play_failed",
+                       client:      "iw4x",
+                       failure,
+                       play_anyway: true},
 };
 
 test.each (Object.values (samples)) ("$kind renders, and closes", (v) =>
@@ -469,5 +479,34 @@ describe ("ready", () =>
     expect (r.text ()).toContain ("Updating IW4x");
     expect (r.button ("Remove IW4x…").disabled).toBe (true);
     expect (r.button ("Install").disabled).toBe (true);
+  });
+});
+
+describe ("play mode", () =>
+{
+  test ("says which client it starts", () =>
+  {
+    expect (render (samples.launching).text ())
+      .toContain ("Starting IW4x (mm)");
+    act (() => {root?.unmount ();});
+    expect (render (samples.play_updating).text ())
+      .toContain ("Updating IW4x (mm)");
+  });
+
+  test ("a failure retries, and plays anyway", () =>
+  {
+    const r = render (samples.play_failed);
+
+    r.click (r.button ("Try again"));
+    r.click (r.button ("Play anyway"));
+
+    expect (r.sent).toEqual ([{kind: "retry"}, {kind: "play_anyway"}]);
+  });
+
+  test ("a failure without evidence only retries", () =>
+  {
+    const r = render ({...samples.play_failed, play_anyway: false});
+
+    expect (r.text ()).not.toContain ("Play anyway");
   });
 });

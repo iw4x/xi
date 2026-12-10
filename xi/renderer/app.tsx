@@ -9,6 +9,11 @@ import {
 } from "./onboarding";
 
 import {
+  PlayFailed,
+  Splash,
+} from "./play";
+
+import {
   Ready,
 } from "./ready";
 
@@ -81,5 +86,11 @@ App ({v, send}: {readonly v: view; readonly send: send}): ReactNode
     case "recovering":
     case "verifying":
     case "closing":            return <Waiting v={v} send={send} />;
+
+    case "play_checking":
+    case "play_updating":
+    case "launching":
+    case "play_closing":       return <Splash v={v} send={send} />;
+    case "play_failed":        return <PlayFailed v={v} send={send} />;
   }
 }
