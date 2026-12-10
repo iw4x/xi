@@ -42,6 +42,11 @@ test ("a first start welcomes, and Not now quits", async () =>
       .toBeVisible ();
 
     expect (await xi.evaluate ((e) =>
+      e.BrowserWindow.getAllWindows ().map ((w) =>
+        [w.getSize (), w.isResizable (), w.isFullScreenable ()])))
+      .toEqual ([[[960, 600], false, false]]);
+
+    expect (await xi.evaluate ((e) =>
       e.Menu.getApplicationMenu () === null &&
       e.BrowserWindow.getAllWindows ().every ((w) => !w.isMenuBarVisible ())))
       .toBe (true);

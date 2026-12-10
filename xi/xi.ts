@@ -1114,47 +1114,70 @@ make_steam_client (o: steam_client_options,
 //
 type window_size = "main" | "play";
 
-// Change the size of an existing window.
+// The size of the window depends on which of the two machines we
+// are presenting. For the main machine it is the size of the
+// onboarding canvas and for the play machine it is the size of
+// the boards that we present in that mode.
 //
-// We need this when handing the window used by the play machine over
-// to the main machine. There is no reason to create another renderer
-// for this since the existing one can present the views of either
+// Note that the pages in either case are laid out with the
+// assumption that the available space is exactly what we specify
+// here. There is currently no provision for laying them out in a
+// window of arbitrary size. For this reason we disable resizing
+// of the window, including the means of doing so via the window
+// manager (maximizing the window and going full screen).
+//
+const window_sizes: Readonly<Record<window_size, readonly [number, number]>> = {
+  main: [960, 600],
+  play: [480, 300],
+};
+
+// Change the size of the window when handing it over to another
 // machine.
+//
+// In particular, when handing over from the play machine to the
+// main machine, we already have a renderer that is capable of
+// presenting the main machine's views. So we can reuse the window
+// provided we arrange for its dimensions to agree with those
+// assumed by the views (see window_sizes above).
 //
 function
 size_window (w: BrowserWindow, s: window_size): void
 {
-  if (s === "play")
-  {
-    // Change the minimum size before resizing the window. In particular,
-    // the minimum size of the main window would prevent us from making
-    // it as small as the play window.
-    //
-    // Once we have obtained the desired size, prevent the user from
-    // resizing it.
-    //
-    w.setMinimumSize (480, 300);
-    w.setSize (480, 300);
-    w.setResizable (false);
-    return;
-  }
+  const [x, y] = window_sizes[s];
 
-  // Undo the fixed size arrangement of the play window before asking
-  // Electron to resize it to the dimensions of the main window.
+  // We normally keep the window non-resizable, so we need to
+  // temporarily lift this restriction to change its size.
   //
-  // There is a minimum size at which the contents of the main window
-  // can still be presented as intended. The user is free to make it
-  // larger.
+  // Note that we need to adjust the minimum size before changing
+  // the actual size of the window. Otherwise, when going from the
+  // main machine to the play machine, the minimum size that we
+  // established for the former would prevent us from shrinking
+  // the window to the size required by the latter.
+  //
+  // Once we have the window of the desired size, we can reinstate
+  // the restriction.
   //
   w.setResizable (true);
-  w.setMinimumSize (720, 520);
-  w.setSize (960, 600);
+  w.setMinimumSize (x, y);
+  w.setSize (x, y);
+  w.setResizable (false);
 
-  // The window was presumably positioned for its previous, considerably
-  // smaller size. Centre it again so that growing out of the play
-  // window does not leave us with a rather oddly positioned main window.
+  // There is also the question of where the window ends up on the
+  // screen after the resize.
   //
-  w.center ();
+  // In the case of the play machine, the user may have moved the
+  // window somewhere out of the way (say, to the bottom right
+  // corner of the screen). Such a position may make little sense
+  // for the considerably larger window of the main machine.
+  // So for now we centre the window as we would have done had we
+  // created it for the main machine in the first place.
+  //
+  // @@ Would it make more sense to keep track of where the user
+  //    had the main window before switching to the play machine
+  //    and restore that position here?
+  //
+  if (s === "main")
+    w.center ();
 }
 
 // Create the window in which Xi presents itself. The preload is the
@@ -1163,46 +1186,66 @@ size_window (w: BrowserWindow, s: window_size): void
 function
 open_window (s: window_size): BrowserWindow
 {
-  // The page draws the entire visible shell of the application,
-  // including the rounded corners and the window controls. We therefore
-  // need a window without the system-provided frame, with the portions
-  // outside the shell left transparent.
+  // We draw the application window in its entirety on the page,
+  // down to the window controls. So what we need from Electron
+  // is essentially an undecorated surface on which to draw it.
+  // We make this surface transparent so that the desktop shows
+  // through the parts of it that fall outside the rounded corners
+  // of the shell.
   //
-  // Note that we create the window hidden. Showing an empty transparent
-  // window before the page has had a chance to draw the shell looks
-  // rather odd, particularly when starting in play mode where the
-  // window may only be visible for a short time.
+  // Note that we create the window hidden and only show it once
+  // the renderer has had a chance to paint (see below). Otherwise
+  // the user would see the window come into existence before we
+  // have anything to present in it. This would be particularly
+  // noticeable in play mode where, under normal circumstances,
+  // the window doesn't stay around for very long.
   //
-  // We keep the initial dimensions consistent with those in
-  // size_window(), which is what we use to change the size of an
-  // existing window.
+  // We know the dimensions that the page expects (see window_sizes
+  // above) and want the window to retain these dimensions for as
+  // long as we are presenting the views of the corresponding
+  // machine. The only place where we change them ourselves is
+  // size_window().
   //
-  // @@ Perhaps factor these dimensions out if we end up with more
-  //    window configurations.
+  // Note that making the window non-resizable is not necessarily
+  // sufficient to prevent the window manager from maximizing it.
+  // Electron's maximizable setting has no effect on Linux, so
+  // there we rely on the window manager respecting the fact that
+  // the window is not resizable.
   //
+  const [x, y] = window_sizes[s];
   const w = new BrowserWindow ({
     show:            false,
-    width:           s === "play" ? 480 : 960,
-    height:          s === "play" ? 300 : 600,
-    minWidth:        s === "play" ? 480 : 720,
-    minHeight:       s === "play" ? 300 : 520,
-    resizable:       s === "main",
+    width:           x,
+    height:          y,
+    minWidth:        x,
+    minHeight:       y,
+    resizable:       false,
+    maximizable:     false,
+    fullscreenable:  false,
     frame:           false,
     transparent:     true,
     backgroundColor: "#00000000",
 
-    // Treat the page as an untrusted participant in the application.
-    // In particular, its being packaged together with Xi does not
-    // entitle code executing in it to the privileges of the main
-    // process.
+    // From the point of view of the main process, we should have
+    // no reason to trust the code executing on the page. The fact
+    // that we supply the page ourselves doesn't change much here:
+    // a mistake in the way we present some data on the page could
+    // result in the execution of code that we did not supply.
     //
-    // The preload runs in an isolated context and makes the small
-    // interface in preload.ts available to the page. The rest of the
-    // Electron interface stays inaccessible to it.
+    // The arrangement here is that the page gets everything it
+    // needs to interact with the rest of the application through
+    // the interface that we expose in preload.ts. The preload
+    // executes in a separate JavaScript context and the page has
+    // no direct access to the Electron facilities that we use
+    // there to implement this interface.
     //
-    // Note that the main process still has to check the messages
-    // received through this interface. The page can invoke the
-    // functions exposed by the preload with arbitrary arguments.
+    // Note that this still leaves the page free to invoke the
+    // functions we expose with whatever arguments it sees fit.
+    // So from the receiving end in the main process we have to
+    // treat a message coming through the preload in much the same
+    // way as one coming from outside the application. In particular,
+    // we cannot assume that it conforms to the TypeScript type
+    // with which we describe it on the renderer side.
     //
     webPreferences: {
       preload:          MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
@@ -1212,19 +1255,30 @@ open_window (s: window_size): BrowserWindow
       webSecurity:      true,
       webviewTag:       false,
 
-      // Being able to inspect the renderer is useful when working on
-      // Xi. There is no intended use for the developer tools in a
-      // packaged application.
+      // We normally need access to the developer tools when working
+      // on the renderer. Once the application has been packaged,
+      // there is little reason for the user to be able to open them.
+      //
+      // Note that this is independent of the restrictions above.
+      // We have to assume that arbitrary code can execute on the
+      // page regardless of whether the developer tools are available.
       //
       devTools:         !app.isPackaged,
     },
   });
 
-  // Let Electron tell us when the renderer has drawn something that
-  // can be presented. The page itself will ask for the current
-  // presentation once it is ready to receive it.
+  // There are two rather independent things going on during the
+  // startup of the renderer. Electron needs to get to the point
+  // where it has something to show in the window, and the code
+  // on the page needs to get to the point where it is ready to
+  // receive a presentation from the main process.
   //
-  // Note that these are two separate notions of readiness.
+  // We are only concerned with the former here. The page arranges
+  // for the latter itself by requesting the current presentation
+  // once it has set up everything necessary to receive it.
+  //
+  // In particular, we should not take ready-to-show to mean that
+  // the page has received the initial presentation of the machine.
   //
   w.once ("ready-to-show", () => {w.show ();});
 

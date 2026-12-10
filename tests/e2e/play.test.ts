@@ -44,6 +44,10 @@ test (handover, async () =>
     expect (await xi.evaluate ((e) =>
       e.BrowserWindow.getAllWindows ().map ((w) => w.getSize ())))
       .toEqual ([[960, 600]]);
+    expect (await xi.evaluate ((e) =>
+      e.BrowserWindow.getAllWindows ().map ((w) =>
+        [w.isResizable (), w.isFullScreenable ()])))
+      .toEqual ([[false, false]]);
 
     const closed = xi.waitForEvent ("close");
 
