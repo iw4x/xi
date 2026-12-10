@@ -15,6 +15,11 @@ import {
   usePresentation,
 } from "./bridge";
 
+import {
+  Stage,
+  motion_of_system,
+} from "./stage";
+
 import "./style.css";
 
 import type {
@@ -23,9 +28,9 @@ import type {
 
 const ps = new presentations (window.xi);
 
-// The page of the latest presentation, keyed by its generation, so a new
-// step starts its form afresh while progress within a step keeps it.
-// Before the first presentation there is nothing to show.
+// The page of the latest presentation on the stage, keyed by its
+// generation, so a new step starts its form afresh while progress within
+// a step keeps it. Before the first presentation there is nothing to show.
 //
 function
 Root (): ReactNode
@@ -35,7 +40,11 @@ Root (): ReactNode
   if (p === null)
     return null;
 
-  return <App key={p.generation} v={p.view} send={ps.sender (p)} />;
+  return (
+    <Stage p={p} m={motion_of_system ()}>
+      {(q) => <App key={q.generation} v={q.view} send={ps.sender (q)} />}
+    </Stage>
+  );
 }
 
 const e = document.getElementById ("xi");

@@ -432,7 +432,7 @@ export const xi: policy = {
       tsconfig:     "tsconfig.renderer.json",
       imports:      ["renderer", "shared"],
       type_imports: [],
-      packages:     ["react", "react-dom"],
+      packages:     ["gsap", "react", "react-dom"],
       builtins:     false,
       dynamic:      true,
     },
