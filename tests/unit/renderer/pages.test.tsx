@@ -13,6 +13,7 @@ import {
   describe,
   expect,
   test,
+  vi,
 } from "vitest";
 
 import {
@@ -58,12 +59,19 @@ interface rendered
   //
   find (selector: string): HTMLElement;
 
+  // Return the n-th element the selector finds, throwing if there is none.
+  //
+  nth (selector: string, n: number): HTMLElement;
+
   // Return the button with the label (its text, else its aria-label).
   //
   button (label: string): HTMLButtonElement;
 
   click (e: HTMLElement): void;
+  key (e: HTMLElement, key: string): void;
+  paste (e: HTMLElement, text: string): void;
   type (label: string, text: string): void;
+  update (v: view): void;
   text (): string;
 }
 
@@ -87,10 +95,15 @@ render (v: view): rendered
   const r = createRoot (host);
   root = r;
 
-  act (() =>
+  const show = (w: view): void =>
   {
-    r.render (<App v={v} send={(i) => {sent.push (i);}} />);
-  });
+    act (() =>
+    {
+      r.render (<App v={w} send={(i) => {sent.push (i);}} />);
+    });
+  };
+
+  show (v);
 
   const find = (s: string): HTMLElement =>
   {
@@ -100,6 +113,36 @@ render (v: view): rendered
       throw new Error (`nothing matches ${s}`);
 
     return e;
+  };
+
+  const nth = (s: string, n: number): HTMLElement =>
+  {
+    const e = host.querySelectorAll<HTMLElement> (s)[n];
+
+    if (e === undefined)
+      throw new Error (`no ${String (n)}th ${s}`);
+
+    return e;
+  };
+
+  // Return the input of the label: the one inside it, the one it is for,
+  // and else the input with the label as its aria-label.
+  //
+  const input = (label: string): HTMLInputElement =>
+  {
+    const l = [...host.querySelectorAll ("label")].find (
+      (x) => x.textContent.trim ().startsWith (label));
+
+    const i = l === undefined
+      ? host.querySelector<HTMLInputElement> (`[aria-label="${label}"]`)
+      : l.htmlFor === ""
+        ? l.querySelector ("input")
+        : host.querySelector<HTMLInputElement> (`#${l.htmlFor}`);
+
+    if (i === null)
+      throw new Error (`no field ${label}`);
+
+    return i;
   };
 
   const button = (label: string): HTMLButtonElement =>
@@ -117,21 +160,37 @@ render (v: view): rendered
   return {
     sent,
     find,
+    nth,
     button,
 
     click: (e): void => {act (() => {e.click ();});},
+
+    key: (e, key): void =>
+    {
+      act (() =>
+      {
+        e.dispatchEvent (new KeyboardEvent ("keydown", {key, bubbles: true}));
+      });
+    },
+
+    // Paste the text, the way the clipboard's event reaches React.
+    //
+    paste: (e, text): void =>
+    {
+      const ev = new Event ("paste", {bubbles: true, cancelable: true});
+
+      Reflect.set (ev, "clipboardData", {getData: (): string => text});
+      act (() => {e.dispatchEvent (ev);});
+    },
+
+    update: show,
 
     // Type into the field whose label starts with the text, the way the
     // user's typing reaches React (the input's value, then its event).
     //
     type: (label, text): void =>
     {
-      const l = [...host.querySelectorAll ("label")].find (
-        (x) => x.textContent.trim ().startsWith (label));
-      const i = l?.querySelector ("input");
-
-      if (i === undefined || i === null)
-        throw new Error (`no field ${label}`);
+      const i = input (label);
 
       act (() =>
       {
@@ -285,26 +344,74 @@ describe ("signing in", () =>
     r.click (r.button ("Back"));
     expect (r.sent).toEqual ([{kind: "go_back"}]);
   });
+
+  test ("shows the password, and hides it again", () =>
+  {
+    const r = render (samples.sign_in);
+    const p = r.find ("#xi-password");
+
+    expect (p.getAttribute ("type")).toBe ("password");
+
+    r.click (r.button ("Show password"));
+    expect (p.getAttribute ("type")).toBe ("text");
+
+    r.click (r.button ("Hide password"));
+    expect (p.getAttribute ("type")).toBe ("password");
+  });
 });
 
-test ("a Steam Guard code is sent, and a wrong one said", () =>
+describe ("Steam Guard", () =>
 {
-  const r = render ({kind: "steam_guard", method: "device", wrong_code: true});
+  test ("a code is sent once all five are in, and a wrong one said", () =>
+  {
+    const r = render ({kind:       "steam_guard",
+                       method:     "device",
+                       wrong_code: true});
 
-  expect (r.text ()).toContain ("Steam Mobile app");
-  expect (r.text ()).toContain ("That code didn't work");
+    expect (r.text ()).toContain ("Steam Mobile App");
+    expect (r.text ()).toContain ("That code didn't work");
 
-  r.type ("Code", " ABCDE ");
-  r.click (r.button ("Next"));
+    for (const [n, c] of ["a", "b", "c", "d"].entries ())
+      r.type (`Character ${String (n + 1)}`, c);
 
-  expect (r.sent).toEqual ([{kind: "submit_code", code: "ABCDE"}]);
+    expect (r.button ("Next").disabled).toBe (true);
+
+    r.type ("Character 5", "e");
+    r.click (r.button ("Next"));
+
+    expect (r.sent).toEqual ([{kind: "submit_code", code: "ABCDE"}]);
+  });
+
+  test ("a pasted code fills the boxes", () =>
+  {
+    const r = render (samples.steam_guard);
+
+    r.paste (r.nth ("input", 0), " k7-r2x ");
+    r.click (r.button ("Next"));
+
+    expect (r.sent).toEqual ([{kind: "submit_code", code: "K7R2X"}]);
+  });
+
+  test ("Backspace in an empty box clears the one before", () =>
+  {
+    const r = render (samples.steam_guard);
+
+    r.paste (r.nth ("input", 0), "K7R2X");
+    r.key (r.nth ("input", 4), "Backspace");
+    r.key (r.nth ("input", 4), "Backspace");
+
+    expect (r.button ("Next").disabled).toBe (true);
+    expect (r.nth ("input", 3)).toHaveProperty ("value", "");
+  });
 });
 
-test ("a channel is chosen", () =>
+test ("a channel is chosen, Stable recommended", () =>
 {
   const r = render (samples.channel);
 
-  r.click (r.find ("[role=radio]:nth-child(2)"));
+  expect (r.text ()).toContain ("Recommended");
+
+  r.click (r.nth ("input[type=radio]", 1));
   r.click (r.button ("Next"));
 
   expect (r.sent).toEqual ([{kind: "choose_channel", channel: "nightly"}]);
@@ -325,10 +432,10 @@ test ("only a drive with enough space can be chosen", () =>
   });
 
   expect (r.text ()).toContain ("/mnt/small");
-  expect (r.text ()).toContain ("not enough space");
+  expect (r.text ()).toContain ("Not enough space");
   expect (r.button ("Next").disabled).toBe (true);
 
-  r.click (r.find ("[role=radio]:last-child"));
+  r.click (r.nth ("input[type=radio]", 1));
   r.click (r.button ("Next"));
 
   expect (r.sent).toEqual ([{kind: "choose_location", drive: big}]);
@@ -386,7 +493,7 @@ test ("no space says the shortfall, and offers both ways", () =>
 {
   const r = render (samples.no_space);
 
-  expect (r.text ()).toContain ("Free 3.0 GB more");
+  expect (r.text ()).toContain ("about 3.0 GB more");
 
   r.click (r.button ("Choose another location"));
   r.click (r.button ("Try again"));
@@ -416,38 +523,121 @@ test ("failures offer their way forward", () =>
      {kind: "install_xi"}]);
 });
 
+test ("what Xi didn't expect shows its code and the way to help", () =>
+{
+  const r = render (samples.failed);
+
+  expect (r.text ()).toContain ("Error code XI-3002");
+  expect (r.find ("a").getAttribute ("href")).toBe ("https://forum.iw4x.io/");
+});
+
+test ("a network failure says nothing is lost, without a code", () =>
+{
+  const r = render ({kind:    "failed",
+                     failure: {code: "XI-1001", class: "network"}});
+
+  expect (r.text ()).toContain ("No internet connection");
+  expect (r.text ()).toContain ("Nothing is lost");
+  expect (r.text ()).not.toContain ("XI-1001");
+});
+
 describe ("ready", () =>
 {
+  test ("says where to start IW4x, and what is installed", () =>
+  {
+    const r = render (samples.ready);
+
+    expect (r.text ()).toContain ("the shortcut on your desktop");
+    expect (r.text ()).toContain ("Stable · r5510");
+    expect (r.text ()).not.toContain ("Missing");
+  });
+
+  test ("Done closes Xi", () =>
+  {
+    const r = render (samples.ready);
+
+    r.click (r.button ("Done"));
+    expect (r.sent).toEqual ([{kind: "request_close"}]);
+  });
+
   test ("switches channels once another is chosen", () =>
   {
     const r = render (samples.ready);
 
-    expect (r.button ("Switch to Stable").disabled).toBe (true);
+    r.click (r.find ("[aria-haspopup=dialog]"));
+    expect (r.button ("Switch").disabled).toBe (true);
 
-    r.click (r.button ("Nightly"));
+    r.click (r.nth ("input[type=radio]", 1));
     r.click (r.button ("Switch to Nightly"));
 
     expect (r.sent).toEqual ([{kind: "switch_channel", channel: "nightly"}]);
   });
 
-  test ("holds a release other than the installed one", () =>
+  test ("warns before an older channel", () =>
+  {
+    const r = render ({...samples.ready, channel: "devel"});
+
+    r.click (r.find ("[aria-haspopup=dialog]"));
+    r.click (r.nth ("input[type=radio]", 0));
+
+    expect (r.text ()).toContain ("Stable is usually behind Devel");
+  });
+
+  test ("goes back to an earlier version of the channel", () =>
   {
     const r = render (samples.ready);
 
-    expect (r.text ()).toContain ("Installed");
+    r.click (r.find ("[aria-haspopup=dialog]"));
 
-    r.click (r.button ("Install"));
+    const select = r.find ("select");
+
+    act (() =>
+    {
+      Reflect.set (HTMLSelectElement.prototype, "value",
+                   String (make_release_id (1)), select);
+      select.dispatchEvent (new Event ("change", {bubbles: true}));
+    });
+
+    expect (r.text ()).toContain ("IW4x stays at r5509");
+
+    r.click (r.button ("Go back to r5509"));
     expect (r.sent).toEqual (
       [{kind: "hold_release", release: make_release_id (1)}]);
+  });
+
+  test ("while held, follows the channel again", () =>
+  {
+    const r = render ({...samples.ready,
+                       installed: make_release_id (1),
+                       version:   "r5509",
+                       held:      {id:           make_release_id (1),
+                                   version:      "r5509",
+                                   published_ms: 0}});
+
+    expect (r.text ()).toContain ("held at r5509");
+
+    r.click (r.find ("[aria-haspopup=dialog]"));
+
+    const select = r.find ("select");
+
+    act (() =>
+    {
+      Reflect.set (HTMLSelectElement.prototype, "value", "latest", select);
+      select.dispatchEvent (new Event ("change", {bubbles: true}));
+    });
+
+    r.click (r.button ("Follow Stable"));
+    expect (r.sent).toEqual ([{kind: "switch_channel", channel: "stable"}]);
   });
 
   test ("applies changed shortcuts", () =>
   {
     const r = render (samples.ready);
 
+    r.click (r.nth ("[aria-haspopup=dialog]", 1));
     expect (r.button ("Apply").disabled).toBe (true);
 
-    r.click (r.find ("input[type=checkbox]"));
+    r.click (r.button ("Desktop"));
     r.click (r.button ("Apply"));
 
     expect (r.sent).toEqual ([{kind:    "change_shortcuts",
@@ -456,18 +646,44 @@ describe ("ready", () =>
                                steam:   false}]);
   });
 
+  test ("puts missing shortcuts back", () =>
+  {
+    const r = render ({...samples.ready, missing_shortcuts: "some"});
+
+    expect (r.text ()).toContain ("Missing");
+
+    r.click (r.nth ("[aria-haspopup=dialog]", 1));
+    r.click (r.button ("Apply"));
+
+    expect (r.sent).toEqual ([{kind:    "change_shortcuts",
+                               desktop: true,
+                               menu:    true,
+                               steam:   false}]);
+  });
+
   test ("removes after asking, with the settings when chosen", () =>
   {
     const r = render (samples.ready);
 
-    r.click (r.button ("Remove IW4x…"));
+    r.click (r.button ("Remove Xi from this computer"));
 
     expect (r.text ()).toContain ("/games/iw4x");
 
-    r.click (r.find ("section:last-child input[type=checkbox]"));
-    r.click (r.button ("Remove"));
+    r.click (r.find ("input[type=checkbox]"));
+    r.click (r.button ("Remove Xi"));
 
     expect (r.sent).toEqual ([{kind: "remove_xi", settings: true}]);
+  });
+
+  test ("a cancelled dialog sends nothing", () =>
+  {
+    const r = render (samples.ready);
+
+    r.click (r.button ("Remove Xi from this computer"));
+    r.click (r.button ("Cancel"));
+
+    expect (r.sent).toEqual ([]);
+    expect (r.text ()).not.toContain ("Remove Xi?");
   });
 
   test ("while updating, the settings wait", () =>
@@ -477,9 +693,36 @@ describe ("ready", () =>
                        ...fields});
 
     expect (r.text ()).toContain ("Updating IW4x");
-    expect (r.button ("Remove IW4x…").disabled).toBe (true);
-    expect (r.button ("Install").disabled).toBe (true);
+    expect (r.text ()).toContain ("50%");
+    expect (r.text ()).not.toContain ("Remove Xi from this computer");
+    expect (() => r.find ("[aria-haspopup=dialog]")).toThrow ();
   });
+});
+
+test ("the download estimates the time left once it has seen enough", () =>
+{
+  vi.useFakeTimers ({now: 0});
+
+  try
+  {
+    const v = {kind:  "downloading",
+               phase: "depots",
+               done:  0,
+               total: 600 * gb} as const;
+
+    const r = render (v);
+
+    expect (r.text ()).toContain ("Downloading Modern Warfare 2");
+
+    vi.setSystemTime (10_000);
+    r.update ({...v, done: 10 * gb});
+
+    expect (r.text ()).toContain ("About 10 minutes left");
+  }
+  finally
+  {
+    vi.useRealTimers ();
+  }
 });
 
 describe ("play mode", () =>

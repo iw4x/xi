@@ -161,6 +161,11 @@ const renderer: Configuration = {
   module:  {rules: [
     typescript ("tsconfig.renderer.json"),
     {test: /\.css$/, use: [MiniCssExtractPlugin.loader, "css-loader"]},
+
+    // The bundled font, which the stylesheet refers to, is a file of the
+    // page's own.
+    //
+    {test: /\.woff2$/, type: "asset/resource"},
   ]},
   plugins: [new MiniCssExtractPlugin ({filename: "[name]/index.css"})],
   resolve: {extensions: [".ts", ".tsx", "..."]},
@@ -183,6 +188,7 @@ const csp = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
+  "font-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join ("; ");

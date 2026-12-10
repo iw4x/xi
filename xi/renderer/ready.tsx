@@ -3,13 +3,26 @@ import {
 } from "react";
 
 import {
-  Places,
+  SmallIcon,
+} from "./icons";
+
+import {
+  Cards,
+  Switches,
+  channel_cards,
+  channel_of,
+  place_names,
 } from "./onboarding";
 
 import {
+  Bar,
+  Busy,
+  Head,
+  Note,
   Page,
-  Progress,
-  failure_text,
+  format_left,
+  menu_name,
+  useEstimate,
 } from "./parts";
 
 import type {
@@ -30,252 +43,390 @@ import type {
 
 import type {
   ready_fields,
+  release,
 } from "../shared/view";
 
-// The installed game: what is installed, and the settings the user can
-// change from here (the channel, the release to hold, the shortcuts) and
-// the removal. While something runs, the page shows it and the settings
-// wait.
+// The installed game: what is installed, where to start it from, and the
+// dialogs that change the updates and the shortcuts, and remove Xi. While
+// something runs, the page shows it and nothing else can start.
 //
 
 type ready_view = view_of<"ready" | "updating" | "changing_shortcuts" |
                           "removing">;
 
+type dialog = "updates" | "shortcuts" | "remove" | null;
+
 const channel_names: Readonly<Record<channel, string>> = {
   stable:  "Stable",
   nightly: "Nightly",
-  devel:   "Development",
+  devel:   "Devel",
 };
 
-const all_channels: readonly channel[] = ["stable", "nightly", "devel"];
+// The channels from the oldest releases to the newest.
+//
+const channel_order: readonly channel[] = ["stable", "nightly", "devel"];
 
-// Return the date the way the user's locale writes it.
+// Return the date the way the user's locale writes it, day and month.
 //
 function
 format_date (ms: number): string
 {
-  return new Date (ms).toLocaleDateString (undefined, {dateStyle: "medium"});
+  return new Date (ms).toLocaleDateString (undefined,
+                                           {day: "numeric", month: "short"});
 }
 
+// Return where to start IW4x from: the first of the places the user chose.
+//
 function
-Activity ({v}: {readonly v: ready_view}): ReactNode
+start_text (v: ready_fields): string
 {
-  switch (v.kind)
-  {
-    case "ready":
-      return null;
-    case "updating":
-      return (
-        <>
-          <p className="lead">Updating IW4x</p>
-          <Progress p={v.progress} />
-        </>
-      );
-    case "changing_shortcuts":
-      return <p className="lead">Changing your shortcuts…</p>;
-    case "removing":
-      return <p className="lead">Removing IW4x…</p>;
-  }
+  if (v.shortcuts.desktop)
+    return "Start IW4x from the shortcut on your desktop.";
+
+  if (v.shortcuts.menu)
+    return `Start IW4x from your ${menu_name ()}.`;
+
+  if (v.shortcuts.steam && v.steam_installed)
+    return "Start IW4x from your Steam library.";
+
+  return "Start IW4x from Xi.";
 }
 
+// A modal dialog over the page, with its title and line, and Cancel and
+// the action at the end.
+//
 function
-Updates ({v, send, busy}: {readonly v:    ready_fields;
-                           readonly send: send;
-                           readonly busy: boolean}): ReactNode
+Dialog ({title,
+         lead,
+         alert,
+         children,
+         action,
+         on_cancel}: {readonly title:     string;
+                      readonly lead:      string;
+                      readonly alert?:    boolean;
+                      readonly children:  ReactNode;
+                      readonly action:    {readonly label:    string;
+                                           readonly danger?:  boolean;
+                                           readonly disabled: boolean;
+                                           readonly run:      () => void};
+                      readonly on_cancel: () => void}): ReactNode
 {
-  const [selected, set_selected] = useState (v.channel);
-
   return (
-    <section>
-      <h2>Updates</h2>
-      <div className="list" role="radiogroup" aria-label="Updates">
-        {all_channels.map ((c) =>
-          <button key={c}
-            type="button"
-            className="row"
-            role="radio"
-            aria-checked={c === selected}
-            disabled={busy}
-            onClick={() => {set_selected (c);}}>
-            <span className="mark" />
-            <span className="grow">
-              <span className="title">{channel_names[c]}</span>
-            </span>
-          </button>)}
-      </div>
-      <div className="actions">
-        <button type="button"
-          className="pill"
-          disabled={busy || selected === v.channel}
-          onClick={() =>
-          {
-            send ({kind: "switch_channel", channel: selected});
-          }}>
-          Switch to {channel_names[selected]}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function
-Versions ({v, send, busy}: {readonly v:    ready_fields;
-                            readonly send: send;
-                            readonly busy: boolean}): ReactNode
-{
-  const h = v.history;
-
-  return (
-    <section>
-      <h2>Version</h2>
-      {h.kind === "loading" && <p className="lead">Loading releases…</p>}
-      {h.kind === "failed" &&
-        <p className="lead">{failure_text (h.failure)}</p>}
-      {h.kind === "loaded" &&
-        <div className="list">
-          {h.releases.map ((r) =>
-            <div key={r.id} className="row">
-              <span className="grow">
-                <span className="title">{r.version}</span>
-                <span className="subtitle">{format_date (r.published_ms)}</span>
-              </span>
-              {r.id === v.installed
-                ? <span className="subtitle">Installed</span>
-                : <button type="button"
-                  className="pill"
-                  disabled={busy}
-                  onClick={() =>
-                  {
-                    send ({kind: "hold_release", release: r.id});
-                  }}>
-                  Install
-                </button>}
-            </div>)}
-        </div>}
-    </section>
-  );
-}
-
-function
-ShortcutSettings ({v, send, busy}: {readonly v:    ready_fields;
-                                    readonly send: send;
-                                    readonly busy: boolean}): ReactNode
-{
-  const [choice, set_choice] = useState (v.shortcuts);
-  const changed = choice.desktop !== v.shortcuts.desktop ||
-                  choice.menu !== v.shortcuts.menu ||
-                  choice.steam !== v.shortcuts.steam;
-
-  return (
-    <section>
-      <h2>Shortcuts</h2>
-      {v.missing_shortcuts === "some" &&
-        <p className="note warning">
-          Some of your shortcuts are missing. Apply puts them back.
-        </p>}
-      <Places choice={choice}
-        set_choice={set_choice}
-        steam_installed={v.steam_installed}
-        disabled={busy} />
-      <div className="actions">
-        <button type="button"
-          className="pill"
-          disabled={busy ||
-                          (!changed && v.missing_shortcuts !== "some")}
-          onClick={() =>
-          {
-            send ({kind:    "change_shortcuts",
-                   desktop: choice.desktop,
-                   menu:    choice.menu,
-                   steam:   choice.steam && v.steam_installed});
-          }}>
-          Apply
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function
-Removal ({v, send, busy}: {readonly v:    ready_fields;
-                           readonly send: send;
-                           readonly busy: boolean}): ReactNode
-{
-  const [asking, set_asking]     = useState (false);
-  const [settings, set_settings] = useState (false);
-
-  if (!asking)
-    return (
-      <section>
-        <h2>Remove</h2>
-        <div className="actions">
+    <div className="scrim">
+      <div className="dialog"
+        role={alert === true ? "alertdialog" : "dialog"}
+        aria-modal="true"
+        aria-label={title}>
+        <h2>{title}</h2>
+        <p className="lead">{lead}</p>
+        {children}
+        <div className="dialog-actions">
+          <button type="button" className="pill" onClick={on_cancel}>
+            Cancel
+          </button>
           <button type="button"
-            className="pill danger"
-            disabled={busy}
-            onClick={() => {set_asking (true);}}>
-            Remove IW4x…
+            className={action.danger === true ? "pill danger" : "pill primary"}
+            disabled={action.disabled}
+            onClick={action.run}>
+            {action.label}
           </button>
         </div>
-      </section>
-    );
+      </div>
+    </div>
+  );
+}
+
+// What the Updates dialog would do with the choice, and what its button
+// says.
+//
+type change =
+  | {readonly kind: "none"}
+  | {readonly kind: "switch"; readonly channel: channel; readonly label: string}
+  | {readonly kind: "hold"; readonly release: release; readonly label: string};
+
+function
+change_of (v: ready_fields,
+           picked: channel,
+           version: release | "latest"): change
+{
+  if (picked !== v.channel)
+    return {kind:    "switch",
+            channel: picked,
+            label:   `Switch to ${channel_names[picked]}`};
+
+  if (version === "latest")
+    return v.held === null
+      ? {kind: "none"}
+      : {kind:    "switch",
+         channel: picked,
+         label:   `Follow ${channel_names[picked]}`};
+
+  return version.id === v.installed
+    ? {kind: "none"}
+    : {kind: "hold", release: version, label: `Go back to ${version.version}`};
+}
+
+function
+UpdatesDialog ({v,
+                send,
+                on_close}: {readonly v:        ready_fields;
+                            readonly send:     send;
+                            readonly on_close: () => void}): ReactNode
+{
+  const [picked, set_picked] = useState<channel> (v.channel);
+  const [version, set_version] = useState<release | "latest"> (
+    v.held ?? "latest");
+
+  // The installed channel's releases after its latest; another channel
+  // only has its latest, since the view doesn't carry its history.
+  //
+  const h       = v.history;
+  const own     = picked === v.channel;
+  const latest  = own && h.kind === "loaded" ? h.releases[0] ?? null : null;
+  const earlier = own && h.kind === "loaded" ? h.releases.slice (1) : [];
+
+  const older = channel_order.indexOf (picked) <
+                channel_order.indexOf (v.channel);
+
+  const c = change_of (v, picked, version);
+
+  const cards = channel_cards.map ((k) => ({
+    ...k,
+    badge: k.id === v.channel ? "Installed" : null,
+  }));
 
   return (
-    <section>
-      <h2>Remove IW4x?</h2>
-      <p className="lead">
-        This deletes the whole folder below, with Modern Warfare 2, IW4x and
-        anything else in it, and the shortcuts Xi made.
-      </p>
-      <p className="path">{v.root}</p>
-      <div className="list">
-        <label className="row">
-          <span className="grow">
-            <span className="title">Also remove Xi's settings</span>
-            <span className="subtitle">Including the saved Steam sign-in.</span>
+    <Dialog title="Updates"
+      lead={"Switching only downloads the files that differ. You can " +
+            "switch back at any time."}
+      action={{label:    c.kind === "none" ? "Switch" : c.label,
+               disabled: c.kind === "none",
+               run:      () =>
+               {
+                 if (c.kind === "switch")
+                   send ({kind: "switch_channel", channel: c.channel});
+                 else if (c.kind === "hold")
+                   send ({kind: "hold_release", release: c.release.id});
+
+                 on_close ();
+               }}}
+      on_cancel={on_close}>
+      <Cards label="Release channel"
+        cards={cards}
+        selected={picked}
+        on_pick={(id) =>
+        {
+          set_picked (channel_of (id));
+          set_version ("latest");
+        }} />
+      <label className="version">
+        <span>Version</span>
+        <select value={version === "latest" ? "latest" : version.id}
+          disabled={!own}
+          onChange={(e) =>
+          {
+            const r = earlier.find ((x) => x.id === e.target.value);
+            set_version (r ?? "latest");
+          }}>
+          <option value="latest">
+            {latest === null ? "Latest" : `Latest · ${latest.version}`}
+          </option>
+          {earlier.map ((r) =>
+            <option key={r.id} value={r.id}>
+              {r.version} · {format_date (r.published_ms)}
+            </option>)}
+        </select>
+      </label>
+      <div aria-live="polite">
+        {version !== "latest" &&
+          <Note kind="warning">
+            IW4x stays at {version.version} until you pick Latest again.
+            Settings that newer versions saved might not carry over.
+          </Note>}
+        {version === "latest" && older &&
+          <Note kind="warning">
+            {channel_names[picked]} is usually behind {
+              channel_names[v.channel]}, so this most likely installs an
+            older IW4x. Settings that the newer version saved might not
+            carry over.
+          </Note>}
+      </div>
+    </Dialog>
+  );
+}
+
+function
+ShortcutsDialog ({v,
+                  send,
+                  on_close}: {readonly v:        ready_fields;
+                              readonly send:     send;
+                              readonly on_close: () => void}): ReactNode
+{
+  const [choice, set_choice] = useState (v.shortcuts);
+  const missing = v.missing_shortcuts === "some";
+  const changed = choice.desktop !== v.shortcuts.desktop ||
+                  choice.menu    !== v.shortcuts.menu    ||
+                  choice.steam   !== v.shortcuts.steam;
+
+  return (
+    <Dialog title="Shortcuts"
+      lead={"Choose where you want to start IW4x. Apply also puts back the " +
+            "ones that went missing."}
+      action={{label:    "Apply",
+               disabled: !changed && !missing,
+               run:      () =>
+               {
+                 send ({kind:    "change_shortcuts",
+                        desktop: choice.desktop,
+                        menu:    choice.menu,
+                        steam:   choice.steam && v.steam_installed});
+                 on_close ();
+               }}}
+      on_cancel={on_close}>
+      {missing &&
+        <Note kind="warning">Some of your shortcuts are missing.</Note>}
+      <Switches choice={choice}
+        set_choice={set_choice}
+        steam_installed={v.steam_installed} />
+    </Dialog>
+  );
+}
+
+function
+RemoveDialog ({v,
+               send,
+               on_close}: {readonly v:        ready_fields;
+                           readonly send:     send;
+                           readonly on_close: () => void}): ReactNode
+{
+  const [settings, set_settings] = useState (false);
+
+  return (
+    <Dialog title="Remove Xi?"
+      lead={"Xi, Modern Warfare 2 and IW4x go away, with everything else in " +
+            "the folder below."}
+      alert
+      action={{label:    "Remove Xi",
+               danger:   true,
+               disabled: false,
+               run:      () =>
+               {
+                 send ({kind: "remove_xi", settings});
+                 on_close ();
+               }}}
+      on_cancel={on_close}>
+      <p className="path selectable">{v.root}</p>
+      <Note kind="warning">
+        Your IW4x shortcuts go too, since they start IW4x through Xi.
+      </Note>
+      <label className="check">
+        <input type="checkbox"
+          checked={settings}
+          onChange={(e) => {set_settings (e.target.checked);}} />
+        <span className="text">
+          <span className="name">Also remove Xi's settings</span>
+          <span className="sub">
+            Your updates channel and your Steam sign-in.
           </span>
-          <input type="checkbox"
-            checked={settings}
-            onChange={(e) => {set_settings (e.target.checked);}} />
-        </label>
-      </div>
-      <div className="actions">
-        <button type="button"
-          className="pill"
-          onClick={() => {set_asking (false);}}>
-          Cancel
-        </button>
-        <button type="button"
-          className="pill danger"
-          disabled={busy}
-          onClick={() => {send ({kind: "remove_xi", settings});}}>
-          Remove
-        </button>
-      </div>
-    </section>
+        </span>
+      </label>
+    </Dialog>
+  );
+}
+
+// A row of the card on the ready page, which opens a dialog.
+//
+function
+Row ({icon,
+      name,
+      value,
+      missing,
+      disabled,
+      on_open}: {readonly icon:     "row_updates" | "row_shortcuts";
+                 readonly name:     string;
+                 readonly value:    string;
+                 readonly missing?: boolean;
+                 readonly disabled: boolean;
+                 readonly on_open:  () => void}): ReactNode
+{
+  return (
+    <button type="button"
+      className="row"
+      aria-haspopup="dialog"
+      disabled={disabled}
+      onClick={on_open}>
+      <SmallIcon icon={icon} />
+      <span className="name">{name}</span>
+      {missing === true && <span className="badge amber">Missing</span>}
+      <span className="value">{value}</span>
+      <SmallIcon icon="chevron" />
+    </button>
   );
 }
 
 export function
 Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
 {
-  const busy = v.kind !== "ready";
+  const [open, set_open] = useState<dialog> (null);
+  const left = useEstimate (v.kind === "updating" ? v.progress : null,
+                            Date.now);
+
+  if (v.kind === "changing_shortcuts")
+    return <Busy send={send} title="Changing your shortcuts" />;
+
+  if (v.kind === "removing")
+    return <Busy send={send}
+      title="Removing Xi"
+      lead={"Taking IW4x out of your Steam library can close Steam for a " +
+            "moment."} />;
+
+  const updating = v.kind === "updating";
+  const version  = v.held === null ? v.version : `held at ${v.held.version}`;
+  const places   = place_names (v.shortcuts);
+  const close    = (): void => {set_open (null);};
 
   return (
-    <Page send={send} width="wide">
-      <h1>IW4x is ready</h1>
-      <p className="lead">
-        {v.held === null
-          ? `Version ${v.version} on ${channel_names[v.channel]}.`
-          : `Held at version ${v.held.version} on ${
-            channel_names[v.channel]}.`}
-      </p>
-      <Activity v={v} />
-      <div className="sections">
-        <Updates v={v} send={send} busy={busy} />
-        <Versions v={v} send={send} busy={busy} />
-        <ShortcutSettings v={v} send={send} busy={busy} />
-        <Removal v={v} send={send} busy={busy} />
+    <Page send={send}>
+      <Head icon="wordmark"
+        title={updating ? "Updating IW4x" : "IW4x is ready"}
+        lead={updating
+          ? left === null ? "Getting the new version." : format_left (left)
+          : start_text (v)} />
+      {updating
+        ? <Bar p={v.progress} label="Updating IW4x" />
+        : <div className="rows">
+          <Row icon="row_updates"
+            name="Updates"
+            value={`${channel_names[v.channel]} · ${version}`}
+            disabled={false}
+            on_open={() => {set_open ("updates");}} />
+          <Row icon="row_shortcuts"
+            name="Shortcuts"
+            value={places.length === 0 ? "None" : places.join (", ")}
+            missing={v.missing_shortcuts === "some"}
+            disabled={false}
+            on_open={() => {set_open ("shortcuts");}} />
+        </div>}
+      <div className="actions">
+        <button type="button"
+          className="pill primary"
+          onClick={() => {send ({kind: "request_close"});}}>
+          Done
+        </button>
       </div>
+      {!updating &&
+        <button type="button"
+          className="quiet"
+          aria-haspopup="dialog"
+          onClick={() => {set_open ("remove");}}>
+          Remove Xi from this computer
+        </button>}
+      {open === "updates" && !updating &&
+        <UpdatesDialog v={v} send={send} on_close={close} />}
+      {open === "shortcuts" && !updating &&
+        <ShortcutsDialog v={v} send={send} on_close={close} />}
+      {open === "remove" && !updating &&
+        <RemoveDialog v={v} send={send} on_close={close} />}
     </Page>
   );
 }

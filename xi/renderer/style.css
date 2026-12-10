@@ -1,45 +1,93 @@
-/* Xi's pages, after the Xi boards of the onboarding canvas: a centred
-   column on a plain ground, pill buttons, round back and next buttons at
-   the sides. The palette is the boards' own, dark and light. */
+/* Xi's pages, after the Xi boards of the onboarding canvas: the sizes,
+   spacing and colours are the boards', dark and light. */
+
+/* Inter, the boards' font, bundled, since the page can't load it from the
+   web and the system's fallbacks are wider than the layouts allow. Its
+   Latin subset is all the pages' English needs. */
+
+@font-face
+{
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+       format("woff2-variations");
+}
 
 :root
 {
   color-scheme: dark light;
 
-  --ground:     #121312;
-  --text:       #f2f2f0;
-  --muted:      #a6aba5;
-  --faint:      #8a8f89;
-  --surface:    #1b1c1b;
-  --raised:     #2a2c2a;
-  --border:     #2a2c2a;
-  --accent:     #8fd629;
-  --accent-hi:  #b5ec66;
-  --on-accent:  #0b0c0b;
-  --accent-text: #8fd629;
-  --warning:    #e8b34a;
-  --error-text: #f2b8b5;
+  --ground:       #121312;
+  --text:         #f2f2f0;
+  --muted:        #a6aba5;
+  --faint:        #8a8f89;
+  --dim:          #6f746e;
+  --surface:      #1b1c1b;
+  --raised:       #2a2c2a;
+  --border:       #2a2c2a;
+  --input:        #1b1c1b;
+  --input-border: #2a2c2a;
+  --card:         #1b1c1b;
+  --inner:        #121312;
+  --line:         rgb(242 242 240 / 0.10);
+  --card-shadow:  0 0 0 1px rgb(242 242 240 / 0.06),
+                  0 1px 3px 1px rgb(0 0 6 / 0.20);
+  --accent:       #8fd629;
+  --select:       #8fd629;
+  --on-accent:    #0b0c0b;
+  --off-arrow:    #5d625c;
+  --toggle-off:   rgb(242 242 240 / 0.22);
+  --badge:        #a6aba5;
+  --badge-ground: #2a2c2a;
+  --amber:        #e8b34a;
+  --amber-ground: rgb(232 179 74 / 0.14);
+  --error-text:   #f2b8b5;
   --error-ground: #2a1717;
   --error-border: #4a2626;
+  --danger:       #ff7b63;
+  --on-danger:    #0b0c0b;
+  --scrim:        rgb(0 0 0 / 0.6);
 
-  --font: Inter, "Segoe UI", Cantarell, system-ui, sans-serif;
+  --font: "Inter Variable", Inter, "Segoe UI", Cantarell, system-ui,
+          sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
 }
 
 @media (prefers-color-scheme: light)
 {
   :root
   {
-    --ground:     #f7f7f5;
-    --text:       #161716;
-    --muted:      #575c56;
-    --faint:      #646963;
-    --surface:    #eeefec;
-    --raised:     #e6e7e3;
-    --border:     #e0e1dd;
-    --accent-text: #4d8a00;
-    --error-text: #8c1d18;
-    --error-ground: #fbeceb;
-    --error-border: #f0c9c6;
+    --ground:       #f7f7f5;
+    --text:         #161716;
+    --muted:        #575c56;
+    --faint:        #646963;
+    --dim:          #8a8f89;
+    --surface:      #eeefec;
+    --raised:       #e6e7e3;
+    --border:       #e0e1dd;
+    --input:        #ffffff;
+    --input-border: #c9cbc6;
+    --card:         #ffffff;
+    --inner:        #f7f7f5;
+    --line:         rgb(22 23 22 / 0.12);
+    --card-shadow:  0 0 0 1px rgb(0 0 6 / 0.03),
+                    0 1px 3px 1px rgb(0 0 6 / 0.07),
+                    0 2px 6px 2px rgb(0 0 6 / 0.03);
+    --select:       #4d8a00;
+    --off-arrow:    #9a9f99;
+    --toggle-off:   rgb(22 23 22 / 0.15);
+    --badge:        #575c56;
+    --badge-ground: #eeefec;
+    --amber:        #8f5b00;
+    --amber-ground: rgb(143 91 0 / 0.10);
+    --error-text:   #a1302a;
+    --error-ground: #fdf0ef;
+    --error-border: #f2d0cd;
+    --danger:       #c01c28;
+    --on-danger:    #ffffff;
+    --scrim:        rgb(0 0 0 / 0.35);
   }
 }
 
@@ -48,7 +96,7 @@
   box-sizing: border-box;
 }
 
-html, body, #xi
+html, body, #xi, .stage
 {
   height: 100%;
   margin: 0;
@@ -61,7 +109,7 @@ html, body, #xi
 body
 {
   color: var(--text);
-  font: 400 16px/1.5 var(--font);
+  font: 400 16px/normal var(--font);
   user-select: none;
 }
 
@@ -73,13 +121,19 @@ body
   -webkit-app-region: drag;
 }
 
-button, input, a
+button, input, select, a, label
 {
   -webkit-app-region: no-drag;
 }
 
-/* The page: a centred column, with the close button at the top right and
-   the back and next buttons at the sides. */
+.selectable
+{
+  user-select: all;
+}
+
+/* The page: the close button at the top right, the back and next buttons
+   at the sides, the footer, and the column, which a form starts at the
+   same height on every form, and everything else centres. */
 
 .page
 {
@@ -89,8 +143,18 @@ button, input, a
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: safe center;
   padding: 48px 96px;
+}
+
+.page.centred
+{
+  justify-content: safe center;
+}
+
+.page.form
+{
+  justify-content: flex-start;
+  padding-top: 131px;
 }
 
 .column
@@ -99,19 +163,13 @@ button, input, a
   flex-direction: column;
   align-items: center;
   width: 100%;
-  max-width: 560px;
   text-align: center;
 }
 
-.column.narrow
-{
-  max-width: 400px;
-}
-
-.column.wide
-{
-  max-width: 640px;
-}
+.column.w400 { max-width: 400px; }
+.column.w440 { max-width: 440px; }
+.column.w480 { max-width: 480px; }
+.column.w560 { max-width: 560px; }
 
 .footer
 {
@@ -120,146 +178,13 @@ button, input, a
   right: 0;
   bottom: 24px;
   margin: 0;
-  text-align: center;
   font-size: 12px;
   font-weight: 500;
   color: var(--faint);
+  text-align: center;
 }
 
-h1
-{
-  margin: 0 0 12px;
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  line-height: 1.2;
-}
-
-h1.logo
-{
-  margin-bottom: 24px;
-  font-size: 72px;
-  font-weight: 900;
-  letter-spacing: -0.04em;
-  line-height: 1;
-}
-
-h1.logo span
-{
-  color: var(--accent);
-}
-
-h2
-{
-  margin: 0 0 8px;
-  font-size: 15px;
-  font-weight: 700;
-  text-align: left;
-}
-
-.lead
-{
-  margin: 0 0 32px;
-  color: var(--muted);
-  text-wrap: balance;
-}
-
-.note
-{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 32px;
-  padding: 10px 18px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  font-size: 14px;
-  line-height: 1.3;
-  color: var(--muted);
-}
-
-.note.error
-{
-  border-color: var(--error-border);
-  background: var(--error-ground);
-  color: var(--error-text);
-}
-
-.note.warning
-{
-  color: var(--warning);
-}
-
-.code
-{
-  font-variant-numeric: tabular-nums;
-  color: var(--faint);
-  font-size: 13px;
-}
-
-.path
-{
-  overflow-wrap: anywhere;
-  user-select: text;
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 13px;
-}
-
-/* Buttons: pills for actions, round ones for the close, back and next
-   buttons. */
-
-button
-{
-  font: 600 15px var(--font);
-  color: var(--text);
-  cursor: pointer;
-}
-
-button:disabled
-{
-  cursor: default;
-  opacity: 0.45;
-}
-
-button:focus-visible, input:focus-visible
-{
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.actions
-{
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
-
-.pill
-{
-  height: 44px;
-  padding: 0 28px;
-  border: 0;
-  border-radius: 22px;
-  background: var(--raised);
-}
-
-.pill.primary
-{
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.pill.primary:hover:not(:disabled)
-{
-  background: var(--accent-hi);
-}
-
-.pill.danger
-{
-  background: var(--error-ground);
-  color: var(--error-text);
-}
+/* The round buttons. */
 
 .round
 {
@@ -271,6 +196,7 @@ button:focus-visible, input:focus-visible
   border: 0;
   border-radius: 50%;
   background: var(--raised);
+  color: var(--text);
 }
 
 .round.close
@@ -279,9 +205,10 @@ button:focus-visible, input:focus-visible
   right: 12px;
   width: 28px;
   height: 28px;
+  z-index: 2;
 }
 
-.round.back, .round.next
+.round.side
 {
   top: calc(50% - 22px);
   width: 44px;
@@ -300,15 +227,247 @@ button:focus-visible, input:focus-visible
   color: var(--on-accent);
 }
 
-/* Fields. */
+.round.next:disabled
+{
+  background: var(--raised);
+  color: var(--off-arrow);
+  cursor: default;
+}
 
-form
+/* The icons draw with the current colour. */
+
+svg
+{
+  flex-shrink: 0;
+}
+
+svg path, svg circle, svg rect
+{
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+svg .fill
+{
+  fill: currentColor;
+  stroke: none;
+}
+
+.close-icon      { width: 12px; height: 12px; stroke-width: 1.6; }
+.arrow-icon      { width: 16px; height: 16px; stroke-width: 1.8; }
+.chevron-icon    { width: 14px; height: 14px; stroke-width: 1.8; color: var(--muted); }
+.small-icon      { width: 16px; height: 16px; stroke-width: 1.4; }
+.eye-icon        { width: 20px; height: 20px; stroke-width: 1.5; }
+.choice-icon     { width: 24px; height: 24px; stroke-width: 1.6; }
+.switch-icon     { width: 20px; height: 20px; stroke-width: 1.5; color: var(--muted); }
+.row-icon        { width: 18px; height: 18px; stroke-width: 1.5; color: var(--muted); }
+.row-icon .thick { stroke-width: 6; }
+
+.head-icon
+{
+  width: 64px;
+  height: 64px;
+  margin-bottom: 24px;
+  stroke-width: 4;
+  color: var(--accent);
+}
+
+.head-icon.failure
+{
+  color: var(--muted);
+}
+
+/* The head. */
+
+.wordmark
+{
+  margin: 0 0 24px;
+  font-size: 72px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.wordmark span
+{
+  color: var(--accent);
+}
+
+.wordmark.small
+{
+  margin-bottom: 20px;
+  font-size: 56px;
+}
+
+h1
+{
+  margin: 0 0 12px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.lead
+{
+  margin: 0 0 32px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.lead.busy
+{
+  margin-bottom: 24px;
+}
+
+.lead:empty
+{
+  display: none;
+}
+
+/* The notes, pills with a small icon. */
+
+.note
+{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 40px;
+  padding: 10px 18px 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--muted);
+  text-align: left;
+}
+
+.note.warning .small-icon
+{
+  color: var(--amber);
+}
+
+.note.code
+{
+  padding: 10px 18px;
+  border-color: var(--error-border);
+  background: var(--error-ground);
+  font-weight: 500;
+  color: var(--error-text);
+}
+
+.alert
+{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.alert .note
+{
+  margin-bottom: 20px;
+}
+
+.path
+{
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* The buttons. */
+
+button
+{
+  font: 600 15px var(--font);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible,
+a:focus-visible
+{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.actions
+{
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.pill
+{
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--raised);
+  color: var(--text);
+  font: 600 15px var(--font);
+  text-decoration: none;
+}
+
+.pill.primary
+{
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pill.danger
+{
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.pill:disabled
+{
+  opacity: 0.45;
+  cursor: default;
+}
+
+.actions.small
+{
+  gap: 10px;
+}
+
+.actions.small .pill
+{
+  height: 38px;
+  padding: 0 20px;
+  border-radius: 19px;
+  font-size: 14px;
+}
+
+.quiet
+{
+  margin-top: 12px;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  font: 500 14px var(--font);
+  color: var(--muted);
+}
+
+/* The fields. */
+
+.fields
 {
   display: flex;
   flex-direction: column;
   gap: 20px;
   width: 100%;
-  margin: 0;
 }
 
 .field
@@ -321,39 +480,244 @@ form
   text-align: left;
 }
 
-.field input
+input[type="text"], input[type="password"], input:not([type])
 {
-  height: 44px;
   width: 100%;
+  height: 44px;
   padding: 0 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input-border);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--input);
   color: var(--text);
   font: 400 16px var(--font);
   user-select: text;
 }
 
-.field input.code-input
+.with-button
 {
+  position: relative;
+}
+
+.with-button input
+{
+  padding-right: 48px;
+}
+
+.eye
+{
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.code-boxes
+{
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.code-boxes input
+{
+  width: 52px;
+  height: 60px;
+  padding: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--text);
+  font: 600 24px var(--mono);
   text-align: center;
-  letter-spacing: 0.3em;
   text-transform: uppercase;
 }
 
-/* Lists of choices: boxed rows, one of which may be selected. */
+.code-boxes input:focus
+{
+  border-color: var(--select);
+  outline: none;
+}
 
-.list
+/* The cards to pick one from. */
+
+.cards
 {
   display: flex;
   flex-direction: column;
+  gap: 8px;
   width: 100%;
-  margin: 0 0 24px;
+  text-align: left;
+}
+
+.card
+{
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.card.selected
+{
+  padding: 11px 15px;
+  border: 2px solid var(--select);
+}
+
+.card.disabled
+{
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
+.card.disabled .sub
+{
+  color: var(--dim);
+}
+
+.card input
+{
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--select);
+}
+
+.text
+{
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name
+{
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sub
+{
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.badge
+{
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--badge-ground);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--badge);
+}
+
+.badge.amber
+{
+  padding: 2px 7px;
+  background: var(--amber-ground);
+  color: var(--amber);
+}
+
+/* The switches, one card of rows. */
+
+.switches, .rows
+{
+  width: 100%;
   overflow: hidden;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
   text-align: left;
+}
+
+.switches > div + div, .rows > .row + .row
+{
+  border-top: 1px solid var(--line);
+}
+
+.switches button
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.switches button:disabled
+{
+  cursor: default;
+  color: var(--dim);
+}
+
+.switches .text
+{
+  gap: 3px;
+}
+
+.switches .name
+{
+  font-weight: 500;
+}
+
+.switches .sub
+{
+  font-size: 13px;
+}
+
+.toggle
+{
+  display: flex;
+  justify-content: flex-start;
+  width: 46px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--toggle-off);
+  transition: background 200ms;
+}
+
+.toggle.on
+{
+  justify-content: flex-end;
+  background: var(--select);
+}
+
+.knob
+{
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgb(0 0 6 / 0.2);
+}
+
+/* The ready page's rows, which open dialogs. */
+
+.rows
+{
+  width: 400px;
+  margin: 0 0 36px;
 }
 
 .row
@@ -361,137 +725,370 @@ form
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-height: 56px;
   padding: 8px 16px;
   border: 0;
-  border-top: 1px solid var(--border);
   background: transparent;
-  font-weight: 400;
   text-align: left;
 }
 
-.row:first-child
-{
-  border-top: 0;
-}
-
-.row .grow
+.row .name
 {
   flex: 1;
+  font-weight: 500;
+}
+
+.row .value
+{
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The progress bar, green with a moving shine. */
+
+.bar
+{
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 40px;
 }
 
-.row .title
+.bar + .note
 {
-  font-weight: 600;
+  margin-bottom: 32px;
 }
 
-.row .subtitle
+.track
 {
-  font-size: 13px;
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--raised);
+}
+
+.fill
+{
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--select);
+}
+
+.fill::after
+{
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -120px;
+  width: 120px;
+  background: linear-gradient(90deg, transparent,
+                              rgb(255 255 255 / 0.45), transparent);
+  animation: shine 1.6s ease-in-out infinite;
+}
+
+.track.indeterminate .fill
+{
+  width: 30%;
+  animation: sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes shine
+{
+  from { left: -120px; }
+  to   { left: 100%; }
+}
+
+@keyframes sweep
+{
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(340%); }
+}
+
+.numbers
+{
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
-.row .subtitle.warning
+.percent
 {
-  color: var(--warning);
+  font-weight: 700;
+  color: var(--text);
 }
 
-.row[aria-checked="true"] .title
+.bar.small
 {
-  color: var(--accent-text);
+  gap: 10px;
+  margin: 0;
 }
 
-.row input[type="checkbox"]
+.bar.small .track
 {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--accent);
+  height: 6px;
+  border-radius: 3px;
 }
 
-.mark
+.bar.small .numbers
 {
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--border);
-  border-radius: 50%;
+  font-size: 13px;
 }
 
-.row[aria-checked="true"] .mark
-{
-  border: 6px solid var(--accent);
-}
-
-/* Progress. */
-
-progress
-{
-  appearance: none;
-  width: 100%;
-  height: 8px;
-  margin: 0 0 12px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--raised);
-  overflow: hidden;
-}
-
-progress::-webkit-progress-bar
-{
-  background: var(--raised);
-}
-
-progress::-webkit-progress-value
-{
-  background: var(--accent);
-}
+/* The spinner: an arc turning on a faint track. */
 
 .spinner
 {
-  width: 40px;
-  height: 40px;
-  margin: 0 0 24px;
-  border: 4px solid var(--raised);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
+  color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+
+.spinner.small  { width: 22px; height: 22px; }
+.spinner.normal { width: 28px; height: 28px; }
+
+.spinner .spin-track
+{
+  stroke-width: 5;
+  opacity: 0.15;
+}
+
+.spinner .spin-arc
+{
+  stroke-width: 5;
+  stroke-dasharray: 38 126;
 }
 
 @keyframes spin
 {
-  to
-  {
-    transform: rotate(360deg);
-  }
+  to { transform: rotate(360deg); }
 }
+
+/* The dialogs, over a scrim. */
+
+.scrim
+{
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+  animation: appear 150ms ease-out;
+}
+
+.dialog
+{
+  width: 480px;
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 28px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
+  text-align: left;
+  animation: rise 200ms ease-out;
+}
+
+.dialog h2
+{
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.dialog .lead
+{
+  margin-bottom: 20px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.dialog .card, .dialog .switches
+{
+  background: var(--inner);
+}
+
+.dialog .switches
+{
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.dialog .note
+{
+  align-items: flex-start;
+  margin: 16px 0 0;
+  padding: 12px 16px 12px 14px;
+  border-radius: 12px;
+  background: var(--inner);
+}
+
+.dialog .note .small-icon
+{
+  margin-top: 1px;
+}
+
+.dialog .path
+{
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--inner);
+}
+
+.dialog-actions
+{
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.dialog-actions .pill
+{
+  height: 40px;
+  padding: 0 22px;
+  border-radius: 20px;
+}
+
+.version
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.version span
+{
+  flex: 1;
+}
+
+select
+{
+  min-width: 220px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--inner);
+  color: var(--text);
+  font: 14px var(--font);
+  cursor: pointer;
+}
+
+.check
+{
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--inner);
+  cursor: pointer;
+}
+
+.check input
+{
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--select);
+}
+
+.check .sub
+{
+  line-height: 1.4;
+}
+
+@keyframes appear
+{
+  from { opacity: 0; }
+}
+
+@keyframes rise
+{
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Play mode's splash: a small window with the wordmark, a line of status,
+   and the spinner, the bar, and the failure's buttons. */
+
+.splash
+{
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 76px 56px 32px;
+}
+
+.splash .column
+{
+  width: 100%;
+}
+
+.splash .status
+{
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.splash .message
+{
+  margin: 0 0 20px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.splash .note.code
+{
+  margin-bottom: 20px;
+}
+
+/* No moving parts with reduced motion: the spinner and the bar stand
+   still, and the dialogs appear at once. */
 
 @media (prefers-reduced-motion: reduce)
 {
-  .spinner
+  .spinner, .track.indeterminate .fill, .scrim, .dialog
   {
-    animation-duration: 3s;
+    animation: none;
   }
-}
 
-/* The ready page: sections down the column. */
+  .fill::after
+  {
+    animation: none;
+    visibility: hidden;
+  }
 
-.sections
-{
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  width: 100%;
-  text-align: left;
-}
-
-.sections .list
-{
-  margin: 0;
-}
-
-.sections .actions
-{
-  justify-content: flex-start;
-  margin-top: 12px;
+  .toggle
+  {
+    transition: none;
+  }
 }
