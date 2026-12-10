@@ -38,13 +38,15 @@ field (v: unknown, k: string): unknown
   return is_object (v) && Object.hasOwn (v, k) ? v[k] : undefined;
 }
 
+const decimal_text = /^(0|[1-9][0-9]*)$/;
+
 // Return the decimal string as a number, and null if it isn't one, which
 // includes a number too large to be exact.
 //
 function
 decimal (v: unknown): number | null
 {
-  if (typeof v !== "string" || !/^(0|[1-9][0-9]*)$/.test (v))
+  if (typeof v !== "string" || !decimal_text.test (v))
     return null;
 
   const n = Number (v);
@@ -55,6 +57,10 @@ decimal (v: unknown): number | null
 // size. An older appinfo had a bare gid there, without the size, which
 // leaves us nothing to check the free space against.
 //
+// Note that the gid is a 64-bit id, most of which are too large for a
+// number to hold exactly, so we only check that it is decimal and keep the
+// string.
+//
 function
 public_manifest (depot: unknown): {gid: string; size: number} | null
 {
@@ -62,7 +68,7 @@ public_manifest (depot: unknown): {gid: string; size: number} | null
   const gid  = field (m, "gid");
   const size = decimal (field (m, "size"));
 
-  return typeof gid === "string" && decimal (gid) !== null && size !== null
+  return typeof gid === "string" && decimal_text.test (gid) && size !== null
     ? {gid, size}
     : null;
 }

@@ -135,3 +135,30 @@ test ("a size beyond exact numbers is unexpected", () =>
 
   expect (select_depots (apps, all)).toBeNull ();
 });
+
+// Real gids are 64-bit, most too large for a number: 10182's, for one.
+//
+test ("a gid beyond exact numbers is kept as it is", () =>
+{
+  const apps = make_apps ();
+  apps.set (10190, {depots: {10184: {
+    config:    {oslist: "windows"},
+    manifests: manifest ("4763212243329962648", "6"),
+  }}});
+
+  expect (select_depots (apps, all)).toEqual ({
+    depots: [{depot: 10184, manifest: "4763212243329962648", size: 6}],
+    size:   6,
+  });
+});
+
+test ("a gid that isn't decimal is unexpected", () =>
+{
+  const apps = make_apps ();
+  apps.set (10190, {depots: {10184: {
+    config:    {oslist: "windows"},
+    manifests: manifest ("84x", "6"),
+  }}});
+
+  expect (select_depots (apps, all)).toBeNull ();
+});
