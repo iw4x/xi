@@ -46,6 +46,12 @@ test (handover, async () =>
     await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
       .toBeVisible ();
 
+    // The main machine's window is the main size again, not the splash's.
+    //
+    expect (await xi.evaluate ((e) =>
+      e.BrowserWindow.getAllWindows ().map ((w) => w.getSize ())))
+      .toEqual ([[960, 600]]);
+
     const closed = xi.waitForEvent ("close");
 
     await page.getByRole ("button", {name: "Not now"}).click ();

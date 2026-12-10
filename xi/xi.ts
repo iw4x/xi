@@ -195,10 +195,21 @@ type platform = "win32" | "linux";
 
 const cdn_root = "https://cdn.iw4x.io/";
 
+// IW4x's forum, where the error page's Get help goes, in the browser. It is
+// the only page Xi opens.
+//
+const help_url = "https://forum.iw4x.io/";
+
 function
 harden_web_contents (wc: WebContents): void
 {
-  wc.setWindowOpenHandler (() => ({action: "deny"}));
+  wc.setWindowOpenHandler ((d) =>
+  {
+    if (d.url === help_url)
+      shell.openExternal (help_url).catch (() => {});
+
+    return {action: "deny"};
+  });
   wc.on ("will-frame-navigate", (e) => {e.preventDefault ();});
   wc.on ("will-redirect",       (e) => {e.preventDefault ();});
   wc.on ("will-attach-webview", (e) => {e.preventDefault ();});
@@ -477,21 +488,47 @@ make_steam_client (o: steam_client_options,
   };
 }
 
-// Open the window, the canvas's size, with the preload as the page's only
-// way to the main process.
+// The window's sizes: the main one, the canvas's boards, which the user can
+// make larger, and play mode's, its splash boards, fixed.
+//
+type window_size = "main" | "play";
+
+// Give the window the size. The main one is centred again, since it grows
+// out of play mode's when play mode hands over.
 //
 function
-open_window (): BrowserWindow
+size_window (w: BrowserWindow, s: window_size): void
+{
+  if (s === "play")
+  {
+    w.setMinimumSize (480, 300);
+    w.setSize (480, 300);
+    w.setResizable (false);
+    return;
+  }
+
+  w.setResizable (true);
+  w.setMinimumSize (720, 520);
+  w.setSize (960, 600);
+  w.center ();
+}
+
+// Open the window, of the size, with the preload as the page's only way to
+// the main process.
+//
+function
+open_window (s: window_size): BrowserWindow
 {
   // The page draws the canvas's shell, rounded corners included, so the
   // window has no frame of its own and is transparent outside the page.
   //
   const w = new BrowserWindow ({
     show:            false,
-    width:           960,
-    height:          600,
-    minWidth:        720,
-    minHeight:       520,
+    width:           s === "play" ? 480 : 960,
+    height:          s === "play" ? 300 : 600,
+    minWidth:        s === "play" ? 480 : 720,
+    minHeight:       s === "play" ? 300 : 520,
+    resizable:       s === "main",
     frame:           false,
     transparent:     true,
     backgroundColor: "#00000000",
@@ -700,7 +737,11 @@ main (): Promise<void>
   // Open the window, and the channel to its page. A message counts only
   // from the window's own main frame, showing our page.
   //
-  const w = open_window ();
+  const play = mode.kind === "installed"
+    ? play_client_of (process.argv)
+    : null;
+
+  const w = open_window (play === null ? "main" : "play");
 
   const ch = new channel ({
     dispatch,
@@ -772,6 +813,9 @@ main (): Promise<void>
 
   const start_main = (): void =>
   {
+    if (play !== null)
+      size_window (w, "main");
+
     rt = new runtime ({...deps, machine: main_machine, exit: quit},
                       boot (mode));
   };
@@ -781,10 +825,6 @@ main (): Promise<void>
   // ready to play (onboarding), after which the main machine takes the
   // window. That happens once the play runtime has unwound.
   //
-  const play = mode.kind === "installed"
-    ? play_client_of (process.argv)
-    : null;
-
   if (play === null)
     start_main ();
   else
