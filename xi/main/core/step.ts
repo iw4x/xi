@@ -550,14 +550,16 @@ step_ready (s: state,
                                   steam:   it.steam};
       const w = p.installation.shortcuts.wanted;
 
-      // The choice must differ from the current one, and the Steam entries
-      // need Steam.
+      // The choice must differ from the current one, unless some of the
+      // current ones are missing, which the same choice puts back. The
+      // Steam entries need Steam.
       //
       const same = c.desktop === w.desktop &&
                    c.menu    === w.menu    &&
                    c.steam   === w.steam;
 
-      if (same || (c.steam && !p.steam_installed))
+      if ((same && p.missing.status !== "some") ||
+          (c.steam && !p.steam_installed))
         return stay (s);
 
       return change_shortcuts (s, s.counters, f, [], c);

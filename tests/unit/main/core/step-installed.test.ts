@@ -592,6 +592,17 @@ describe ("ready", () =>
       .toBe (s);
   });
 
+  test ("the same choice puts missing shortcuts back", () =>
+  {
+    const s  = in_ready ({...ready, missing: {status: "some", op: null}});
+    const tr = ask (s, {kind:    "change_shortcuts",
+                        desktop: true,
+                        menu:    true,
+                        steam:   false});
+
+    expect (tr.state.phase.kind).toBe ("changing_shortcuts");
+  });
+
   test ("Steam shortcuts without Steam are refused", () =>
   {
     const s = in_ready ({...ready, steam_installed: false});
