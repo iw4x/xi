@@ -1,15 +1,150 @@
 import {
+  execFile,
+} from "node:child_process";
+
+import {
+  readFile,
+} from "node:fs/promises";
+
+import {
+  homedir,
+} from "node:os";
+
+import {
+  basename,
+  dirname,
+  join,
+} from "node:path";
+
+import {
+  setTimeout as sleep,
+} from "node:timers/promises";
+
+import {
+  promisify,
+} from "node:util";
+
+import {
   app,
   BrowserWindow,
+  ipcMain,
+  net,
+  safeStorage,
+  shell,
 } from "electron";
 
+import SteamUser from "steam-user";
+
+import {
+  channels,
+} from "./shared/channel";
+
+import {
+  contract_error,
+} from "./shared/contract-error";
+
+import {
+  boot,
+} from "./main/core/step";
+
+import {
+  channel,
+} from "./main/ipc/channel";
+
+import {
+  make_run,
+} from "./main/operations/run";
+
+import {
+  list_drives,
+  node_drives_io,
+} from "./main/platform/drives";
+
+import {
+  make_steam_process,
+} from "./main/platform/steam-process";
+
+import {
+  find_steam_root,
+} from "./main/platform/steam-root";
+
+import {
+  runtime,
+} from "./main/runtime/runtime";
+
+import {
+  http_cdn,
+} from "./main/services/cdn";
+
+import {
+  make_clock,
+} from "./main/services/clock";
+
+import {
+  file_credential_store,
+} from "./main/services/credentials";
+
+import {
+  json_logger,
+  open_log_file,
+  stderr_sink,
+} from "./main/services/log";
+
+import {
+  file_shortcuts,
+} from "./main/services/shortcuts";
+
+import {
+  steam_sessions,
+} from "./main/services/steam";
+
+import {
+  file_steam_library,
+} from "./main/services/steam-library";
+
+import {
+  file_store,
+} from "./main/services/store";
+
+import {
+  file_tree,
+} from "./main/services/tree";
+
 import type {
+  IpcMainEvent,
   Session,
   WebContents,
 } from "electron";
 
+import type {
+  encryptor,
+  logger,
+} from "./main/core/contract";
+
+import type {
+  event,
+} from "./main/core/event";
+
+import type {
+  client_id,
+} from "./main/services/shortcuts";
+
+import type {
+  steam_client,
+  steam_client_events,
+  steam_client_options,
+} from "./main/services/steam";
+
+import type {
+  client_art,
+} from "./main/services/steam-library";
+
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
+
+type platform = "win32" | "linux";
+
+const cdn_root = "https://cdn.iw4x.io/";
 
 function
 harden_web_contents (wc: WebContents): void
@@ -30,11 +165,186 @@ harden_session (s: Session): void
   s.on ("will-download", (e) => {e.preventDefault ();});
 }
 
+// Return the platform, one of the two that Xi supports.
+//
+function
+current_platform (): platform
+{
+  const p = process.platform;
+
+  if (p !== "win32" && p !== "linux")
+    throw new Error (`unsupported platform ${p}`);
+
+  return p;
+}
+
+// Return the platform's directory for an application's data, which on Linux
+// is also where the applications menu lives.
+//
+function
+data_home (p: platform): string
+{
+  const env = process.env;
+  const d   = p === "win32" ? env["LOCALAPPDATA"] : env["XDG_DATA_HOME"];
+
+  if (d !== undefined && d !== "")
+    return d;
+
+  return p === "win32"
+    ? join (homedir (), "AppData", "Local")
+    : join (homedir (), ".local", "share");
+}
+
+// Return the applications menu: the Start menu's programs, where the
+// shortcuts service makes its own IW4x folder, and the XDG applications
+// directory.
+//
+function
+menu_directory (p: platform): string
+{
+  return p === "win32"
+    ? join (app.getPath ("appData"),
+            "Microsoft", "Windows", "Start Menu", "Programs")
+    : join (data_home (p), "applications");
+}
+
+// Return the Xi that shortcuts start, which has to survive an update. On
+// Windows Xi runs from Velopack's current\, which an update replaces, so
+// it is the stub of the same name beside it. On Linux it is the AppImage,
+// since the executable we run lives in the AppImage's mount.
+//
+// @@ Unpackaged, this is the Electron binary, which starts nothing useful
+//    without the application's path.
+//
+function
+xi_path (p: platform): string
+{
+  const e = process.execPath;
+
+  if (!app.isPackaged)
+    return e;
+
+  if (p === "win32")
+    return join (dirname (dirname (e)), basename (e));
+
+  return process.env["APPIMAGE"] ?? e;
+}
+
+// Load the clients' images, the IW4x launcher's, which forge packages as an
+// extra resource and which otherwise come from the repository.
+//
+async function
+load_artwork (): Promise<ReadonlyMap<client_id, client_art>>
+{
+  const dir = app.isPackaged
+    ? join (process.resourcesPath, "artwork")
+    : join (app.getAppPath (), "assets", "artwork");
+
+  const r = new Map<client_id, client_art> ();
+
+  for (const c of ["iw4x", "iw4x-mm"] as const)
+  {
+    const read = (k: string): Promise<Uint8Array> =>
+      readFile (join (dir, `${c}-${k}.png`));
+
+    const [icon, wide, cover, hero, logo] = await Promise.all (
+      [read ("icon"), read ("wide"), read ("cover"), read ("hero"),
+       read ("logo")]);
+
+    r.set (c, {icon, wide, cover, hero, logo});
+  }
+
+  return r;
+}
+
+// Mark a desktop entry as trusted, which GNOME wants before it starts one
+// from the desktop. Without GVfs there is no such mark, and gio fails, which
+// the shortcuts service ignores.
+//
+async function
+trust_desktop_entry (file: string): Promise<void>
+{
+  await promisify (execFile) ("gio",
+                              ["set", file, "metadata::trusted", "true"],
+                              {timeout: 10_000});
+}
+
+// The encryptor on safeStorage. Linux's basic_text backend encrypts with
+// a key that is the same everywhere, which protects nothing, so we treat it
+// as no secret store at all.
+//
+const safe_storage: encryptor = {
+  available: async (): Promise<boolean> =>
+    await safeStorage.isAsyncEncryptionAvailable () &&
+    (process.platform !== "linux" ||
+     safeStorage.getSelectedStorageBackend () !== "basic_text"),
+
+  encrypt: (text): Promise<Uint8Array> =>
+    safeStorage.encryptStringAsync (text),
+
+  decrypt: async (data): Promise<string> =>
+    (await safeStorage.decryptStringAsync (Buffer.from (data))).result,
+};
+
+// Make a Steam client on SteamUser, in the adapter's names.
+//
+function
+make_steam_client (o: steam_client_options,
+                   on: steam_client_events): steam_client
+{
+  const u = new SteamUser ({
+    dataDirectory:      o.data_directory,
+    enablePicsCache:    o.enable_pics_cache,
+    autoRelogin:        o.auto_relogin,
+    renewRefreshTokens: o.renew_refresh_tokens,
+  });
+
+  u.on ("loggedOn",        () => {on.logged_on ();});
+  u.on ("ownershipCached", () => {on.ownership_cached ();});
+  u.on ("error",           (e) => {on.error (e);});
+  u.on ("refreshToken",    (t) => {on.refresh_token (t);});
+  u.on ("steamGuard",      (d, cb, w) => {on.steam_guard (d, cb, w);});
+
+  return {
+    log_on: (d): void =>
+    {
+      u.logOn ("token" in d
+        ? {refreshToken: d.token}
+        : {accountName: d.account, password: d.password});
+    },
+
+    log_off:    (): void => {u.logOff ();},
+    owns_app:   (id) => u.ownsApp (id),
+    owns_depot: (id) => u.ownsDepot (id),
+
+    app_info: async (apps): Promise<ReadonlyMap<number, unknown>> =>
+    {
+      const r = await u.getProductInfo (apps, [], true);
+
+      return new Map (Object.entries (r.apps).map (
+        ([k, v]) => [Number (k), v.appinfo]));
+    },
+
+    manifest: async (a, d, gid) =>
+      (await u.getManifest (a, d, gid, "public")).manifest,
+
+    chunk: async (a, d, sha) =>
+      (await u.downloadChunk (a, d, sha)).chunk,
+  };
+}
+
+// Open the window, the canvas's size, with the preload as the page's only
+// way to the main process.
+//
 function
 open_window (): BrowserWindow
 {
   const w = new BrowserWindow ({
-    show: false,
+    show:      false,
+    width:     960,
+    height:    600,
+    minWidth:  720,
+    minHeight: 520,
     webPreferences: {
       preload:          MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       sandbox:          true,
@@ -53,17 +363,227 @@ open_window (): BrowserWindow
 async function
 main (): Promise<void>
 {
+  // Make sure we are the only Xi. A second start reaches this one as
+  // second-instance, and quits.
+  //
+  if (!app.requestSingleInstanceLock ())
+  {
+    app.quit ();
+    return;
+  }
+
   app.enableSandbox ();
   app.on ("web-contents-created", (_e, wc) => {harden_web_contents (wc);});
   app.on ("session-created",      (s) => {harden_session (s);});
 
   await app.whenReady ();
 
-  // @@ If we end up with state associated with the window, it may make
-  //    sense to introduce a main_window class that owns the
-  //    BrowserWindow instance and manages its lifetime.
+  const p = current_platform ();
+
+  // Open the log, which also goes to standard error.
+  //
+  const lf = await open_log_file (app.getPath ("logs"));
+  const log: logger = new json_logger ([lf, stderr_sink]);
+
+  // The machine's events go to the runtime, which we can only make once
+  // everything it needs is there. Nothing dispatches before then: Steam's
+  // events need a sign-in, and the window's need the window.
+  //
+  let rt: runtime | null = null;
+
+  const dispatch = (e: event): void =>
+  {
+    if (rt === null)
+      throw new contract_error (`${e.kind} before the runtime`);
+
+    rt.dispatch (e);
+  };
+
+  // Make the services.
+  //
+  const user_data   = app.getPath ("userData");
+  const icons       = join (data_home (p), "xi", "icons");
+  const xi          = xi_path (p);
+  const art         = await load_artwork ();
+  const clock       = make_clock ();
+  const store       = new file_store (join (user_data, "state.json"));
+  const credentials = new file_credential_store (
+    join (user_data, "credentials.json"), safe_storage, log);
+
+  const art_of = (c: client_id): client_art =>
+  {
+    const a = art.get (c);
+
+    if (a === undefined)
+      throw new contract_error (`no artwork for ${c}`);
+
+    return a;
+  };
+
+  const steam = new steam_sessions ({
+    make_client: make_steam_client,
+    clock,
+    events:      {
+      guard: (ss, c, wrong_code): void =>
+      {
+        dispatch ({kind: "guard", op: ss, challenge: c, wrong_code});
+      },
+      token: (ss, token): void => {dispatch ({kind: "token", op: ss, token});},
+    },
+  });
+
+  const cdn = new http_cdn ({
+    root:  cdn_root,
+    fetch: (url, init): Promise<Response> => net.fetch (url, init),
+
+    // Return early on abort, which the client sees in the signal.
+    //
+    wait: async (ms, sig): Promise<void> =>
+    {
+      try
+      {
+        await sleep (ms, undefined, {signal: sig});
+      }
+      catch
+      {
+        // Aborted, which is all that can go wrong.
+      }
+    },
+  });
+
+  const shortcuts = new file_shortcuts ({
+    platform:   p,
+    xi,
+    desktop:    app.getPath ("desktop"),
+    menu:       menu_directory (p),
+    icons,
+    icon:       (c): Uint8Array => art_of (c).icon,
+    trust:      trust_desktop_entry,
+    write_link: (file, l): Promise<void> =>
+      shell.writeShortcutLink (file, "replace", {target:      l.target,
+                                                 args:        l.args,
+                                                 cwd:         l.cwd,
+                                                 description: l.description,
+                                                 icon:        l.icon,
+                                                 iconIndex:   l.icon_index})
+        ? Promise.resolve ()
+        : Promise.reject (new Error (`unable to write ${file}`)),
+  });
+
+  const library = new file_steam_library ({
+    xi,
+    icons,
+    art:              art_of,
+    find_steam_root:  (): Promise<string | null> => find_steam_root (),
+    process:          make_steam_process (),
+    started_by_steam: process.env["SteamGameId"] !== undefined,
+    wait:             (ms): Promise<void> => sleep (ms),
+  });
+
+  const run = make_run ({
+    steam,
+    cdn,
+    store,
+    credentials,
+    log,
+    shortcuts,
+    library,
+    icons,
+    platform:        p,
+    make_tree:       (root) => new file_tree (root, homedir ()),
+    free_space:      (path) => node_drives_io.free_size (path),
+    find_steam_root: () => find_steam_root (),
+    list_drives:     () => list_drives (),
+  });
+
+  // Open the window, and the channel to its page. A message counts only
+  // from the window's own main frame, showing our page.
   //
   const w = open_window ();
+
+  const ch = new channel ({
+    dispatch,
+    log,
+    send: (m): void => {w.webContents.send (channels.view, m);},
+  });
+
+  const ours = (e: IpcMainEvent): boolean =>
+    e.sender === w.webContents                &&
+    e.senderFrame === w.webContents.mainFrame &&
+    e.senderFrame.url === MAIN_WINDOW_WEBPACK_ENTRY;
+
+  ipcMain.on (channels.intent, (e, m: unknown) =>
+  {
+    if (ours (e))
+      ch.receive (m);
+  });
+
+  ipcMain.on (channels.ready, (e) =>
+  {
+    if (ours (e))
+      ch.ready ();
+  });
+
+  // Start the machine. Its exit is the only way out: closing the window is
+  // an event, after which the machine waits for what is running.
+  //
+  let exited = false;
+
+  rt = new runtime ({
+    run,
+    clock,
+    log,
+    steam,
+    publish: (m): void => {ch.publish (m);},
+    focus:   (): void =>
+    {
+      if (w.isMinimized ())
+        w.restore ();
+
+      w.show ();
+      w.focus ();
+    },
+    exit:    (): void =>
+    {
+      exited = true;
+      lf.close ().finally (() => {app.quit ();}).catch (() => {});
+    },
+
+    // Save a renewed token under its session's account. A failure throws,
+    // which the runtime logs.
+    //
+    tokens: {
+      save: async (ss, token): Promise<void> =>
+      {
+        const c = steam.current (ss);
+
+        if (c === null)
+          throw new Error ("no session for the token");
+
+        const r = await credentials.save (c.account, token);
+
+        if (r.kind === "failed")
+          throw r.error;
+      },
+    },
+  }, boot ({kind: "installed"}));
+
+  w.on ("close", (e) =>
+  {
+    if (exited)
+      return;
+
+    e.preventDefault ();
+    dispatch ({kind: "close"});
+  });
+
+  // @@ Play mode will pass the client of --play.
+  //
+  app.on ("second-instance", () =>
+  {
+    dispatch ({kind: "second_instance", client: null});
+  });
+
   await w.loadURL (MAIN_WINDOW_WEBPACK_ENTRY);
 }
 
