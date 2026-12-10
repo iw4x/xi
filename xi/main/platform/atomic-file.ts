@@ -1,4 +1,5 @@
 import {
+  copyFile,
   open,
   rename,
 } from "node:fs/promises";
@@ -94,4 +95,19 @@ replace_file (path: string,
   await ops.write_synced (tmp, data, mode);
   await ops.rename (tmp, path);
   await ops.sync_directory (dirname (path));
+}
+
+// Copy the file at from to to, with the mode given, and flush the copy.
+// Like write_synced (), it is the first step of a replacement, which a
+// rename then completes.
+//
+export async function
+copy_synced (from: string, to: string, mode: number): Promise<void>
+{
+  await copyFile (from, to);
+
+  await using h = await open_disposable (to, "r+");
+
+  await h.handle.chmod (mode);
+  await h.handle.sync ();
 }

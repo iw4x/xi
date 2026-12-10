@@ -91,6 +91,7 @@ export interface failure
 //   XI-5002  The client wouldn't start.
 //   XI-5003  Nothing on Linux can run the client.
 //   XI-6001  Steam didn't exit for the library's change.
+//   XI-7000  The installed Xi wouldn't start.
 //
 // Note that a code, once assigned, keeps its meaning, since users quote
 // them in their reports.
@@ -102,7 +103,8 @@ export type failure_code =
   | "XI-3000" | "XI-3001" | "XI-3002" | "XI-3003" | "XI-3004" | "XI-3005"
   | "XI-4000" | "XI-4001" | "XI-4002" | "XI-4003" | "XI-4004" | "XI-4005"
   | "XI-5001" | "XI-5002" | "XI-5003"
-  | "XI-6001";
+  | "XI-6001"
+  | "XI-7000";
 
 // The user's choice of shortcuts for the installation. We use the same
 // representation when asking the user which shortcuts to create during
