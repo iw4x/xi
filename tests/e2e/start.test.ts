@@ -57,6 +57,46 @@ test ("a first start welcomes, and Not now quits", async () =>
   }
 });
 
+test ("the welcome's buttons answer hover", async () =>
+{
+  const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
+
+  try
+  {
+    const xi = await electron.launch ({
+      executablePath: executable,
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share")},
+    });
+
+    const page = await xi.firstWindow ();
+
+    for (const name of ["Sign in to Steam", "Not now", "Close"])
+    {
+      const b = page.getByRole ("button", {name, exact: true});
+
+      await expect (b).toBeVisible ();
+      await page.mouse.move (0, 0);
+
+      const before = await b.evaluate ((e) =>
+        getComputedStyle (e).backgroundColor);
+
+      await b.hover ();
+
+      expect (await b.evaluate ((e) => getComputedStyle (e).backgroundColor))
+        .not.toBe (before);
+    }
+
+    await xi.close ();
+  }
+  finally
+  {
+    await rm (home, {recursive: true, force: true});
+  }
+});
+
 test ("a damaged record starts over", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));

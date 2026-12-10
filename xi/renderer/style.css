@@ -1084,3 +1084,43 @@ select
     transition: none;
   }
 }
+
+.pill:not(:disabled):hover, .round:not(:disabled):hover
+{
+  background: color-mix(in srgb, var(--raised), currentColor 10%);
+}
+
+.pill:not(:disabled):active, .round:not(:disabled):active
+{
+  background: color-mix(in srgb, var(--raised), currentColor 18%);
+}
+
+.pill.primary:not(:disabled):hover, .round.next:not(:disabled):hover
+{
+  background: color-mix(in srgb, var(--accent), black 10%);
+}
+
+.pill.primary:not(:disabled):active, .round.next:not(:disabled):active
+{
+  background: color-mix(in srgb, var(--accent), black 20%);
+}
+
+.pill.danger:not(:disabled):hover
+{
+  background: color-mix(in srgb, var(--danger), black 10%);
+}
+
+.pill.danger:not(:disabled):active
+{
+  background: color-mix(in srgb, var(--danger), black 20%);
+}
+
+.row:not(:disabled):hover, .switches button:not(:disabled):hover
+{
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.row:not(:disabled):active, .switches button:not(:disabled):active
+{
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
