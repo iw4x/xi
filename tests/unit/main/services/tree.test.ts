@@ -216,6 +216,18 @@ describe ("open", () =>
       Buffer.from ([0, 0, 0x78, 0x79, 0, 0]));
   });
 
+  test ("creates a missing root with its missing parents", async () =>
+  {
+    const deep = join (base, "games", "iw4x");
+    const f    = value_of (
+      await new file_tree (deep, join (base, "home"), "linux")
+        .open (fp ("a"), 1));
+
+    value_of (await f.close ());
+
+    expect (await readFile (join (deep, "a"))).toEqual (Buffer.from ([0]));
+  });
+
   test ("keeps what the file has", async () =>
   {
     await put ("a", "abcdef");

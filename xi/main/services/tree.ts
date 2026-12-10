@@ -893,19 +893,30 @@ export class file_tree implements tree
   async #reach (segs: readonly string[],
                 create: boolean): Promise<string | null>
   {
-    // Start at -1 so that the first iteration examines the installation
-    // directory itself. In particular, an empty segment sequence still
-    // results in the installation directory being examined (think of
-    // reaching the parent of a file directly under the root).
+    // We want to examine every directory starting with the installation
+    // directory itself. To handle the latter in the same loop as the
+    // rest of the directories, we start with an index of -1, meaning
+    // that we haven't appended any of the path components yet.
+    //
+    // Note that there may be no components at all (for example, when
+    // reaching the parent directory of a file that is to be placed
+    // directly in the installation directory). We still need to
+    // establish what we have at the installation directory's path
+    // before allowing the caller to use it.
     //
     let path = this.root;
 
     for (let i = -1; i < segs.length; i++)
     {
-      // Only proceed to the next component after the current directory
-      // has been examined. An lstat() of the complete path would follow
-      // any symbolic links in its intermediate components, which is
-      // precisely what we are trying to avoid here.
+      // The idea here is to examine each component before passing a
+      // path containing it to the filesystem. Note that lstat() only
+      // gives us information about the last component of the path.
+      // Any symbolic link occurring earlier in the path would have
+      // already been followed by the time we got this information.
+      //
+      // So by the time we append another component here, we will
+      // have established that the preceding path referred to an
+      // actual directory.
       //
       if (i >= 0)
         path = join (path, segs[i] ?? "");
@@ -914,57 +925,87 @@ export class file_tree implements tree
 
       if (s === null)
       {
-        // If we are only trying to reach an existing directory, then
-        // there is no point in proceeding any further. Anything below
-        // this directory is necessarily absent too.
+        // Bail out if we were asked to reach an existing directory.
+        // With this component missing, there is little point in
+        // looking for any of the remaining ones.
         //
         if (!create)
           return null;
 
-        // Create one directory at a time. We have already examined its
-        // parent (except when creating the installation directory itself)
-        // and will examine the newly created directory before proceeding
-        // to anything underneath it.
+        // We need to create this directory before we can proceed any
+        // further. Except for the installation directory itself, we
+        // will have examined its parent on the previous iteration.
         //
-        // Note that we don't use recursive mkdir() here. We need to
-        // examine the intermediate entries as we go, including ones
-        // that were already present when the operation started.
+        // Note that using recursive mkdir() for the remainder of the
+        // path would defeat much of what we are trying to accomplish
+        // here. Some of the directories that mkdir() would encounter
+        // may already exist and we want to establish what is at each
+        // of these paths before descending into it.
         //
-        // The directory containing the installation directory is expected
-        // to exist by the time we get here.
+        // The installation directory itself is a somewhat different
+        // case. Consider, for example, the proposed installation
+        // directory of ~/Games/IW4x on a newly created user account
+        // where ~/Games does not exist yet. We would like to be able
+        // to create the installation directory without requiring the
+        // user to create its parent directory beforehand.
         //
-        await mkdir (path);
+        // As far as this function is concerned, the installation
+        // directory is where the part of the filesystem we are
+        // responsible for begins. How the system gets us to its
+        // parent directory is left to the user's arrangement of
+        // their filesystem.
+        //
+        await mkdir (path, {recursive: i === -1});
 
-        // Check what we actually have at the name after creating it.
-        // There is still a possibility of the filesystem having changed
-        // since mkdir() returned.
+        // Establish what we have at this path now. In particular,
+        // the fact that mkdir() succeeded tells us little about
+        // what may have happened to the directory entry since it
+        // returned.
         //
-        // @@ A directory created by someone else between lstat() and
-        //    mkdir() will currently result in an EEXIST failure. If we
-        //    ever need to accommodate concurrent directory creation,
-        //    could handle that case by examining the entry again.
+        // This way the checks below apply equally to directories
+        // that we found in place and those that we had to create
+        // ourselves.
+        //
+        // @@ If another process creates the directory between our
+        //    initial lstat() and mkdir(), we will fail with EEXIST
+        //    (except in the recursive case). Perhaps we should
+        //    treat this as another reason to examine the entry?
+        //    For now a failure here seems reasonable.
         //
         s = await lstat (path);
       }
 
-      // Refuse a symbolic link before considering the type of directory
-      // entry that we need. Apart from preventing the descent, this
-      // allows us to tell the caller why we couldn't proceed.
+      // Check for a symbolic link separately so that we can report
+      // what prevented us from proceeding. In particular, the user
+      // may have put a link here deliberately and the fact that its
+      // target happens to be a perfectly usable directory makes no
+      // difference to whether we can use it.
       //
       if (s.isSymbolicLink ())
         refuse ("link", path);
 
-      // There may be something else occupying the name. We cannot
-      // proceed without removing or moving that entry and this function
-      // has no business making such a decision.
+      // There may be something else at the path where we expect to
+      // find a directory (say, a regular file left over from an
+      // earlier installation). Making the directory accessible in
+      // this case would involve doing something with the existing
+      // entry. We leave that decision to the caller.
       //
       if (!s.isDirectory ())
         refuse ("blocked", path);
     }
 
-    // At this point every directory from the installation directory down
-    // to the returned path has been examined. They were all actual
-    // directories at the respective times we examined them.
+    // At this point we have examined every component of the path
+    // starting with the installation directory and found each to
+    // be an actual directory at the time we examined it.
+    //
+    // Note that what we return here is still a path. We haven't
+    // acquired anything that would keep the directories we examined
+    // in place until the caller is done using them.
+    //
+    // @@ If we ever need to protect against concurrent replacement
+    //    of the directories themselves, we will need a way to
+    //    perform the subsequent filesystem operations relative to
+    //    open directory handles.
     //
     return path;
   }
