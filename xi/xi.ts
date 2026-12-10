@@ -628,7 +628,15 @@ main (): Promise<void>
 
   const cdn = new http_cdn ({
     root:  cdn_root,
-    fetch: (url, init): Promise<Response> => net.fetch (url, init),
+    // Name Xi to the CDN, whose Cloudflare turns some agents away.
+    //
+    fetch: (url, init): Promise<Response> =>
+    {
+      const h = new Headers (init.headers);
+
+      h.set ("user-agent", `Xi/${app.getVersion ()}`);
+      return net.fetch (url, {...init, headers: h});
+    },
 
     // Return early on abort, which the client sees in the signal.
     //
