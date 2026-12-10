@@ -937,7 +937,7 @@ start_installed (installed: string): Promise<void>
 // metadata convention.
 //
 async function
-trust_desktop_entry (file: string): Promise<void>
+trust_desktop_entry (file: string, log: logger): Promise<void>
 {
   // In particular, GNOME may require the user to explicitly trust a
   // launcher placed on the desktop before treating it as something
@@ -945,16 +945,26 @@ trust_desktop_entry (file: string): Promise<void>
   // accordingly.
   //
   // This facility may be unavailable on a perfectly usable Linux
-  // desktop (for example, on one without GVfs). The shortcuts service
-  // treats a failure to apply the mark as non-fatal.
+  // desktop (for example, on one without GVfs, and on one without gio
+  // altogether, which is what we get outside of GNOME). The shortcuts
+  // service leaves it to us to make the most of it, so a failure to
+  // apply the mark only makes it into the log: the shortcut is there,
+  // and the user can still trust it by hand.
   //
   // Put a limit on how long we are prepared to wait for gio. It may
   // need to talk to a service in the user's desktop session and there
   // is little point in holding up the operation indefinitely for this.
   //
-  await promisify (execFile) ("gio",
-                              ["set", file, "metadata::trusted", "true"],
-                              {timeout: 10_000});
+  try
+  {
+    await promisify (execFile) ("gio",
+                                ["set", file, "metadata::trusted", "true"],
+                                {timeout: 10_000});
+  }
+  catch (e)
+  {
+    log.error ("unable to mark the desktop shortcut trusted", e);
+  }
 }
 
 // The implementation of the credential store's encryptor in terms of
@@ -1607,7 +1617,7 @@ main (): Promise<void>
     // installing it in the supplied icons directory.
     //
     icon:       (c): Uint8Array => art_of (c).icon,
-    trust:      trust_desktop_entry,
+    trust:      (f): Promise<void> => trust_desktop_entry (f, log),
 
     // On Windows we leave the creation of the actual shell link to
     // Electron. The service supplies its contents and can deal with
