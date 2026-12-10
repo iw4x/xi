@@ -1114,9 +1114,9 @@ play_present (s: play_state): view | null
     case "play_updating":
     {
       // We may initially have no progress information for the update.
-      // Preserve that distinction in the view so that the renderer can
-      // show indeterminate progress until the operation gives us
-      // something more useful to show.
+      // Preserve that distinction in the view: the renderer shows 0%
+      // without sizes until the operation gives us something more
+      // useful to show.
       //
       return {kind: "play_updating", client, progress: p.progress};
     }

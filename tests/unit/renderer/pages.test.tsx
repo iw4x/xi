@@ -673,6 +673,29 @@ describe ("ready", () =>
   });
 });
 
+test ("without a total, the bar is at 0%", () =>
+{
+  const r = render ({kind:     "updating",
+                     progress: {done: 0, total: 0},
+                     ...fields});
+
+  expect (r.find (".percent").textContent).toBe ("0%");
+  expect (r.find (".fill").style.width).toBe ("0%");
+  expect (r.find ("[role=progressbar]").getAttribute ("aria-valuenow"))
+    .toBe ("0");
+  expect (r.text ()).not.toContain (" of ");
+});
+
+test ("the bar's fill follows the bytes, its percentage rounds down", () =>
+{
+  const r = render ({kind:     "updating",
+                     progress: {done: 2, total: 3},
+                     ...fields});
+
+  expect (r.find (".percent").textContent).toBe ("66%");
+  expect (r.find (".fill").style.width).toMatch (/^66\.66+\d*%$/);
+});
+
 test ("the download estimates the time left once it has seen enough", () =>
 {
   vi.useFakeTimers ({now: 0});

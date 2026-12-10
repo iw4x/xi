@@ -773,6 +773,7 @@ input[type="text"], input[type="password"], input:not([type])
   overflow: hidden;
   border-radius: inherit;
   background: var(--select);
+  transition: width 250ms linear;
 }
 
 .fill::after
@@ -788,22 +789,10 @@ input[type="text"], input[type="password"], input:not([type])
   animation: shine 1.6s ease-in-out infinite;
 }
 
-.track.indeterminate .fill
-{
-  width: 30%;
-  animation: sweep 1.4s ease-in-out infinite;
-}
-
 @keyframes shine
 {
   from { left: -120px; }
   to   { left: 100%; }
-}
-
-@keyframes sweep
-{
-  from { transform: translateX(-100%); }
-  to   { transform: translateX(340%); }
 }
 
 .numbers
@@ -1068,7 +1057,7 @@ select
 
 @media (prefers-reduced-motion: reduce)
 {
-  .spinner, .track.indeterminate .fill, .scrim, .dialog
+  .spinner, .scrim, .dialog
   {
     animation: none;
   }
@@ -1077,6 +1066,11 @@ select
   {
     animation: none;
     visibility: hidden;
+  }
+
+  .fill
+  {
+    transition: none;
   }
 
   .toggle

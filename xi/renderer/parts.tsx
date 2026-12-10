@@ -448,26 +448,40 @@ Bar ({p,
               readonly extra?: string;
               readonly size?:  "small"}): ReactNode
 {
-  // We can receive progress without yet knowing how much work there is
-  // to do. In this case we have no way of working out what fraction of
-  // the operation has been completed and the only useful thing we can
-  // indicate with the bar is that the operation is in progress.
+  // Note that we may have started receiving progress reports by the time
+  // we know how much work there is to do. It is equally possible for us
+  // to get here before we have received the first progress report.
   //
-  // Note that this is distinct from having made no progress on an
-  // operation whose total we know. In that case we have a perfectly
-  // meaningful value of zero percent.
+  // For now we show 0% in both cases. The trouble with an indeterminate
+  // progress bar is that, from the user's point of view, it is difficult
+  // to tell whether anything is actually happening. We expect to have
+  // the total fairly early on, so there seems to be little benefit in
+  // having a separate presentation for this case.
+  //
+  // @@ Revisit if obtaining the total ends up taking a significant
+  //    amount of time.
   //
   const known = p !== null && p.total !== 0;
 
-  // Round the percentage down so that we don't show 100% before all the
-  // bytes accounted for by the progress have been processed. For example,
-  // on a sufficiently large download the last half a percent can still
-  // represent quite a bit of data.
+  // Round the percentage down since we don't want to give the user the
+  // impression that we are done when there is still some work to do.
+  // In particular, on a download of this size, the last half a percent
+  // (which would otherwise be rounded to 100%) can take a fair amount
+  // of time to download.
   //
-  // Use the same value for the width of the fill and for the percentage
-  // we tell the user so that the two agree.
+  // Note that there is no reason to round the percentage when calculating
+  // the width of the bar. Consider, for example, what happens when we
+  // are downloading the game: a single percentage point corresponds to
+  // well over 100 MB of data. If we were to use the rounded value for
+  // the width as well, the bar could remain stationary for quite some
+  // time in spite of us receiving progress reports at regular intervals.
+  //
+  // So we calculate the width from the actual number of bytes accounted
+  // for so far and let the stylesheet take care of the transition from
+  // one width to the next.
   //
   const percent = known ? Math.floor (p.done * 100 / p.total) : 0;
+  const width   = known ? p.done * 100 / p.total : 0;
 
   // The sizes underneath the bar serve to put the percentage into context.
   // Knowing that we have downloaded 90% is considerably more useful if we
@@ -482,35 +496,33 @@ Bar ({p,
     ? `${format_size (p.done)} of ${format_size (p.total)}`
     : "";
 
-  // Use the same markup for the determinate and indeterminate forms of
-  // the bar. The stylesheet takes care of animating the fill when there
-  // is no percentage for us to set its width to.
+  // Until we have the total, there isn't much useful information we can
+  // give the user apart from the fact that we haven't made any measurable
+  // progress yet. In particular, showing the number of bytes processed
+  // so far without any indication of how much there is left to do is
+  // unlikely to be of much help.
   //
-  // Note that in the indeterminate case we omit aria-valuenow altogether.
-  // Supplying zero here would tell assistive technology that the operation
-  // has made zero percent progress, which is something we don't know.
-  //
-  // Similarly, there are no numbers to show underneath an indeterminate
-  // bar. In particular, we don't show the extra text independently of the
-  // numbers since it will normally be an estimate derived from the same
-  // progress.
+  // Note that we suppress the extra text in this case as well. The
+  // expectation here is that the caller will normally use it to show
+  // an estimate of the time remaining, which only makes sense once we
+  // know the total. So we leave that part of the presentation empty
+  // until we can show the sizes.
   //
   return (
     <div className={size === "small" ? "bar small" : "bar"}>
-      <div className={known ? "track" : "track indeterminate"}
+      <div className="track"
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={known ? percent : undefined}>
-        <div className="fill"
-          style={known ? {width: `${String (percent)}%`} : undefined} />
+        aria-valuenow={percent}>
+        <div className="fill" style={{width: `${String (width)}%`}} />
       </div>
-      {known &&
-        <div className="numbers">
-          <span className="percent">{percent}%</span>
-          <span>{extra === undefined ? sizes : `${sizes} · ${extra}`}</span>
-        </div>}
+      <div className="numbers">
+        <span className="percent">{percent}%</span>
+        {known &&
+          <span>{extra === undefined ? sizes : `${sizes} · ${extra}`}</span>}
+      </div>
     </div>
   );
 }
