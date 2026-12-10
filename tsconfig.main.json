@@ -71,6 +71,8 @@
   "include": [
     "xi/xi.ts",
     "xi/preload.ts",
+    "xi/steam-user.d.ts",
+    "xi/steam-user-lzma.ts",
     "xi/main/**/*.ts",
     "xi/shared/**/*.ts"
   ]

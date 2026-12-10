@@ -123,13 +123,15 @@ export const xi: policy = {
   root: "xi/",
 
   // The only parts of the application that need to know that we are
-  // running under Electron are xi.ts and the preload script.
+  // running under Electron are xi.ts and the preload script, and only
+  // xi.ts sees steam-user, which the Steam adapter gets through its own
+  // interface.
   //
   // Seeing that we permit arbitrary third-party packages in several
   // of the zones below, we need to make an exception for electron
   // if we want to keep its use confined to those two.
   //
-  reserved: ["electron"],
+  reserved: ["electron", "steam-user"],
 
   zones: [
     // This code is intended to be usable in both processes without
@@ -362,6 +364,33 @@ export const xi: policy = {
       dynamic:      false,
     },
 
+    // The LZMA decoder that the bundle gives steam-user in place of the
+    // one it can't find (see the file).
+    //
+    {
+      name:         "steam-user-lzma",
+      path:         "xi/steam-user-lzma.ts",
+      tsconfig:     "tsconfig.main.json",
+      imports:      [],
+      type_imports: [],
+      packages:     ["lzma"],
+      builtins:     false,
+      dynamic:      false,
+    },
+
+    // The steam-user declarations, which import nothing.
+    //
+    {
+      name:         "steam-user",
+      path:         "xi/steam-user.d.ts",
+      tsconfig:     "tsconfig.main.json",
+      imports:      [],
+      type_imports: [],
+      packages:     [],
+      builtins:     false,
+      dynamic:      false,
+    },
+
     // The preload script, which runs in the page's process with access
     // to Electron's IPC and exposes the page's only way to the main
     // process. It needs Electron, which is why it is a zone of its own
@@ -448,7 +477,7 @@ export const xi: policy = {
         "shared",
       ],
       type_imports: [],
-      packages:     ["*", "electron"],
+      packages:     ["*", "electron", "steam-user"],
       builtins:     true,
       dynamic:      true,
     },

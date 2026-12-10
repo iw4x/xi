@@ -38,7 +38,11 @@ const root = import.meta.dirname;
 //    two is sufficiently obvious.
 //
 const shared   = ["xi/shared/**/*.ts"];
-const main     = ["xi/xi.ts", "xi/preload.ts", "xi/main/**/*.ts"];
+const main     = ["xi/xi.ts",
+                  "xi/preload.ts",
+                  "xi/steam-user.d.ts",
+                  "xi/steam-user-lzma.ts",
+                  "xi/main/**/*.ts"];
 const renderer = ["xi/renderer/**/*.ts",
                   "xi/renderer/**/*.tsx",
                   "tests/unit/renderer/**/*.tsx"];
@@ -588,6 +592,16 @@ export default defineConfig (
                    "[property.name='random']",
          message:  "the core is deterministic"},
       ],
+    },
+  },
+  {
+    // The declarations of steam-user and lzma, which spell their names
+    // their own way, and which nothing else of ours names: the composition
+    // root maps them onto the Steam adapter's.
+    //
+    files: ["xi/steam-user.d.ts"],
+    rules: {
+      "@typescript-eslint/naming-convention": "off",
     },
   }
 );

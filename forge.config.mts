@@ -1,4 +1,16 @@
 import {
+  readFileSync,
+} from "node:fs";
+
+import {
+  createRequire,
+} from "node:module";
+
+import {
+  resolve,
+} from "node:path";
+
+import {
   FuseV1Options,
   FuseVersion,
 } from "@electron/fuses";
@@ -13,13 +25,17 @@ import {
 
 import MiniCssExtractPlugin from "mini-css-extract-plugin";
 
+import webpack from "webpack";
+
 import type {
   ForgeConfig,
 } from "@electron-forge/shared-types";
 
 import type {
+  Compiler,
   Configuration,
   RuleSetRule,
+  WebpackPluginInstance,
 } from "webpack";
 
 // The kind of build we are making. Normally we want the build that we
@@ -77,10 +93,47 @@ typescript (tsconfig: string): RuleSetRule
   };
 }
 
+// Steam's public key, which steam-user's crypto (@doctormckay/steam-crypto)
+// reads at load time from beside its own index.js. Bundled, that is beside
+// our bundle, so we put a copy there.
+//
+class steam_key_plugin implements WebpackPluginInstance
+{
+  apply (c: Compiler): void
+  {
+    const file = createRequire (import.meta.url).resolve (
+      "@doctormckay/steam-crypto/system.pem");
+
+    c.hooks.thisCompilation.tap ("steam_key_plugin", (k) =>
+    {
+      k.hooks.processAssets.tap (
+        {name:  "steam_key_plugin",
+         stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL},
+        () =>
+        {
+          k.emitAsset ("system.pem",
+                       new webpack.sources.RawSource (readFileSync (file)));
+        });
+    });
+  }
+}
+
 const main: Configuration = {
   entry:   "./xi/xi.ts",
   module:  {rules: [typescript ("tsconfig.main.json")]},
   resolve: {extensions: [".ts", "..."]},
+  plugins: [
+    new steam_key_plugin (),
+
+    // steam-user loads its LZMA decoder with a require of a name it
+    // computes, which webpack turns into a context that contains nothing.
+    // Give that context the one name we provide (see the file).
+    //
+    new webpack.ContextReplacementPlugin (
+      /steam-user[\\/]components$/,
+      resolve ("xi"),
+      {lzma: "./steam-user-lzma.ts"}),
+  ],
 };
 
 const renderer: Configuration = {
