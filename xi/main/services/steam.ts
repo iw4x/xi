@@ -12,6 +12,7 @@ import type {
 
 import type {
   clock,
+  logger,
   session_id,
   steam,
   steam_credentials,
@@ -135,6 +136,7 @@ export interface steam_deps
 
   readonly events:      steam_events;
   readonly clock:       clock;
+  readonly log:         logger;
 }
 
 // The amount of time we are prepared to wait for Steam to make progress on
@@ -699,7 +701,7 @@ export class steam_sessions implements steam
     //    accumulate callbacks here. Perhaps we should arrange to remove
     //    them as part of giving up on the wait.
     //
-    return this.#bounded (p.then (() => ({
+    return this.#bounded ("ownership", p.then (() => ({
       owns_app:   (id: number) => s.client.owns_app (id),
       owns_depot: (id: number) => s.client.owns_depot (id),
     })), sig);
@@ -723,7 +725,9 @@ export class steam_sessions implements steam
     // installation. We simply obtain the corresponding manifest through
     // the account's Steam session.
     //
-    return this.#bounded (s.client.manifest (app, depot, gid), sig);
+    return this.#bounded ("manifest",
+                          s.client.manifest (app, depot, gid),
+                          sig);
   }
 
   chunk (
@@ -747,7 +751,7 @@ export class steam_sessions implements steam
     // steam-user has stopped downloading the chunk. All we can do at
     // this level is stop waiting for it.
     //
-    return this.#bounded (s.client.chunk (app, depot, sha), sig);
+    return this.#bounded ("chunk", s.client.chunk (app, depot, sha), sig);
   }
 
   current (ss: session_id): steam_credentials | null
@@ -833,7 +837,8 @@ export class steam_sessions implements steam
   // still complete sometime later, at which point we have no further
   // use for whatever it gives us.
   //
-  #bounded<value> (p: Promise<value>,
+  #bounded<value> (request: string,
+                   p: Promise<value>,
                    sig: AbortSignal): Promise<steam_result<value>>
   {
     return new Promise ((resolve) =>
@@ -908,7 +913,13 @@ export class steam_sessions implements steam
       //
       cancel = this.#deps.clock.at (
         this.#deps.clock.now_ms () + timeout_ms,
-        () => {settle ({kind: "failed", error: {kind: "timeout"}});});
+        () =>
+        {
+          if (!settled)
+            this.#deps.log.warn ("steam request timed out", {request});
+
+          settle ({kind: "failed", error: {kind: "timeout"}});
+        });
 
       // Observe both possible outcomes of the underlying request. We need
       // the rejection handler even if, by the time the request fails,
@@ -923,7 +934,12 @@ export class steam_sessions implements steam
       p.then ((v) => {settle ({kind: "done", value: v});},
               (e: unknown) =>
               {
-                settle ({kind: "failed", error: steam_error_of (e)});
+                const x = steam_error_of (e);
+
+                if (!settled && x.kind === "other")
+                  this.#deps.log.error ("steam request failed", e, {request});
+
+                settle ({kind: "failed", error: x});
               });
     });
   }

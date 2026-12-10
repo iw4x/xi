@@ -1492,6 +1492,7 @@ main (): Promise<void>
   const steam = new steam_sessions ({
     make_client: make_steam_client,
     clock,
+    log,
     events:      {
       guard: (ss, c, wrong_code): void =>
       {

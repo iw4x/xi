@@ -19,6 +19,8 @@ import {
 
 import type {
   clock,
+  log_fields,
+  logger,
   session_id,
   steam_sign_in,
   steam_sign_in_result,
@@ -51,6 +53,7 @@ interface fake
   readonly tokens:   [session_id, string][];
   readonly owned:    {apps: number[]; depots: number[]};
   readonly held:     PromiseWithResolvers<unknown>;
+  readonly logs:     [string, string, log_fields | undefined][];
 
   advance (ms: number): void;
 }
@@ -64,7 +67,15 @@ make_fake (): fake
   const timers: {at_ms: number; f: () => void; live: boolean}[] = [];
   const owned: fake["owned"]     = {apps: [10190], depots: [10182]};
   const held = Promise.withResolvers<unknown> ();
+  const logs: fake["logs"] = [];
   let now = 0;
+
+  const log: logger = {
+    debug: (what, fields): void => {logs.push (["debug", what, fields]);},
+    info:  (what, fields): void => {logs.push (["info", what, fields]);},
+    warn:  (what, fields): void => {logs.push (["warn", what, fields]);},
+    error: (what, _e, fields): void => {logs.push (["error", what, fields]);},
+  };
 
   const c: clock = {
     now_ms: () => now,
@@ -92,8 +103,10 @@ make_fake (): fake
         t.f ();
       }
     },
+    logs,
     sessions: new steam_sessions ({
       clock:       c,
+      log,
       events:      {
         guard: (ss, ch, wrong): void => {guards.push ([ss, ch, wrong]);},
         token: (ss, t): void => {tokens.push ([ss, t.reveal ()]);},
@@ -396,6 +409,20 @@ describe ("calls through a session", () =>
 
     expect (await r).toEqual (
       {kind: "failed", error: {kind: "eresult", eresult: 84}});
+    expect (f.logs).toEqual ([]);
+  });
+
+  test ("an error without an EResult is logged with its request", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.manifest (ss, 10190, 10183, "held", sig);
+    f.held.reject (new Error ("socket hang up"));
+
+    expect ((await r).kind).toBe ("failed");
+    expect (f.logs).toEqual (
+      [["error", "steam request failed", {request: "manifest"}]]);
   });
 
   test ("Steam that doesn't answer times out", async () =>
@@ -407,6 +434,23 @@ describe ("calls through a session", () =>
 
     f.advance (45_000);
     expect (await r).toEqual ({kind: "failed", error: {kind: "timeout"}});
+    expect (f.logs).toEqual (
+      [["warn", "steam request timed out", {request: "ownership"}]]);
+  });
+
+  test ("a failure after the timeout isn't logged again", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.manifest (ss, 10190, 10183, "held", sig);
+
+    f.advance (45_000);
+    await r;
+    f.held.reject (new Error ("late"));
+    await f.held.promise.catch (() => {});
+
+    expect (f.logs.map ((l) => l[1])).toEqual (["steam request timed out"]);
   });
 
   test ("an abort cancels the wait, and leaves the session", async () =>
