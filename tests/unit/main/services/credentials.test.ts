@@ -215,4 +215,32 @@ describe ("remove", () =>
 
     expect ((await make_store ().remove ()).kind).toBe ("failed");
   });
+  // The runtime doesn't wait for a save, so a removal can be asked for
+  // while one is still encrypting.
+  //
+  test ("a removal waits for the save asked for before it", async () =>
+  {
+    const d = Promise.withResolvers<Uint8Array> ();
+    const s = make_store ({...make_encryptor (), encrypt: () => d.promise});
+
+    const saving   = s.save ("user", new secret (token));
+    const removing = s.remove ();
+
+    d.resolve (Buffer.from (token).reverse ());
+
+    expect (await saving).toEqual ({kind: "done"});
+    expect (await removing).toEqual ({kind: "done"});
+    expect (await readdir (dir)).toEqual ([]);
+  });
+
+  test ("a save that throws doesn't hold up the removal after it", async () =>
+  {
+    const s = make_store ({
+      ...make_encryptor (),
+      available: () => Promise.reject (new Error ("no keyring")),
+    });
+
+    await expect (s.save ("user", new secret (token))).rejects.toThrow ();
+    expect (await s.remove ()).toEqual ({kind: "done"});
+  });
 });

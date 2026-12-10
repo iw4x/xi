@@ -48,6 +48,13 @@ export class file_credential_store implements credential_store
   readonly #log:  logger;
   readonly #ops:  atomic_ops;
 
+  // The last save and removal asked for, settled either way. The runtime
+  // doesn't wait for a save, so one can still run when a removal is asked
+  // for, and the removal must not finish first only to have the save write
+  // the token back.
+  //
+  #last: Promise<void> = Promise.resolve ();
+
   constructor (path: string,
                enc: encryptor,
                log: logger,
@@ -98,7 +105,27 @@ export class file_credential_store implements credential_store
     }
   }
 
-  async save (account: string, token: secret): Promise<commit_result>
+  save (account: string, token: secret): Promise<commit_result>
+  {
+    return this.#queue (() => this.#save (account, token));
+  }
+
+  remove (): Promise<commit_result>
+  {
+    return this.#queue (() => this.#remove ());
+  }
+
+  // Run f once everything asked for before it has settled.
+  //
+  #queue (f: () => Promise<commit_result>): Promise<commit_result>
+  {
+    const r = this.#last.then (f);
+
+    this.#last = r.then (() => {}, () => {});
+    return r;
+  }
+
+  async #save (account: string, token: secret): Promise<commit_result>
   {
     if (!await this.#enc.available ())
     {
@@ -124,7 +151,7 @@ export class file_credential_store implements credential_store
     }
   }
 
-  async remove (): Promise<commit_result>
+  async #remove (): Promise<commit_result>
   {
     try
     {
