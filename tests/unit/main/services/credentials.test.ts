@@ -64,15 +64,11 @@ function
 make_encryptor (available = true, decrypts = true): encryptor
 {
   return {
-    available: () => available,
-    encrypt:   (text): Uint8Array => Buffer.from (text).reverse (),
-    decrypt:   (data): string =>
-    {
-      if (!decrypts)
-        throw new Error ("the keyring changed");
-
-      return Buffer.from (data).reverse ().toString ();
-    },
+    available: () => Promise.resolve (available),
+    encrypt:   (text) => Promise.resolve (Buffer.from (text).reverse ()),
+    decrypt:   (data) => decrypts
+      ? Promise.resolve (Buffer.from (data).reverse ().toString ())
+      : Promise.reject (new Error ("the keyring changed")),
   };
 }
 

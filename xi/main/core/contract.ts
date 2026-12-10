@@ -294,12 +294,12 @@ export interface store
 //
 export interface encryptor
 {
-  available (): boolean;
-  encrypt (text: string): Uint8Array;
+  available (): Promise<boolean>;
+  encrypt (text: string): Promise<Uint8Array>;
 
-  // Throw if the data can't be decrypted (the keyring changed, say).
+  // Reject if the data can't be decrypted (the keyring changed, say).
   //
-  decrypt (data: Uint8Array): string;
+  decrypt (data: Uint8Array): Promise<string>;
 }
 
 // The saved Steam refresh token and the account it belongs to.

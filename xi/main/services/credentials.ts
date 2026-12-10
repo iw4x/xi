@@ -72,7 +72,7 @@ export class file_credential_store implements credential_store
       return not_found (e) ? {kind: "none"} : {kind: "failed", error: e};
     }
 
-    if (!this.#enc.available ())
+    if (!await this.#enc.available ())
     {
       this.#log.info ("no secret store for the saved token");
       return {kind: "none"};
@@ -88,7 +88,7 @@ export class file_credential_store implements credential_store
 
     try
     {
-      const token = new secret (this.#enc.decrypt (f.data));
+      const token = new secret (await this.#enc.decrypt (f.data));
       return {kind: "saved", account: f.account, token};
     }
     catch (e)
@@ -100,7 +100,7 @@ export class file_credential_store implements credential_store
 
   async save (account: string, token: secret): Promise<commit_result>
   {
-    if (!this.#enc.available ())
+    if (!await this.#enc.available ())
     {
       this.#log.info ("no secret store, so the token isn't saved");
       return {kind: "done"};
@@ -108,7 +108,7 @@ export class file_credential_store implements credential_store
 
     try
     {
-      const data = this.#enc.encrypt (token.reveal ());
+      const data = await this.#enc.encrypt (token.reveal ());
       const text = JSON.stringify ({
         version: 1,
         account,
