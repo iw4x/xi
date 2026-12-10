@@ -1,9 +1,11 @@
 import {
   execFile,
+  spawn,
 } from "node:child_process";
 
 import {
   readFile,
+  realpath,
 } from "node:fs/promises";
 
 import {
@@ -46,6 +48,10 @@ import {
 import {
   boot,
 } from "./main/core/step";
+
+import {
+  copy_synced,
+} from "./main/platform/atomic-file";
 
 import {
   channel,
@@ -124,6 +130,14 @@ import type {
 import type {
   event,
 } from "./main/core/event";
+
+import type {
+  boot_mode,
+} from "./main/core/step";
+
+import type {
+  install_xi_deps,
+} from "./main/operations/install-xi";
 
 import type {
   client_id,
@@ -230,15 +244,24 @@ xi_path (p: platform): string
   return process.env["APPIMAGE"] ?? e;
 }
 
-// Load the clients' images, the IW4x launcher's, which forge packages as an
-// extra resource and which otherwise come from the repository.
+// Return the directory of the files that forge packages as extra resources
+// (the clients' images, Xi's icon), which otherwise come from the
+// repository's assets.
+//
+function
+resources_directory (): string
+{
+  return app.isPackaged
+    ? process.resourcesPath
+    : join (app.getAppPath (), "assets");
+}
+
+// Load the clients' images, the IW4x launcher's.
 //
 async function
 load_artwork (): Promise<ReadonlyMap<client_id, client_art>>
 {
-  const dir = app.isPackaged
-    ? join (process.resourcesPath, "artwork")
-    : join (app.getAppPath (), "assets", "artwork");
+  const dir = join (resources_directory (), "artwork");
 
   const r = new Map<client_id, client_art> ();
 
@@ -255,6 +278,75 @@ load_artwork (): Promise<ReadonlyMap<client_id, client_art>>
   }
 
   return r;
+}
+
+// Return the real path of a file, null if there is none.
+//
+async function
+real_path (path: string): Promise<string | null>
+{
+  try
+  {
+    return await realpath (path);
+  }
+  catch
+  {
+    return null;
+  }
+}
+
+// Return how Xi boots. Only a packaged Xi on Linux runs from an AppImage
+// (APPIMAGE, which its runtime sets), and only one that isn't the installed
+// Xi installs it, and hands over to it once there is one.
+//
+async function
+boot_mode_of (p: platform, installed: string): Promise<boot_mode>
+{
+  const a = process.env["APPIMAGE"];
+
+  if (p !== "linux" || !app.isPackaged || a === undefined)
+    return {kind: "installed"};
+
+  const i = await real_path (installed);
+
+  if (i !== null && i === await real_path (a))
+    return {kind: "installed"};
+
+  return i !== null
+    ? {kind: "hand_over"}
+    : {kind: "install_xi", destination: installed};
+}
+
+// Start the installed Xi, detached, resolving once it has started. It needs
+// our single-instance lock, which we give up first and ask for again when
+// it doesn't start. It starts with none of our arguments and without what
+// the AppImage's runtime set for us, which its own sets again.
+//
+function
+start_installed (installed: string): Promise<void>
+{
+  const ours = new Set (["APPIMAGE", "APPDIR", "ARGV0", "OWD"]);
+  const env  = Object.fromEntries (
+    Object.entries (process.env).filter (([k]) => !ours.has (k)));
+
+  return new Promise ((resolve, reject) =>
+  {
+    app.releaseSingleInstanceLock ();
+
+    const c = spawn (installed, [], {detached: true, stdio: "ignore", env});
+
+    c.once ("spawn", () =>
+    {
+      c.unref ();
+      resolve ();
+    });
+
+    c.once ("error", (e) =>
+    {
+      app.requestSingleInstanceLock ();
+      reject (e);
+    });
+  });
 }
 
 // Mark a desktop entry as trusted, which GNOME wants before it starts one
@@ -405,6 +497,8 @@ main (): Promise<void>
   const icons       = join (data_home (p), "xi", "icons");
   const xi          = xi_path (p);
   const art         = await load_artwork ();
+  const installed   = join (data_home (p), "xi", "Xi.AppImage");
+  const mode        = await boot_mode_of (p, installed);
   const clock       = make_clock ();
   const store       = new file_store (join (user_data, "state.json"));
   const credentials = new file_credential_store (
@@ -480,6 +574,26 @@ main (): Promise<void>
     wait:             (ms): Promise<void> => sleep (ms),
   });
 
+  // What installing Xi needs, when Xi runs from an AppImage that isn't the
+  // installed one.
+  //
+  const source = process.env["APPIMAGE"];
+
+  const installer: install_xi_deps | null =
+    mode.kind === "installed" || source === undefined
+      ? null
+      : {
+        source,
+        destination: installed,
+        icon:        await readFile (join (resources_directory (),
+                                           "xi.png")),
+        icon_file:   join (data_home (p), "xi", "xi.png"),
+        entry_file:  join (data_home (p), "applications", "xi.desktop"),
+        copy:        copy_synced,
+        log,
+        start:       (): Promise<void> => start_installed (installed),
+      };
+
   const run = make_run ({
     steam,
     cdn,
@@ -494,6 +608,7 @@ main (): Promise<void>
     free_space:      (path) => node_drives_io.free_size (path),
     find_steam_root: () => find_steam_root (),
     list_drives:     () => list_drives (),
+    installer,
   });
 
   // Open the window, and the channel to its page. A message counts only
@@ -566,7 +681,7 @@ main (): Promise<void>
           throw r.error;
       },
     },
-  }, boot ({kind: "installed"}));
+  }, boot (mode));
 
   w.on ("close", (e) =>
   {

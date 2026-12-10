@@ -75,6 +75,7 @@ make_deps (o: Partial<run_deps> = {}): run_deps
     find_steam_root: refuse ("find_steam_root"),
     list_drives:     refuse ("list_drives"),
     icons:           "/icons",
+    installer:       null,
     ...o,
   };
 }
@@ -125,13 +126,34 @@ test ("a request reaches its operation with its fields", async () =>
                outcome:   {kind: "done", value: {kind: "not_owned"}}});
 });
 
-const step8 = ["install_xi", "hand_over"] as const;
+const installing = ["install_xi", "hand_over"] as const;
 
-test.each (step8) ("%s isn't available", async (n) =>
+test.each (installing) ("%s isn't available installed", async (n) =>
 {
   const run = make_run (make_deps ());
 
   await expect (run (make_op_id<"mutating"> (1), {operation: n}, sig,
                      () => {}))
     .rejects.toThrow ("isn't available");
+});
+
+test ("hand_over starts the installed copy", async () =>
+{
+  let started = 0;
+  const run = make_run (make_deps ({installer: {
+    source:      "/a/Xi.AppImage",
+    destination: "/b/Xi.AppImage",
+    icon:        new Uint8Array (),
+    icon_file:   "/b/xi.png",
+    entry_file:  "/c/xi.desktop",
+    copy:        refuse ("copy"),
+    log:         {debug: ignore, info: ignore, warn: ignore, error: ignore},
+    start:       (): Promise<void> => {started++; return Promise.resolve ();},
+  }}));
+
+  expect (await run (make_op_id<"mutating"> (1), {operation: "hand_over"},
+                     sig, () => {}))
+    .toEqual ({operation: "hand_over",
+               outcome:   {kind: "done", value: null}});
+  expect (started).toBe (1);
 });

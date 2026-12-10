@@ -11,6 +11,11 @@ import {
 } from "./fetch-history";
 
 import {
+  make_hand_over,
+  make_install_xi,
+} from "./install-xi";
+
+import {
   make_load,
 } from "./load";
 
@@ -64,6 +69,10 @@ import type {
 } from "./download";
 
 import type {
+  install_xi_deps,
+} from "./install-xi";
+
+import type {
   remove_deps,
 } from "./remove";
 
@@ -97,7 +106,14 @@ import type {
 //
 
 export type run_deps =
-  download_deps & remove_deps & shortcuts_deps & survey_deps & update_deps;
+  download_deps & remove_deps & shortcuts_deps & survey_deps & update_deps &
+  {
+    // What installing Xi needs, when Xi runs from an AppImage that isn't
+    // the installed one, and null otherwise: the machine only asks for
+    // install_xi and hand_over when it booted that way.
+    //
+    readonly installer: install_xi_deps | null;
+  };
 
 export type run = (
   op:     op_id,
@@ -126,6 +142,10 @@ make_run (deps: run_deps): run
   const find_missing        = make_find_missing (deps);
   const abandon_session     = make_abandon_session (deps);
   const disconnect          = make_disconnect (deps);
+
+  const i          = deps.installer;
+  const install_xi = i !== null ? make_install_xi (i) : null;
+  const hand_over  = i !== null ? make_hand_over (i) : null;
 
   const none = (): void => {};
 
@@ -200,12 +220,22 @@ make_run (deps: run_deps): run
         return {operation: rq.operation,
                 outcome:   await disconnect (rq.session, sig, none)};
 
-      // Installing Xi and handing over come with play mode. Xi boots as
-      // installed until then, from which the machine never asks for them.
-      //
       case "install_xi":
+      {
+        if (install_xi === null)
+          throw new contract_error ("install_xi isn't available");
+
+        return {operation: rq.operation,
+                outcome:   await install_xi (null, sig, none)};
+      }
       case "hand_over":
-        throw new contract_error (`${rq.operation} isn't available`);
+      {
+        if (hand_over === null)
+          throw new contract_error ("hand_over isn't available");
+
+        return {operation: rq.operation,
+                outcome:   await hand_over (null, sig, none)};
+      }
     }
   };
 }
