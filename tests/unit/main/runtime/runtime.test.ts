@@ -67,6 +67,7 @@ import type {
 //
 interface started
 {
+  readonly op:     op_id;
   readonly rq:     request;
   readonly sig:    AbortSignal;
   readonly report: (p: download_progress) => void;
@@ -115,10 +116,10 @@ make_fakes (): fakes
 {
   const f: fakes = {
     deps:      {
-      run:     (rq, sig, report) =>
+      run:     (op, rq, sig, report) =>
       {
         const done = Promise.withResolvers<result> ();
-        f.started.push ({rq, sig, report, done});
+        f.started.push ({op, rq, sig, report, done});
         return done.promise;
       },
       steam:   {submit_code: (_ss, code) => {f.codes.push (code.reveal ());}},
@@ -224,9 +225,13 @@ describe ("operations", () =>
   {
     const f = make_fakes ();
 
-    new runtime (f.deps, boot ({kind: "installed"}));
+    const t = boot ({kind: "installed"});
+
+    new runtime (f.deps, t);
 
     expect (nth (f, 0).rq).toEqual ({operation: "load"});
+    expect (t.effects).toContainEqual (
+      {kind: "start", op: nth (f, 0).op, request: {operation: "load"}});
     expect (f.published).toEqual ([]);
   });
 
@@ -305,10 +310,10 @@ describe ("operations", () =>
     const run = f.deps.run;
     const rt  = new runtime ({
       ...f.deps,
-      run: (rq, sig, report): Promise<result> =>
+      run: (op, rq, sig, report): Promise<result> =>
       {
         report ({phase: "depots", done: 1, total: 2});
-        return run (rq, sig, report);
+        return run (op, rq, sig, report);
       },
     }, downloading_started ());
 

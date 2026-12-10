@@ -62,9 +62,11 @@ import type {
 //
 export interface runtime_deps
 {
-  // Start the operation that the request names.
+  // Start the operation that the request names, under its id (a sign-in's
+  // id is also its session's).
   //
   readonly run: (
+    op:     op_id,
     rq:     request,
     sig:    AbortSignal,
     report: (p: download_progress) => void
@@ -308,7 +310,7 @@ export class runtime
 
     try
     {
-      p = this.#deps.run (rq, l.controller.signal, report);
+      p = this.#deps.run (op, rq, l.controller.signal, report);
     }
     catch (x)
     {
