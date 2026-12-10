@@ -17,6 +17,10 @@ import {
 } from "../../../../xi/main/core/step";
 
 import {
+  main_machine,
+} from "../../../../xi/main/core/machine";
+
+import {
   runtime,
 } from "../../../../xi/main/runtime/runtime";
 
@@ -51,6 +55,7 @@ import type {
 
 import type {
   phase,
+  state,
 } from "../../../../xi/main/core/state";
 
 import type {
@@ -90,7 +95,7 @@ interface log_record
 
 interface fakes
 {
-  readonly deps:      runtime_deps;
+  readonly deps:      runtime_deps<state>;
   readonly started:   started[];
   readonly published: presentation[];
   readonly timers:    timer[];
@@ -116,6 +121,7 @@ make_fakes (): fakes
 {
   const f: fakes = {
     deps:      {
+      machine: main_machine,
       run:     (op, rq, sig, report) =>
       {
         const done = Promise.withResolvers<result> ();
@@ -200,7 +206,7 @@ shown (f: fakes): presentation | undefined
 }
 
 function
-intent_of (rt: runtime, it: secured_intent): event
+intent_of (rt: runtime<state>, it: secured_intent): event
 {
   return {kind:       "intent",
           generation: rt.state ().counters.generation,

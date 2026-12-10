@@ -46,6 +46,10 @@ import {
 } from "./shared/contract-error";
 
 import {
+  main_machine,
+} from "./main/core/machine";
+
+import {
   boot,
 } from "./main/core/step";
 
@@ -130,6 +134,10 @@ import type {
 import type {
   event,
 } from "./main/core/event";
+
+import type {
+  state,
+} from "./main/core/state";
 
 import type {
   boot_mode,
@@ -481,7 +489,7 @@ main (): Promise<void>
   // everything it needs is there. Nothing dispatches before then: Steam's
   // events need a sign-in, and the window's need the window.
   //
-  let rt: runtime | null = null;
+  let rt: runtime<state> | null = null;
 
   const dispatch = (e: event): void =>
   {
@@ -645,6 +653,7 @@ main (): Promise<void>
   let exited = false;
 
   rt = new runtime ({
+    machine: main_machine,
     run,
     clock,
     log,

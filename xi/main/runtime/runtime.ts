@@ -11,14 +11,6 @@ import {
   operation_classes,
 } from "../core/effect";
 
-import {
-  present,
-} from "../core/present";
-
-import {
-  step,
-} from "../core/step";
-
 import type {
   presentation,
 } from "../../shared/message";
@@ -50,18 +42,18 @@ import type {
 } from "../core/event";
 
 import type {
-  state,
-} from "../core/state";
-
-import type {
-  transition,
-} from "../core/step";
+  machine,
+} from "../core/machine";
 
 // What the runtime gets from outside the machine (see the composition
 // root).
 //
-export interface runtime_deps
+export interface runtime_deps<s>
 {
+  // The machine that the runtime runs, over its state s.
+  //
+  readonly machine: machine<s>;
+
   // Start the operation that the request names, under its id (a sign-in's
   // id is also its session's).
   //
@@ -112,15 +104,23 @@ internal_result (n: operation_name): result
 // Note that an event raised while another one is processed (by an effect,
 // synchronously) waits in the queue, so step() is never reentered.
 //
-export class runtime
+// A transition of the machine over s: its next state and the effects.
+//
+export interface transition<s>
 {
-  readonly #deps:   runtime_deps;
+  readonly state:   s;
+  readonly effects: readonly effect[];
+}
+
+export class runtime<s>
+{
+  readonly #deps:   runtime_deps<s>;
   readonly #queue:  event[] = [];
   readonly #live:   Map<op_id, live_operation> = new Map ();
   readonly #saves:  Set<Promise<void>> = new Set ();
   readonly #timers: Set<() => void> = new Set ();
 
-  #s:         state;
+  #s:         s;
   #draining = false;
   #faulted  = false;
   #quitting = false;
@@ -129,7 +129,7 @@ export class runtime
 
   // Start with the machine's first transition (see boot()).
   //
-  constructor (deps: runtime_deps, t: transition)
+  constructor (deps: runtime_deps<s>, t: transition<s>)
   {
     this.#deps = deps;
     this.#s    = t.state;
@@ -150,7 +150,7 @@ export class runtime
 
   // The machine's current state.
   //
-  state (): state
+  state (): s
   {
     return this.#s;
   }
@@ -206,11 +206,11 @@ export class runtime
 
   #process (e: event): void
   {
-    let t: transition;
+    let t: transition<s>;
 
     try
     {
-      t = step (this.#s, e);
+      t = this.#deps.machine.step (this.#s, e);
     }
     catch (x)
     {
@@ -230,7 +230,7 @@ export class runtime
   // Store the state, carry out the effects in order, publish the view if it
   // changed, and exit if it is time.
   //
-  #apply (t: transition): void
+  #apply (t: transition<s>): void
   {
     this.#s = t.state;
 
@@ -425,12 +425,13 @@ export class runtime
   //
   #publish (): void
   {
-    const v = present (this.#s);
+    const v = this.#deps.machine.present (this.#s);
 
     if (v === null)
       return;
 
-    const m: presentation = {generation: this.#s.counters.generation, view: v};
+    const g = this.#deps.machine.generation (this.#s);
+    const m: presentation = {generation: g, view: v};
     const j = JSON.stringify (m);
 
     if (j === this.#shown)
@@ -452,9 +453,9 @@ export class runtime
 
     this.#faulted = true;
     this.#deps.publish ({
-      generation: make_generation (this.#s.counters.generation + 1),
-      view:       {kind:    "failed",
-                   failure: {code: "XI-0001", class: "other"}},
+      generation: make_generation (
+        this.#deps.machine.generation (this.#s) + 1),
+      view:       this.#deps.machine.fault (this.#s),
     });
   }
 
