@@ -9,6 +9,7 @@ import type {
 } from "electron";
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
+declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
 
 function
 harden_web_contents (wc: WebContents): void
@@ -35,6 +36,7 @@ open_window (): BrowserWindow
   const w = new BrowserWindow ({
     show: false,
     webPreferences: {
+      preload:          MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       sandbox:          true,
       contextIsolation: true,
       nodeIntegration:  false,

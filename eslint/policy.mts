@@ -122,12 +122,12 @@ export interface policy
 export const xi: policy = {
   root: "xi/",
 
-  // For now the only part of the application that needs to know
-  // that we are running under Electron is xi.ts.
+  // The only parts of the application that need to know that we are
+  // running under Electron are xi.ts and the preload script.
   //
   // Seeing that we permit arbitrary third-party packages in several
   // of the zones below, we need to make an exception for electron
-  // if we want to keep its use confined to xi.ts.
+  // if we want to keep its use confined to those two.
   //
   reserved: ["electron"],
 
@@ -329,6 +329,39 @@ export const xi: policy = {
       dynamic:      true,
     },
 
+    // The main process's end of the channel to the renderer. It
+    // decodes what the page sends and hands the machine its events, so
+    // it sees the machine's event type, but nothing of the machine
+    // itself, and nothing of Electron, whose IPC the composition root
+    // adapts to it.
+    //
+    {
+      name:         "ipc",
+      path:         "xi/main/ipc/",
+      tsconfig:     "tsconfig.main.json",
+      imports:      ["ipc", "shared"],
+      type_imports: ["core", "contract"],
+      packages:     [],
+      builtins:     false,
+      dynamic:      false,
+    },
+
+    // The preload script, which runs in the page's process with access
+    // to Electron's IPC and exposes the page's only way to the main
+    // process. It needs Electron, which is why it is a zone of its own
+    // and not part of the renderer's.
+    //
+    {
+      name:         "preload",
+      path:         "xi/preload.ts",
+      tsconfig:     "tsconfig.main.json",
+      imports:      ["shared"],
+      type_imports: [],
+      packages:     ["electron"],
+      builtins:     false,
+      dynamic:      false,
+    },
+
     // As far as the renderer code is concerned, the environment in
     // which it runs should be much the same as that of an ordinary
     // web application.
@@ -347,11 +380,6 @@ export const xi: policy = {
     // For now the number of third-party packages we need here is
     // sufficiently small that we can list them explicitly. If this
     // becomes too onerous, then we can revisit this arrangement.
-    //
-    // @@ Once we have a preload script, we will need to establish
-    //    its dependency rule separately. In particular, we don't
-    //    want its need to use Electron to affect what we permit
-    //    in the renderer.
     //
     {
       name:         "renderer",
@@ -396,6 +424,7 @@ export const xi: policy = {
         "core",
         "contract",
         "runtime",
+        "ipc",
         "operations",
         "services",
         "platform",

@@ -38,7 +38,7 @@ const root = import.meta.dirname;
 //    two is sufficiently obvious.
 //
 const shared   = ["xi/shared/**/*.ts"];
-const main     = ["xi/xi.ts", "xi/main/**/*.ts"];
+const main     = ["xi/xi.ts", "xi/preload.ts", "xi/main/**/*.ts"];
 const renderer = ["xi/renderer/**/*.ts", "xi/renderer/**/*.tsx"];
 const tools    = ["*.ts", "*.mts", "eslint/**/*.mts", "tests/**/*.ts"];
 
@@ -342,14 +342,15 @@ export default defineConfig (
           format:    null,
         },
 
-        // This is the name under which Electron Forge's webpack plugin
-        // makes the renderer entry point available to the main process.
-        // Keep the exception local to this name since we have no say in
-        // how it is spelled.
+        // These are the names under which Electron Forge's webpack plugin
+        // makes the renderer and preload entry points available to the
+        // main process. Keep the exception local to these names since we
+        // have no say in how they are spelled.
         //
         {
           selector: "variable",
-          filter:   {regex: "^MAIN_WINDOW_WEBPACK_ENTRY$", match: true},
+          filter:   {regex: "^MAIN_WINDOW(_PRELOAD)?_WEBPACK_ENTRY$",
+                     match: true},
           format:   null,
         },
 

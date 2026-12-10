@@ -68,5 +68,10 @@
   //    the code in both environments seems sufficient, provided we
   //    exercise some care with what we import there.
   //
-  "include": ["xi/xi.ts", "xi/main/**/*.ts", "xi/shared/**/*.ts"]
+  "include": [
+    "xi/xi.ts",
+    "xi/preload.ts",
+    "xi/main/**/*.ts",
+    "xi/shared/**/*.ts"
+  ]
 }

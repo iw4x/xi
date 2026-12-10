@@ -157,6 +157,12 @@ const config: ForgeConfig = {
 
             html: "./xi/renderer/index.html",
             js:   "./xi/renderer/index.tsx",
+
+            // The script that exposes window.xi to the page. Forge builds
+            // it for Electron's preload target and gives its path to the
+            // main process as MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY.
+            //
+            preload: {js: "./xi/preload.ts"},
           },
         ],
       },
