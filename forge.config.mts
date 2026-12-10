@@ -145,6 +145,11 @@ const config: ForgeConfig = {
     asar: true,
 
     executableName: "xi",
+
+    // The clients' images for the shortcuts and the Steam library, which
+    // Xi reads from resources/artwork at run time.
+    //
+    extraResource: ["assets/artwork"],
   },
   plugins: [
     new WebpackPlugin ({
