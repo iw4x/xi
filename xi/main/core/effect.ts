@@ -7,6 +7,7 @@ import type {
 } from "../../shared/secret";
 
 import type {
+  client,
   shortcut_choice,
 } from "../../shared/view";
 
@@ -56,7 +57,10 @@ export type request =
   | {readonly operation: "abandon_session"; readonly session: session_id}
   | {readonly operation: "disconnect"; readonly session: session_id}
   | {readonly operation: "install_xi"}
-  | {readonly operation: "hand_over"};
+  | {readonly operation: "hand_over"}
+  | {readonly operation:    "launch";
+     readonly installation: installation;
+     readonly client:       client};
 
 export type operation_name = request["operation"];
 
@@ -84,6 +88,7 @@ export const operation_classes: {
   disconnect:          "mutating",
   install_xi:          "mutating",
   hand_over:           "mutating",
+  launch:              "mutating",
 };
 
 export type effect =

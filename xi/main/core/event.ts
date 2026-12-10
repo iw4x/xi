@@ -72,6 +72,7 @@ export interface outcome_map
   readonly disconnect:          outcome<null, failure>;
   readonly install_xi:          outcome<null, failure>;
   readonly hand_over:           outcome<null, failure>;
+  readonly launch:              outcome<null, failure>;
 }
 
 // An outcome with the operation it is of. It is spelled as an index into a

@@ -325,6 +325,7 @@ make_result (operation: operation_name, stopping: boolean, c: number): result
     case "disconnect":
     case "install_xi":
     case "hand_over":
+    case "launch":
       return {operation, outcome: outcome_for (k, f, null)};
   }
 }

@@ -178,7 +178,7 @@ go (s: state,
 // Return the counters with the next generation, for a change within a
 // phase's kind that changes what it offers.
 //
-function
+export function
 advance (cs: counters): counters
 {
   return {...cs, generation: make_generation (cs.generation + 1)};
@@ -189,14 +189,14 @@ advance (cs: counters): counters
 // that calls this names the id in its new phase, the operation is owned
 // before anything can run.
 //
-interface launch<c extends operation_class>
+export interface launch<c extends operation_class>
 {
   readonly op:       op_id<c>;
   readonly counters: counters;
   readonly effect:   effect;
 }
 
-function
+export function
 launch<c extends operation_class> (cs: counters,
                                    c: c,
                                    rq: request): launch<c>
@@ -218,7 +218,7 @@ launch<c extends operation_class> (cs: counters,
 
 // Return the failure as a view shows it.
 //
-function
+export function
 to_failure (f: failure | internal_failure): failure
 {
   return "kind" in f ? {code: "XI-0002", class: "other"} : f;
@@ -245,7 +245,7 @@ reports<n extends operation_name> (r: result,
 // runtime reports each outcome under the id it started the operation with,
 // so a mismatch is a bug.
 //
-function
+export function
 outcome_of<n extends operation_name> (r: result,
                                       n: n): outcome_map[n]
 {

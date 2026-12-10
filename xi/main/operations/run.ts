@@ -228,6 +228,11 @@ make_run (deps: run_deps): run
         return {operation: rq.operation,
                 outcome:   await install_xi (null, sig, none)};
       }
+      // Play mode's launch comes with its operation.
+      //
+      case "launch":
+        throw new contract_error ("launch isn't available");
+
       case "hand_over":
       {
         if (hand_over === null)
