@@ -30,16 +30,18 @@ import type {
 // same generation (progress, a sign-in that goes busy) is shown at once.
 //
 
-// The steps in their order, by the kinds of view that show each.
+// The steps in their order, by the kinds of view that show each. The
+// waiting pages between them (signing in, resolving) aren't steps: they
+// only fade, so that a step after one doesn't seem to go back.
 //
 const steps: readonly (readonly view["kind"][])[] = [
   ["welcome"],
-  ["sign_in", "signing_in"],
+  ["sign_in"],
   ["steam_guard"],
-  ["channel", "resolving"],
+  ["channel"],
   ["location"],
-  ["shortcuts", "committing"],
-  ["downloading", "pausing", "paused", "finishing"],
+  ["shortcuts"],
+  ["downloading", "pausing", "paused"],
   ["ready"],
 ];
 

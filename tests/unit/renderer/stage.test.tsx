@@ -92,6 +92,8 @@ test ("forward and back follow the onboarding's order", () =>
   expect (direction ("location", "channel")).toBe (-1);
   expect (direction ("downloading", "paused")).toBe (0);
   expect (direction ("sign_in", "failed")).toBe (0);
+  expect (direction ("steam_guard", "signing_in")).toBe (0);
+  expect (direction ("signing_in", "steam_guard")).toBe (0);
 });
 
 test ("another view takes the stage", () =>
