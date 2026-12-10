@@ -29,6 +29,7 @@ import {
 } from "../../../../xi/shared/content";
 
 import {
+  count_iw4x,
   make_download,
 } from "../../../../xi/main/operations/download";
 
@@ -242,6 +243,43 @@ test ("the depots, the session ended, IW4x, then the record", async () =>
   expect (f.commits).toEqual ([{version: 2, installation: next}]);
   expect (reports.at (0)?.phase).toBe ("depots");
   expect (reports.at (-1)?.phase).toBe ("iw4x");
+});
+
+test ("progress counts both phases and never goes back", async () =>
+{
+  const reports: download_progress[] = [];
+  await run (make_fake (), undefined, reports);
+
+  const done   = reports.map ((p) => p.done);
+  const totals = new Set (reports.map ((p) => p.total));
+  const last   = reports.at (-1);
+
+  expect (done).toEqual (done.toSorted ((a, b) => a - b));
+  expect (totals.size).toBe (1);
+  expect (last?.done).toBe (last?.total);
+});
+
+test.each ([
+  {what:     "nothing in place",
+   counted:  [100, 40, 0, 40],
+   expected: {done: 100, total: 140}},
+  {what:     "fetching",
+   counted:  [100, 40, 25, 40],
+   expected: {done: 125, total: 140}},
+  {what:     "some in place",
+   counted:  [100, 40, 5, 10],
+   expected: {done: 135, total: 140}},
+  {what:     "shared objects",
+   counted:  [100, 40, 30, 30],
+   expected: {done: 140, total: 140}},
+  {what:     "an engine total past the size",
+   counted:  [100, 40, 50, 50],
+   expected: {done: 140, total: 140}},
+] as const) ("IW4x's count with $what", ({counted, expected}) =>
+{
+  const [depots, size, done, total] = counted;
+
+  expect (count_iw4x (depots, size, done, total)).toEqual (expected);
 });
 
 test ("what doesn't fit is no space, before anything is fetched", async () =>

@@ -597,19 +597,16 @@ export type steam_guard_challenge =
   | {readonly method: "email"; readonly domain: string | null}
   | {readonly method: "device"};
 
-// The progress of the initial installation within its current phase.
+// The progress of the initial installation and the phase it is in.
 //
-// We obtain the base game from Steam before obtaining the IW4x files.
-// These are sufficiently distinct portions of the installation that it
-// makes sense to present their progress separately.
+// We obtain the base game from Steam before obtaining the IW4x files. The
+// byte counts cover both: the total is the depots' plus the IW4x target's,
+// and the IW4x phase carries on from where the depots ended, so the bar
+// never goes back.
 //
-// In particular, the total for the IW4x portion needn't have any relation
-// to the total for the Steam portion. Once we switch phases, the byte
-// counts pertain entirely to the new phase.
-//
-// The phase also gives the renderer a way of establishing that an estimate
-// based on the progress of the preceding phase is no longer applicable
-// (see downloading below).
+// The phase tells the renderer which part of the installation we are
+// working on, and that an estimate based on the progress of the preceding
+// phase is no longer applicable (see downloading below).
 //
 export interface download_fields extends progress
 {
@@ -926,14 +923,11 @@ export type main_view =
   // At this point the progress should remain unchanged until we resume
   // the operation.
   //
-  // Note also that the progress is for the current phase of the
-  // download. Once we finish obtaining the game from Steam and start
-  // obtaining IW4x, both counts describe the latter.
-  //
-  // In particular, the renderer should discard any estimate that it
-  // has accumulated from the progress of the preceding phase. The
-  // change in the counts may otherwise appear to be a fairly large
-  // regression in the progress of the installation.
+  // Note also that the progress covers both phases of the download.
+  // Even so, the renderer should discard any estimate that it has
+  // accumulated from the progress of the preceding phase: the rate at
+  // which we check and fetch IW4x's files has little to do with the
+  // rate at which Steam gave us the depots.
   //
   | ({readonly kind: "downloading"} & download_fields)
   | ({readonly kind: "pausing"} & download_fields)

@@ -110,6 +110,22 @@ make_download (deps: download_deps): download
     const files = ms.flatMap ((m) => m.files);
     const skip  = new Set (files.map ((f) => f.path.toLowerCase ()));
 
+    // From the user's point of view there is a single download in progress
+    // and we would like the progress bar to reflect that. If we were to
+    // report the progress of each phase independently, the bar would reach
+    // 100% once we have all the Steam depots and then go back to 0% as we
+    // start downloading IW4x. To someone who hasn't been following the
+    // details of what we are doing, this could easily look like we have
+    // lost everything we have downloaded so far.
+    //
+    // Since we already have the manifests for the IW4x installation we
+    // are going to produce, we can work out its size before we start
+    // downloading the depots. This allows us to account for the work
+    // that we will do in the second phase in the total that we report
+    // during the first one.
+    //
+    const size = files.reduce ((n, f) => n + f.size, 0);
+
     // Next figure out how much of the depot download we still have to do.
     // Recall that we can get here with a partially downloaded installation
     // (for example, the user paused the download and exited Xi).
@@ -125,7 +141,10 @@ make_download (deps: download_deps): download
     //
     const p = await prepare_depots (
       deps, t, x.session, i.depots, skip, sig,
-      (done, total) => {report ({phase: "depots", done, total});});
+      (done, total) =>
+      {
+        report ({phase: "depots", done, total: total + size});
+      });
 
     if (!("manifests" in p))
       return ended (p);
@@ -148,8 +167,7 @@ make_download (deps: download_deps): download
     //    to tell us how much additional space it actually needs, including
     //    any space needed temporarily during the commit.
     //
-    const required = p.total - p.done +
-                     files.reduce ((n, f) => n + f.size, 0);
+    const required = p.total - p.done + size;
 
     let free: number;
 
@@ -203,7 +221,10 @@ make_download (deps: download_deps): download
     //
     const d = await fetch_depots (
       deps, t, x.session, p, sig,
-      (done, total) => {report ({phase: "depots", done, total});});
+      (done, total) =>
+      {
+        report ({phase: "depots", done, total: total + size});
+      });
 
     // Bail out if we couldn't finish the depots. Note that in this case
     // we haven't reached the point at which we are done with the Steam
@@ -243,7 +264,10 @@ make_download (deps: download_deps): download
     //
     const c = await converge (
       deps, t, ms, sig,
-      (done, total) => {report ({phase: "iw4x", done, total});});
+      (done, total) =>
+      {
+        report ({phase: "iw4x", ...count_iw4x (p.total, size, done, total)});
+      });
 
     if (c.kind !== "done")
       return c;
@@ -282,6 +306,54 @@ make_download (deps: download_deps): download
       ? {kind: "done", value: {kind: "done", installation: next}}
       : {kind: "failed", failure: classify_error (s.error)};
   };
+}
+
+// Translate the progress reported by the IW4x download engine into
+// progress relative to the entire installation.
+//
+export function
+count_iw4x (depots: number,
+            size: number,
+            done: number,
+            total: number): {readonly done: number; readonly total: number}
+{
+  // By the time we get here we have accounted for all the bytes in the
+  // Steam depots. The total we report to the user is still the one we
+  // started with in the depot phase and should remain the same for the
+  // duration of the installation.
+  //
+  const all = depots + size;
+
+  // The somewhat tricky part here is that the download engine accounts
+  // for its work differently from the way we do. It only reports the
+  // bytes it actually needs to fetch, having already established how
+  // much of the target installation it can reconstruct from what is
+  // available locally.
+  //
+  // Consider, for example, an installation for which we already have
+  // half the IW4x files. As far as the user is concerned, that half of
+  // the work is already done. So we start with the difference between
+  // the size of the target installation and what the engine tells us
+  // it still needs to fetch.
+  //
+  // Note that the engine deals in objects and that several files in
+  // the target installation can refer to the same object. As a result,
+  // the difference may be non-zero even if we are installing into an
+  // empty directory. We count the bytes that we won't need to fetch
+  // a second time as already accounted for.
+  //
+  // We don't want the progress to go back into the depot phase should
+  // the engine's total exceed the size we have calculated for the
+  // target. Similarly, we don't want to end up reporting more bytes
+  // than there are in the entire installation. Hence the two clamps.
+  //
+  // @@ Perhaps what we really want here is for the engine to report
+  //    how much of the target installation it has accounted for. This
+  //    way we wouldn't have to reconcile the two ways of counting
+  //    bytes here.
+  //
+  return {done:  Math.min (all, depots + Math.max (0, size - total) + done),
+          total: all};
 }
 
 // Translate an early end of the depot phase into the outcome of the
