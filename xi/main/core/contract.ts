@@ -20,6 +20,8 @@ import type {
 
 import type {
   shortcut_choice,
+  sign_in_failure,
+  steam_guard_challenge,
 } from "../../shared/view";
 
 // What the core and the operations agree on: an operation's identity, its
@@ -489,4 +491,43 @@ export interface steam_library
   // Return true if a list that we understand lacks a client's entry.
   //
   missing (): Promise<boolean>;
+}
+
+// Steam (see services/steam.ts): one session per sign-in, known by the
+// sign-in's id, which the operations use to reach it. What Steam asks and
+// gives along the way (a Steam Guard challenge, a renewed token) goes to
+// the runtime as events.
+//
+export type steam_sign_in =
+  | {readonly kind:     "password";
+     readonly account:  string;
+     readonly password: secret}
+  | {readonly kind:    "token";
+     readonly account: string;
+     readonly token:   secret};
+
+export type steam_sign_in_result =
+  | {readonly kind: "done"; readonly account: string}
+  | {readonly kind: "failed"; readonly failure: sign_in_failure}
+  | {readonly kind: "cancelled"};
+
+export interface steam_events
+{
+  guard (ss: session_id, c: steam_guard_challenge, wrong_code: boolean): void;
+  token (ss: session_id, token: secret): void;
+}
+
+export interface steam
+{
+  sign_in (
+    ss:  session_id,
+    x:   steam_sign_in,
+    sig: AbortSignal
+  ): Promise<steam_sign_in_result>;
+
+  submit_code (ss: session_id, code: secret): void;
+
+  // End the session, if there is one.
+  //
+  disconnect (ss: session_id): void;
 }

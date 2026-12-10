@@ -1,0 +1,333 @@
+import {
+  describe,
+  expect,
+  test,
+} from "vitest";
+
+import {
+  secret,
+} from "../../../../xi/shared/secret";
+
+import {
+  make_op_id,
+} from "../../../../xi/main/core/contract";
+
+import {
+  sign_in_failure_of,
+  steam_sessions,
+} from "../../../../xi/main/services/steam";
+
+import type {
+  clock,
+  session_id,
+  steam_sign_in,
+  steam_sign_in_result,
+} from "../../../../xi/main/core/contract";
+
+import type {
+  steam_client,
+  steam_client_events,
+  steam_client_options,
+  steam_log_on,
+} from "../../../../xi/main/services/steam";
+
+import type {
+  steam_guard_challenge,
+} from "../../../../xi/shared/view";
+
+// A Steam of the test: the clients it made with their events, what they
+// were asked, and what reached the runtime.
+//
+interface client_record
+{
+  readonly options: steam_client_options;
+  readonly on:      steam_client_events;
+  readonly log_ons: steam_log_on[];
+  logged_off:       boolean;
+}
+
+interface fake
+{
+  readonly sessions: steam_sessions;
+  readonly clients:  client_record[];
+  readonly guards:   [session_id, steam_guard_challenge, boolean][];
+  readonly tokens:   [session_id, string][];
+
+  // Run the timers due by the time given.
+  //
+  advance (ms: number): void;
+}
+
+function
+make_fake (): fake
+{
+  const clients: client_record[] = [];
+  const guards: fake["guards"]   = [];
+  const tokens: fake["tokens"]   = [];
+  const timers: {at_ms: number; f: () => void; live: boolean}[] = [];
+  let now = 0;
+
+  const c: clock = {
+    now_ms: () => now,
+    at:     (at_ms, f) =>
+    {
+      const t = {at_ms, f, live: true};
+      timers.push (t);
+      return () => {t.live = false;};
+    },
+  };
+
+  return {
+    clients,
+    guards,
+    tokens,
+    advance: (ms): void =>
+    {
+      now += ms;
+
+      for (const t of timers.filter ((x) => x.live && x.at_ms <= now))
+      {
+        t.live = false;
+        t.f ();
+      }
+    },
+    sessions: new steam_sessions ({
+      clock:       c,
+      events:      {
+        guard: (ss, ch, wrong): void => {guards.push ([ss, ch, wrong]);},
+        token: (ss, t): void => {tokens.push ([ss, t.reveal ()]);},
+      },
+      make_client: (options, on): steam_client =>
+      {
+        const r: client_record = {options, on, log_ons: [],
+                                  logged_off: false};
+        clients.push (r);
+
+        return {
+          log_on:  (d): void => {r.log_ons.push (d);},
+          log_off: (): void => {r.logged_off = true;},
+        };
+      },
+    }),
+  };
+}
+
+const ss: session_id = make_op_id<"disposable"> (7);
+
+const password: steam_sign_in = {kind:     "password",
+                                 account:  "user",
+                                 password: new secret ("hunter2")};
+
+function
+client_of (f: fake): client_record
+{
+  const c = f.clients[0];
+
+  if (c === undefined)
+    throw new Error ("no client");
+
+  return c;
+}
+
+// Start a sign-in, giving its promise, settled or not.
+//
+function
+start (f: fake,
+       x: steam_sign_in = password,
+       sig = new AbortController ().signal)
+  : {readonly result: Promise<steam_sign_in_result>;
+     readonly state: {settled: steam_sign_in_result | null}}
+{
+  const state: {settled: steam_sign_in_result | null} = {settled: null};
+  const result = f.sessions.sign_in (ss, x, sig);
+
+  void result.then ((r) => {state.settled = r;});
+  return {result, state};
+}
+
+describe ("signing in", () =>
+{
+  test ("a password sign-in, with steam-user's options", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f);
+    const c = client_of (f);
+
+    expect (c.options).toEqual ({data_directory:       null,
+                                 enable_pics_cache:    true,
+                                 auto_relogin:         false,
+                                 renew_refresh_tokens: false});
+    expect (c.log_ons).toEqual ([{account: "user", password: "hunter2"}]);
+
+    c.on.refresh_token ("t1");
+    c.on.logged_on ();
+
+    expect (await s.result).toEqual ({kind: "done", account: "user"});
+    expect (f.tokens).toEqual ([[ss, "t1"]]);
+    expect (c.logged_off).toBe (false);
+  });
+
+  test ("a token sign-in renews its token", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, {kind:    "token",
+                         account: "user",
+                         token:   new secret ("t0")});
+    const c = client_of (f);
+
+    expect (c.options.renew_refresh_tokens).toBe (true);
+    expect (c.log_ons).toEqual ([{token: "t0"}]);
+
+    c.on.logged_on ();
+    expect ((await s.result).kind).toBe ("done");
+  });
+
+  test ("an error ends the session", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f);
+
+    client_of (f).on.error (Object.assign (new Error ("InvalidPassword"),
+                                           {eresult: 5}));
+
+    expect (await s.result).toEqual (
+      {kind: "failed", failure: {reason: "credentials"}});
+    expect (client_of (f).logged_off).toBe (true);
+  });
+
+  test ("Steam that doesn't answer times out as the network", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f);
+
+    f.advance (44_999);
+    await Promise.resolve ();
+    expect (s.state.settled).toBeNull ();
+
+    f.advance (1);
+    expect (await s.result).toEqual (
+      {kind: "failed", failure: {reason: "network"}});
+  });
+
+  test ("an abort cancels, and ends the session", async () =>
+  {
+    const f = make_fake ();
+    const a = new AbortController ();
+    const s = start (f, password, a.signal);
+
+    a.abort ();
+
+    expect (await s.result).toEqual ({kind: "cancelled"});
+    expect (client_of (f).logged_off).toBe (true);
+  });
+});
+
+describe ("Steam Guard", () =>
+{
+  test ("a code is asked for, with no timeout meanwhile", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f);
+    const c = client_of (f);
+    const codes: string[] = [];
+
+    c.on.steam_guard ("example.com", (code) => {codes.push (code);}, false);
+
+    expect (f.guards).toEqual (
+      [[ss, {method: "email", domain: "example.com"}, false]]);
+
+    f.advance (60 * 60_000);
+    await Promise.resolve ();
+    expect (s.state.settled).toBeNull ();
+
+    f.sessions.submit_code (ss, new secret ("ABCDE"));
+    expect (codes).toEqual (["ABCDE"]);
+
+    // The timeout starts again with the code.
+    //
+    f.advance (45_000);
+    expect (await s.result).toEqual (
+      {kind: "failed", failure: {reason: "network"}});
+  });
+
+  test ("a mobile code's prompt, and its wrong code", () =>
+  {
+    const f = make_fake ();
+    start (f);
+
+    client_of (f).on.steam_guard (null, () => {}, false);
+    f.sessions.submit_code (ss, new secret ("12345"));
+    client_of (f).on.steam_guard (null, () => {}, true);
+
+    expect (f.guards.map (([, c, w]) => [c.method, w])).toEqual (
+      [["device", false], ["device", true]]);
+  });
+
+  test ("an email prompt after an email code means it was wrong", () =>
+  {
+    const f = make_fake ();
+    start (f);
+
+    client_of (f).on.steam_guard ("x.org", () => {}, false);
+    f.sessions.submit_code (ss, new secret ("AAAAA"));
+    client_of (f).on.steam_guard ("x.org", () => {}, false);
+
+    expect (f.guards.map (([, , w]) => w)).toEqual ([false, true]);
+  });
+
+  test ("an email prompt after a mobile code isn't a wrong code", () =>
+  {
+    const f = make_fake ();
+    start (f);
+
+    client_of (f).on.steam_guard (null, () => {}, false);
+    f.sessions.submit_code (ss, new secret ("12345"));
+    client_of (f).on.steam_guard ("x.org", () => {}, false);
+
+    expect (f.guards.map (([, , w]) => w)).toEqual ([false, false]);
+  });
+
+  test ("a code without a prompt goes nowhere", () =>
+  {
+    const f = make_fake ();
+    start (f);
+
+    f.sessions.submit_code (ss, new secret ("ABCDE"));
+    f.sessions.submit_code (make_op_id<"disposable"> (99),
+                            new secret ("ABCDE"));
+
+    expect (f.guards).toEqual ([]);
+    expect (client_of (f).logged_off).toBe (false);
+  });
+});
+
+test ("disconnecting logs off once", async () =>
+{
+  const f = make_fake ();
+  const s = start (f);
+
+  client_of (f).on.logged_on ();
+  await s.result;
+
+  f.sessions.disconnect (ss);
+  expect (client_of (f).logged_off).toBe (true);
+
+  client_of (f).logged_off = false;
+  f.sessions.disconnect (ss);
+  expect (client_of (f).logged_off).toBe (false);
+});
+
+test.each ([
+  {e: {eresult: 5},  failure: {reason: "credentials"}},
+  {e: {eresult: 84}, failure: {reason: "attempts"}},
+  {e: {eresult: 87}, failure: {reason: "attempts"}},
+  {e: {eresult: 3},  failure: {reason: "network"}},
+  {e: {eresult: 43}, failure: {reason:  "other",
+                               failure: {code: "XI-1043", class: "other"}}},
+  {e: new Error ("x"), failure: {reason:  "other",
+                                 failure: {code: "XI-2000",
+                                           class: "network"}}},
+]) ("$e is $failure.reason", ({e, failure}) =>
+{
+  expect (sign_in_failure_of (e)).toEqual (failure);
+});
