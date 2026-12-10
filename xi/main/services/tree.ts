@@ -613,6 +613,33 @@ make_file (f: FileHandle): tree_file
   };
 
   return {
+    read: async (offset, size): Promise<tree_result<Uint8Array>> =>
+    {
+      try
+      {
+        // A read can be partial too, so go on until the end of the file.
+        //
+        const b = new Uint8Array (size);
+        let n = 0;
+
+        while (n < size)
+        {
+          const r = await f.read (b, n, size - n, offset + n);
+
+          if (r.bytesRead === 0)
+            break;
+
+          n += r.bytesRead;
+        }
+
+        return {kind: "done", value: b.subarray (0, n)};
+      }
+      catch (e)
+      {
+        return {kind: "failed", error: to_error (e)};
+      }
+    },
+
     write: (offset, data) => run (async () =>
     {
       // A write can be partial, so go on until everything is written.

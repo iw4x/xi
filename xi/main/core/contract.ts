@@ -390,10 +390,12 @@ export type tree_result<value> =
 export type state_name = "journal.json" | "content.json" | "commit.json";
 
 // A file open for writes at offsets, which the depot download fills chunk
-// by chunk.
+// by chunk, and for reads at offsets, with which it checks the chunks a
+// file already has. A read gives fewer bytes at the end of the file.
 //
 export interface tree_file
 {
+  read (offset: number, size: number): Promise<tree_result<Uint8Array>>;
   write (offset: number, data: Uint8Array): Promise<tree_result<null>>;
   close (): Promise<tree_result<null>>;
 }

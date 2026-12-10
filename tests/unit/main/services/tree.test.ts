@@ -237,6 +237,28 @@ describe ("open", () =>
     expect (await readFile (join (root, "a"), "utf8")).toBe ("abcdEF");
   });
 
+  test ("reads at offsets, fewer bytes at the end", async () =>
+  {
+    await put ("a", "abcdef");
+
+    const f = value_of (await make_tree ().open (fp ("a"), 6));
+
+    expect (Buffer.from (value_of (await f.read (1, 3))).toString ())
+      .toBe ("bcd");
+    expect (Buffer.from (value_of (await f.read (4, 8))).toString ())
+      .toBe ("ef");
+    expect (value_of (await f.read (6, 2)).length).toBe (0);
+    value_of (await f.close ());
+  });
+
+  test ("a read of a closed file fails", async () =>
+  {
+    const f = value_of (await make_tree ().open (fp ("a"), 1));
+
+    value_of (await f.close ());
+    expect (kind_of (await f.read (0, 1))).toBe ("io");
+  });
+
   test ("never writes through a link", async () =>
   {
     await symlink (join (outside, "keep"), join (root, "a"));
