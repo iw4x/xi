@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Xi
+Comment=Installs IW4x and keeps it up to date
+Exec=xi
+Icon=xi
+Terminal=false
+Categories=Game;

@@ -56,7 +56,8 @@ const main     = ["xi/xi.ts",
 const renderer = ["xi/renderer/**/*.ts",
                   "xi/renderer/**/*.tsx",
                   "tests/unit/renderer/**/*.tsx"];
-const tools    = ["*.ts", "*.mts", "eslint/**/*.mts", "tests/**/*.ts"];
+const tools    = ["*.ts", "*.mts", "eslint/**/*.mts", "tools/**/*.mts",
+                  "tests/**/*.ts"];
 
 const source = [...shared, ...main, ...renderer];
 

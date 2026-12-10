@@ -1,0 +1,103 @@
+#!/bin/sh
+
+set -eu
+
+# By the time we get here the AppImage runtime has mounted the image and
+# invoked this script from the resulting directory tree. What we need to
+# establish is the location of that tree so that we can find the Xi
+# executable in it.
+#
+# Note that we cannot make any assumptions about the current working
+# directory. So we derive the location from the path to this script,
+# resolving any symbolic links along the way.
+#
+here="$(dirname "$(readlink -f "$0")")"
+
+# There is some complication with running Chromium from an AppImage.
+# On Linux, Chromium can establish its sandbox with the help of a setuid
+# root executable (chrome-sandbox). This arrangement is not available to
+# us when running from the mounted image, so we have to rely on Chromium
+# being able to establish the sandbox using unprivileged user namespaces.
+#
+# The problem with this is that some distributions restrict the creation
+# of such namespaces. If Chromium finds itself in this situation and has
+# no other means of establishing the sandbox, it aborts before we get a
+# chance to do anything about it from within Xi.
+#
+# So what we are going to do here is check for the kernel settings that
+# are indicative of this situation before starting Xi.
+#
+
+# Return the value of a sysctl as exposed by procfs. Return an empty
+# string if we cannot read it.
+#
+setting ()
+{
+  # Note that we expect some of the files that we will be looking for to
+  # be absent. In particular, some of these settings come from patches
+  # carried by individual distributions and may not exist in the kernel
+  # we happen to be running on.
+  #
+  # This is why we suppress the diagnostic from cat and disregard its
+  # exit status. The caller is interested in a particular value of the
+  # setting and an empty string will suffice if we cannot establish what
+  # its value is (see below).
+  #
+  cat "/proc/sys/$1" 2>/dev/null || true
+}
+
+# The somewhat unfortunate part here is that there is no single setting
+# that tells us whether Chromium will be able to create a user namespace.
+# So we look for the restrictions that we know about.
+#
+# The first is the AppArmor restriction on the creation of unprivileged
+# user namespaces. With this restriction in effect, the executable may
+# need an AppArmor profile that grants it the necessary permission. We
+# cannot assume that such a profile has been installed for Xi.
+#
+# The second is the setting provided by some kernels that allows the
+# creation of user namespaces to be restricted to privileged processes.
+#
+# And finally, there is the limit on the number of user namespaces that
+# can be created. If the limit is zero, then there is little point in
+# having Chromium attempt to create one.
+#
+# Note that an absent setting does not tell us whether the corresponding
+# restriction is in effect. What we are looking for here is an explicit
+# indication that we are likely to run into trouble.
+#
+# @@ The AppArmor check is admittedly somewhat crude. It is possible for
+#    the restriction to be in effect and for Xi to have been granted an
+#    exception to it. Perhaps we should try to establish whether we can
+#    actually create a user namespace under the same security policy as
+#    the Xi executable.
+#
+if [ "$(setting kernel/apparmor_restrict_unprivileged_userns)" = 1 ] ||
+   [ "$(setting kernel/unprivileged_userns_clone)" = 0 ] ||
+   [ "$(setting user/max_user_namespaces)" = 0 ]; then
+  # At this point the only way we know of to get Xi running on this
+  # system without asking the user to change its configuration is to
+  # disable Chromium's sandbox. Note that this means giving up the
+  # process isolation provided by the sandbox for the duration of this
+  # invocation of Xi.
+  #
+  # We do this here since by the time any of Xi's application code gets
+  # to run, Chromium will already have made some of the arrangements for
+  # sandboxing its processes. Xi records in its log whether it is running
+  # with the sandbox disabled.
+  #
+  # Replace ourselves with Xi so that the process started by the
+  # AppImage runtime becomes Xi itself.
+  #
+  exec "$here/usr/bin/xi" --no-sandbox "$@"
+fi
+
+# If we haven't come across any of the restrictions we know about, let
+# Chromium go about establishing the sandbox as usual.
+#
+# Note that we haven't actually established that sandboxing will work.
+# There may be restrictions on this system that we don't know about or
+# that we cannot deduce from the values of the above settings. For now
+# we leave it to Chromium to diagnose such cases.
+#
+exec "$here/usr/bin/xi" "$@"

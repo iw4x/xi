@@ -31,7 +31,8 @@
     "test": "vitest run",
     "e2e": "XI_BUILD=test electron-forge package && xvfb-run -a playwright test",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "check:release": "npm run check && npm run package && npm run e2e"
+    "check:release": "npm run check && npm run package && npm run e2e",
+    "release": "npm run package && node tools/release.mts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.1",

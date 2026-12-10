@@ -346,6 +346,16 @@ const config: ForgeConfig = {
 
     executableName: "xi",
 
+    // The path to the icon without the platform-specific extension,
+    // which the packager adds for us (so on Windows this ends up being
+    // assets/xi.ico).
+    //
+    // Note that on Linux there is no notion of an icon associated with
+    // the executable itself. The icon that the user sees when launching
+    // Xi is specified in the desktop entry installed for the application.
+    //
+    icon: "assets/xi",
+
     // The clients' images for the shortcuts and the Steam library, and
     // Xi's own icon for its desktop entry on Linux, which Xi reads from
     // resources/ at run time.

@@ -67,5 +67,6 @@
   // the respective application configurations to check that the code
   // can be used in the environment in which it normally runs.
   //
-  "include": ["*.ts", "*.mts", "eslint/**/*.mts", "tests/**/*.ts"]
+  "include": ["*.ts", "*.mts", "eslint/**/*.mts", "tools/**/*.mts",
+              "tests/**/*.ts"]
 }

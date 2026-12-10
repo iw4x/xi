@@ -149,6 +149,27 @@ apt-get install -y --no-install-recommends \
   xauth \
   xvfb
 
+# For packaging Xi we use vpk, which is a .NET tool (see below).
+# By default the .NET runtime expects to find ICU on the system.
+# We could run it in the globalization-invariant mode but seeing
+# that vpk deals with file names that may contain non-ASCII
+# characters, it seems prudent to have the normal globalization
+# support available.
+#
+# Note that vpk relies on the system's mksquashfs to create the
+# filesystem that goes into the AppImage.
+#
+# We will also need curl to fetch the .NET SDK distribution from
+# Microsoft. Neither curl nor the CA certificates it needs to
+# verify the server's certificate are guaranteed to be present
+# in the base image.
+#
+apt-get install -y --no-install-recommends \
+  ca-certificates \
+  curl \
+  libicu76 \
+  squashfs-tools
+
 # We no longer need the package indexes once we have installed the
 # packages. Note that we remove them as part of the same RUN instruction
 # that fetched them so that they never make it into an image layer.
@@ -164,6 +185,66 @@ EOF
 # resulting notice that otherwise ends up in the output of our commands.
 #
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+
+# Install the .NET SDK for use by vpk. Note that we don't need .NET
+# to build or run Xi itself.
+#
+# We use Microsoft's binary distribution of the SDK since it is not
+# available from Debian. As for which version to use, vpk 1.2.161
+# supports .NET 8 through 10 and for now we use 10 (LTS).
+#
+ENV DOTNET_ROOT=/opt/dotnet \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    PATH=/opt/dotnet:/opt/vpk:$PATH
+
+RUN <<EOF
+set -eu
+
+# The SHA-512 checksum is as published by Microsoft in the .NET 10
+# release metadata (for the linux-x64 SDK archive corresponding to
+# the below version).
+#
+v=10.0.405
+sha=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5
+
+# Note that we need the archive in its entirety before we can verify
+# its checksum. So download it to a temporary file and only unpack it
+# once we know we got what we expected.
+#
+curl -fsSL -o /tmp/dotnet.tar.gz \
+  "https://builds.dotnet.microsoft.com/dotnet/Sdk/$v/dotnet-sdk-$v-linux-x64.tar.gz"
+echo "$sha  /tmp/dotnet.tar.gz" | sha512sum -c -
+
+# The archive is relative to the SDK installation directory (that is,
+# there is no enclosing dotnet-sdk-$v directory).
+#
+mkdir /opt/dotnet
+tar -xzf /tmp/dotnet.tar.gz -C /opt/dotnet
+rm /tmp/dotnet.tar.gz
+
+# Normally we would install vpk as a global .NET tool except that
+# global in this context means per-user. And the user that will be
+# running vpk is different from the one installing it here. So install
+# it into a directory that we can put on PATH for both.
+#
+# Note that the version of vpk we use here should agree with that of
+# the velopack package in package.json. We have code in Xi that relies
+# on the behavior of this particular version of Velopack and when
+# changing one we will presumably need to change the other.
+#
+# @@ Should we check this somewhere in the packaging code? It seems
+#    quite easy to update the npm package without realizing there is
+#    another version of Velopack specified here.
+#
+dotnet tool install --tool-path /opt/vpk vpk --version 1.2.161
+
+# We should have everything vpk needs under /opt/vpk at this point
+# (modulo .NET itself, of course). In particular, we have no further
+# use for the NuGet package cache in root's home directory.
+#
+rm -rf /root/.nuget
+EOF
 
 # From this point on we have no reason to run anything as root. In
 # particular, npm will install the dependencies into the mounted
