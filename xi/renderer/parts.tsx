@@ -1,6 +1,15 @@
+import gsap from "gsap";
+
 import {
+  useEffect,
+  useLayoutEffect,
   useRef,
 } from "react";
+
+import {
+  start_glide,
+  step_glide,
+} from "./glide";
 
 import {
   HeadIcon,
@@ -10,11 +19,16 @@ import {
 
 import type {
   ReactNode,
+  RefObject,
 } from "react";
 
 import type {
   send,
 } from "./bridge";
+
+import type {
+  glide,
+} from "./glide";
 
 import type {
   head_icon,
@@ -436,6 +450,126 @@ useEstimate (p: progress | null, now_ms: () => number): number | null
   return elapsed < 5 || rate <= 0 ? null : (p.total - p.done) / rate;
 }
 
+// Return the ref to the element whose width we are to adjust as new
+// progress reports come in (see glide.ts for how we move the fill).
+//
+// Note that we maintain the position of the fill outside of React's
+// state. The only thing that changes from one animation frame to the
+// next is the width of this element and it seems wasteful to go through
+// React's rendering machinery to update it.
+//
+function
+useGlide (width: number): RefObject<HTMLDivElement | null>
+{
+  const fill   = useRef<HTMLDivElement> (null);
+  const target = useRef (width);
+  const g      = useRef<glide | null> (null);
+
+  // Pass the new width on to the ticker whenever React commits a change
+  // to it. Note that the ticker may still be moving the fill to the
+  // width from the previous render. All we need to do in this case is
+  // change its destination, leaving the position and velocity of the
+  // fill as they were.
+  //
+  useLayoutEffect (() =>
+  {
+    const f = fill.current;
+
+    target.current = width;
+
+    // The first time around we have no previous position to move from.
+    // And starting at zero would be somewhat strange if, for example,
+    // we are opening a page for a download that is already halfway
+    // through.
+    //
+    // We do this in a layout effect so that the fill has the correct
+    // width by the time the browser paints the page for the first time.
+    //
+    // We treat every report as the starting position if the user has
+    // asked for reduced motion. In this case there is no intermediate
+    // movement for the ticker to perform and we can update the width
+    // here.
+    //
+    if (g.current === null || reduced ())
+    {
+      g.current = start_glide (width);
+
+      if (f !== null)
+        f.style.width = `${String (width)}%`;
+    }
+  }, [width]);
+
+  // Arrange to move the fill on each animation frame for as long as
+  // the element is around.
+  //
+  // Note that there is no need to register a new callback every time
+  // the width changes. The callback gets the latest target from the
+  // ref that we update in the layout effect above.
+  //
+  useEffect (() =>
+  {
+    const f = fill.current;
+
+    // There is nothing for the ticker to do if we are updating the
+    // width directly in response to each progress report.
+    //
+    // @@ We only examine the motion preference when setting up the
+    //    ticker. If the user changes it with the page open, we may
+    //    need to register the callback that we didn't register here
+    //    (or remove the one that we did). Should we listen for changes
+    //    to the media query for the lifetime of the element?
+    //
+    if (f === null || reduced ())
+      return;
+
+    // The first argument passed to us by GSAP is the time elapsed
+    // since its ticker started. What we need for stepping the spring
+    // is the time elapsed since the previous tick, which GSAP passes
+    // as its second argument, in milliseconds.
+    //
+    const tick = (_t: number, frame_ms: number): void =>
+    {
+      // Normally the layout effect will have established the initial
+      // position of the fill before we get here. If for some reason
+      // it hasn't, start at the latest reported width, just as we
+      // would have done in the layout effect.
+      //
+      // Note that we need to retain the entire state returned by
+      // step_glide(), including the velocity. The width of the
+      // element alone would tell us where the fill is but not how
+      // fast it was moving when we last updated it.
+      //
+      const n = step_glide (g.current ?? start_glide (target.current),
+                            target.current,
+                            frame_ms);
+
+      g.current     = n;
+      f.style.width = `${String (n.value)}%`;
+    };
+
+    gsap.ticker.add (tick);
+
+    // The ticker is shared and will keep calling us after the component
+    // has been unmounted if we leave the callback registered. In
+    // particular, the callback holds a reference to the element we
+    // obtained above, which would otherwise be kept alive.
+    //
+    return (): void => {gsap.ticker.remove (tick);};
+  }, []);
+
+  return fill;
+}
+
+// Return whether the user has asked for reduced motion. We consult
+// the browser each time since the preference can change in the course
+// of running the application.
+//
+function
+reduced (): boolean
+{
+  return window.matchMedia ("(prefers-reduced-motion: reduce)").matches;
+}
+
 // A progress bar for an operation which may or may not have progress that
 // can be expressed in bytes.
 //
@@ -477,11 +611,12 @@ Bar ({p,
   // time in spite of us receiving progress reports at regular intervals.
   //
   // So we calculate the width from the actual number of bytes accounted
-  // for so far and let the stylesheet take care of the transition from
-  // one width to the next.
+  // for so far and leave the movement from one width to the next to
+  // useGlide().
   //
   const percent = known ? Math.floor (p.done * 100 / p.total) : 0;
   const width   = known ? p.done * 100 / p.total : 0;
+  const fill    = useGlide (width);
 
   // The sizes underneath the bar serve to put the percentage into context.
   // Knowing that we have downloaded 90% is considerably more useful if we
@@ -516,7 +651,7 @@ Bar ({p,
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}>
-        <div className="fill" style={{width: `${String (width)}%`}} />
+        <div className="fill" ref={fill} />
       </div>
       <div className="numbers">
         <span className="percent">{percent}%</span>

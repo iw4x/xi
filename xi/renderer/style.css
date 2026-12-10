@@ -773,7 +773,6 @@ input[type="text"], input[type="password"], input:not([type])
   overflow: hidden;
   border-radius: inherit;
   background: var(--select);
-  transition: width 250ms linear;
 }
 
 .fill::after
@@ -1066,11 +1065,6 @@ select
   {
     animation: none;
     visibility: hidden;
-  }
-
-  .fill
-  {
-    transition: none;
   }
 
   .toggle
