@@ -350,12 +350,13 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      const dir = await this.#reach ([".xi"], false);
+      const [segs, name] = state_segments (n);
+      const dir = await this.#reach (segs, false);
 
       if (dir === null)
         return null;
 
-      const path = join (dir, n);
+      const path = join (dir, name);
 
       if ((await this.#refuse_non_file (path)) === null)
         return null;
@@ -378,7 +379,8 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      const path = join (await this.#reach ([".xi"], true), n);
+      const [segs, name] = state_segments (n);
+      const path = join (await this.#reach (segs, true), name);
 
       await this.#refuse_non_file (path);
       await replace_file (path, text, this.#ops);
@@ -390,10 +392,11 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      const dir = await this.#reach ([".xi"], false);
+      const [segs, name] = state_segments (n);
+      const dir = await this.#reach (segs, false);
 
       if (dir !== null)
-        await rm (join (dir, n), {force: true});
+        await rm (join (dir, name), {force: true});
 
       return null;
     });
@@ -585,6 +588,18 @@ error_code (e: unknown): string | null
   return e instanceof Error && "code" in e && typeof e.code === "string"
     ? e.code
     : null;
+}
+
+// Return the directory segments of the state file, from the root, and its
+// name.
+//
+function
+state_segments (n: state_name): [string[], string]
+{
+  const segs = [".xi", ...n.split ("/")];
+  const name = segs.pop () ?? n;
+
+  return [segs, name];
 }
 
 function

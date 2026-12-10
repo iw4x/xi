@@ -385,9 +385,15 @@ export type tree_result<value> =
   | {readonly kind: "done"; readonly value: value}
   | {readonly kind: "failed"; readonly error: tree_error};
 
-// The installation's own state, in its .xi directory.
+// The installation's own state, in its .xi directory: the depot journal,
+// the IW4x engine's two files, and the depot manifests Xi keeps, by depot
+// and gid.
 //
-export type state_name = "journal.json" | "content.json" | "commit.json";
+export type state_name =
+  | "journal.json"
+  | "content.json"
+  | "commit.json"
+  | `manifests/${string}_${string}.json`;
 
 // A file open for writes at offsets, which the depot download fills chunk
 // by chunk, and for reads at offsets, with which it checks the chunks a

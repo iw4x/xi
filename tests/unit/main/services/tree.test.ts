@@ -405,6 +405,22 @@ describe ("removing", () =>
 
 describe ("state", () =>
 {
+  test ("a manifest's state file is in its directory", async () =>
+  {
+    const t = make_tree ();
+
+    value_of (await t.write_state ("manifests/10183_83.json", "{}"));
+
+    expect (await readFile (join (root, ".xi/manifests/10183_83.json"),
+                            "utf8")).toBe ("{}");
+    expect (value_of (await t.read_state ("manifests/10183_83.json")))
+      .toBe ("{}");
+
+    value_of (await t.remove_state ("manifests/10183_83.json"));
+    expect (value_of (await t.read_state ("manifests/10183_83.json")))
+      .toBeNull ();
+  });
+
   test ("state files are written, read, and removed", async () =>
   {
     const t = make_tree ();
