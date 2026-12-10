@@ -15,6 +15,10 @@ import {
   make_sign_in,
 } from "../../../../xi/main/operations/sign-in";
 
+import {
+  no_steam,
+} from "./no-steam";
+
 import type {
   credentials_load,
   outcome,
@@ -58,14 +62,12 @@ make_fake (result: steam_sign_in_result,
       remove: () => Promise.reject (new Error ("no remove")),
     },
     steam: {
+      ...no_steam,
       sign_in: (s, w): Promise<steam_sign_in_result> =>
       {
         asked.push ([s, describe (w)]);
         return Promise.resolve (result);
       },
-      submit_code: () => {},
-      current:     () => null,
-      disconnect:  () => {},
     },
   }) (ss);
 

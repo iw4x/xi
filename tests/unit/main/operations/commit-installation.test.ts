@@ -16,6 +16,10 @@ import {
   ss,
 } from "../core/fixtures";
 
+import {
+  no_steam,
+} from "./no-steam";
+
 import type {
   commit_result,
   steam_credentials,
@@ -44,10 +48,8 @@ make_fake (saved: commit_result = {kind: "done"},
     calls,
     deps: {
       steam: {
-        sign_in:     () => Promise.reject (new Error ("no sign_in")),
-        submit_code: (): void => {},
-        current:     () => current,
-        disconnect:  (): void => {},
+        ...no_steam,
+        current: () => current,
       },
       credentials: {
         load:   () => Promise.reject (new Error ("no load")),

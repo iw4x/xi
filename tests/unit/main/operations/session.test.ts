@@ -12,6 +12,10 @@ import {
   make_disconnect,
 } from "../../../../xi/main/operations/session";
 
+import {
+  no_steam,
+} from "./no-steam";
+
 import type {
   commit_result,
   session_id,
@@ -36,10 +40,8 @@ make_fake (removed: commit_result = {kind: "done"}): fake
     calls,
     deps: {
       steam: {
-        sign_in:     () => Promise.reject (new Error ("no sign_in")),
-        submit_code: (): void => {},
-        current:     () => null,
-        disconnect:  (s): void => {calls.push (`disconnect ${String (s)}`);},
+        ...no_steam,
+        disconnect: (s): void => {calls.push (`disconnect ${String (s)}`);},
       },
       credentials: {
         load:   () => Promise.reject (new Error ("no load")),

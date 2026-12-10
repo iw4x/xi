@@ -506,6 +506,27 @@ export type steam_sign_in =
      readonly account: string;
      readonly token:   secret};
 
+// What a call through a session ends with: its value, Steam's error (an
+// EResult, and anything else it throws), a timeout, and a cancellation.
+//
+export type steam_error =
+  | {readonly kind: "timeout"}
+  | {readonly kind: "eresult"; readonly eresult: number}
+  | {readonly kind: "other"; readonly cause: unknown};
+
+export type steam_result<value> =
+  | {readonly kind: "done"; readonly value: value}
+  | {readonly kind: "failed"; readonly error: steam_error}
+  | {readonly kind: "cancelled"};
+
+// What the account has, from its licenses.
+//
+export interface steam_ownership
+{
+  owns_app (id: number): boolean;
+  owns_depot (id: number): boolean;
+}
+
 export interface steam_credentials
 {
   readonly account: string;
@@ -538,6 +559,22 @@ export interface steam
   // no token yet.
   //
   current (ss: session_id): steam_credentials | null;
+
+  // Return what the account has, once Steam has told the session. A
+  // session that doesn't exist is a contract violation, here and below.
+  //
+  ownership (
+    ss:  session_id,
+    sig: AbortSignal
+  ): Promise<steam_result<steam_ownership>>;
+
+  // Return the apps' appinfo, by app id, as steam-user parses it.
+  //
+  app_info (
+    ss:   session_id,
+    apps: readonly number[],
+    sig:  AbortSignal
+  ): Promise<steam_result<ReadonlyMap<number, unknown>>>;
 
   // End the session, if there is one.
   //

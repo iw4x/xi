@@ -36,14 +36,16 @@ import type {
 } from "../../../../xi/shared/view";
 
 // A Steam of the test: the clients it made with their events, what they
-// were asked, and what reached the runtime.
+// were asked, and what reached the runtime. Every client has the apps and
+// depots owned, and its product info answers with the info's promise.
 //
 interface client_record
 {
-  readonly options: steam_client_options;
-  readonly on:      steam_client_events;
-  readonly log_ons: steam_log_on[];
-  logged_off:       boolean;
+  readonly options:   steam_client_options;
+  readonly on:        steam_client_events;
+  readonly log_ons:   steam_log_on[];
+  readonly app_infos: number[][];
+  logged_off:         boolean;
 }
 
 interface fake
@@ -52,6 +54,8 @@ interface fake
   readonly clients:  client_record[];
   readonly guards:   [session_id, steam_guard_challenge, boolean][];
   readonly tokens:   [session_id, string][];
+  readonly owned:    {apps: number[]; depots: number[]};
+  readonly info:     PromiseWithResolvers<ReadonlyMap<number, unknown>>;
 
   // Run the timers due by the time given.
   //
@@ -65,6 +69,8 @@ make_fake (): fake
   const guards: fake["guards"]   = [];
   const tokens: fake["tokens"]   = [];
   const timers: {at_ms: number; f: () => void; live: boolean}[] = [];
+  const owned: fake["owned"]     = {apps: [10190], depots: [10182]};
+  const info = Promise.withResolvers<ReadonlyMap<number, unknown>> ();
   let now = 0;
 
   const c: clock = {
@@ -81,6 +87,8 @@ make_fake (): fake
     clients,
     guards,
     tokens,
+    owned,
+    info,
     advance: (ms): void =>
     {
       now += ms;
@@ -99,13 +107,23 @@ make_fake (): fake
       },
       make_client: (options, on): steam_client =>
       {
-        const r: client_record = {options, on, log_ons: [],
+        const r: client_record = {options,
+                                  on,
+                                  log_ons:    [],
+                                  app_infos:  [],
                                   logged_off: false};
         clients.push (r);
 
         return {
-          log_on:  (d): void => {r.log_ons.push (d);},
-          log_off: (): void => {r.logged_off = true;},
+          log_on:     (d): void => {r.log_ons.push (d);},
+          log_off:    (): void => {r.logged_off = true;},
+          owns_app:   (id) => owned.apps.includes (id),
+          owns_depot: (id) => owned.depots.includes (id),
+          app_info:   (apps): Promise<ReadonlyMap<number, unknown>> =>
+          {
+            r.app_infos.push ([...apps]);
+            return info.promise;
+          },
         };
       },
     }),
@@ -326,6 +344,116 @@ describe ("the session's credentials", () =>
 
     f.sessions.disconnect (ss);
     expect (f.sessions.current (ss)).toBeNull ();
+  });
+});
+
+// Sign in, giving the session.
+//
+async function
+signed_in (f: fake): Promise<void>
+{
+  const s = start (f);
+
+  client_of (f).on.logged_on ();
+  expect ((await s.result).kind).toBe ("done");
+}
+
+describe ("calls through a session", () =>
+{
+  const sig = new AbortController ().signal;
+
+  test ("ownership waits for steam-user's licenses", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.ownership (ss, sig);
+    let settled = false;
+    void r.then (() => {settled = true;});
+
+    await Promise.resolve ();
+    expect (settled).toBe (false);
+
+    client_of (f).on.ownership_cached ();
+
+    const o = await r;
+
+    if (o.kind !== "done")
+      throw new Error ("not done");
+
+    expect ([o.value.owns_app (10190), o.value.owns_app (10180)])
+      .toEqual ([true, false]);
+    expect ([o.value.owns_depot (10182), o.value.owns_depot (10183)])
+      .toEqual ([true, false]);
+  });
+
+  test ("ownership cached before the call is there at once", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    client_of (f).on.ownership_cached ();
+
+    expect ((await f.sessions.ownership (ss, sig)).kind).toBe ("done");
+  });
+
+  test ("app info comes back by id", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.app_info (ss, [10180, 10190], sig);
+    const m = new Map<number, unknown> ([[10190, {depots: {}}]]);
+    f.info.resolve (m);
+
+    expect (await r).toEqual ({kind: "done", value: m});
+    expect (client_of (f).app_infos).toEqual ([[10180, 10190]]);
+  });
+
+  test ("an EResult is Steam's error", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.app_info (ss, [10190], sig);
+    f.info.reject (Object.assign (new Error ("x"), {eresult: 84}));
+
+    expect (await r).toEqual (
+      {kind: "failed", error: {kind: "eresult", eresult: 84}});
+  });
+
+  test ("Steam that doesn't answer times out", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const r = f.sessions.ownership (ss, sig);
+
+    f.advance (45_000);
+    expect (await r).toEqual ({kind: "failed", error: {kind: "timeout"}});
+  });
+
+  test ("an abort cancels the wait, and leaves the session", async () =>
+  {
+    const f = make_fake ();
+    await signed_in (f);
+
+    const a = new AbortController ();
+    const r = f.sessions.app_info (ss, [10190], a.signal);
+
+    a.abort ();
+
+    expect (await r).toEqual ({kind: "cancelled"});
+    expect (await f.sessions.ownership (ss, a.signal))
+      .toEqual ({kind: "cancelled"});
+    expect (client_of (f).logged_off).toBe (false);
+  });
+
+  test ("a session that isn't there is a contract violation", () =>
+  {
+    const f = make_fake ();
+
+    expect (() => f.sessions.ownership (ss, sig)).toThrow ("no session");
   });
 });
 
