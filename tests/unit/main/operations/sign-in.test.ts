@@ -64,6 +64,7 @@ make_fake (result: steam_sign_in_result,
         return Promise.resolve (result);
       },
       submit_code: () => {},
+      current:     () => null,
       disconnect:  () => {},
     },
   }) (ss);

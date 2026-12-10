@@ -506,6 +506,12 @@ export type steam_sign_in =
      readonly account: string;
      readonly token:   secret};
 
+export interface steam_credentials
+{
+  readonly account: string;
+  readonly token:   secret;
+}
+
 export type steam_sign_in_result =
   | {readonly kind: "done"; readonly account: string}
   | {readonly kind: "failed"; readonly failure: sign_in_failure}
@@ -526,6 +532,12 @@ export interface steam
   ): Promise<steam_sign_in_result>;
 
   submit_code (ss: session_id, code: secret): void;
+
+  // Return the session's account and its latest token (the one it signed in
+  // with, then each one Steam renews), and null if there is no session or
+  // no token yet.
+  //
+  current (ss: session_id): steam_credentials | null;
 
   // End the session, if there is one.
   //

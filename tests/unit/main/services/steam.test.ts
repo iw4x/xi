@@ -301,6 +301,34 @@ describe ("Steam Guard", () =>
   });
 });
 
+describe ("the session's credentials", () =>
+{
+  test ("a password sign-in has none until Steam gives one", () =>
+  {
+    const f = make_fake ();
+    start (f);
+
+    expect (f.sessions.current (ss)).toBeNull ();
+
+    client_of (f).on.refresh_token ("t1");
+    client_of (f).on.refresh_token ("t2");
+
+    expect (f.sessions.current (ss)?.account).toBe ("user");
+    expect (f.sessions.current (ss)?.token.reveal ()).toBe ("t2");
+  });
+
+  test ("a token sign-in starts with its own", () =>
+  {
+    const f = make_fake ();
+    start (f, {kind: "token", account: "user", token: new secret ("t0")});
+
+    expect (f.sessions.current (ss)?.token.reveal ()).toBe ("t0");
+
+    f.sessions.disconnect (ss);
+    expect (f.sessions.current (ss)).toBeNull ();
+  });
+});
+
 test ("disconnecting logs off once", async () =>
 {
   const f = make_fake ();

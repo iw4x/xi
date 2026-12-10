@@ -10,6 +10,7 @@ import type {
   clock,
   session_id,
   steam,
+  steam_credentials,
   steam_events,
   steam_sign_in,
   steam_sign_in_result,
@@ -134,6 +135,11 @@ interface session
   // Restart the sign-in's timeout, which a code submitted does.
   //
   restart: () => void;
+
+  // The account, and its latest token.
+  //
+  readonly account: string;
+  token:            secret | null;
 }
 
 export class steam_sessions implements steam
@@ -191,6 +197,8 @@ export class steam_sessions implements steam
         asked:     null,
         submitted: null,
         restart:   arm,
+        account:   x.account,
+        token:     x.kind === "token" ? x.token : null,
       };
 
       s.client = this.#deps.make_client ({
@@ -206,7 +214,11 @@ export class steam_sessions implements steam
           settle ({kind: "failed", failure: sign_in_failure_of (e)});
         },
 
-        refresh_token: (t) => {this.#deps.events.token (ss, new secret (t));},
+        refresh_token: (t) =>
+        {
+          s.token = new secret (t);
+          this.#deps.events.token (ss, s.token);
+        },
 
         steam_guard: (domain, callback, last_code_wrong) =>
         {
@@ -255,6 +267,15 @@ export class steam_sessions implements steam
     s.submitted = s.asked;
     s.restart ();
     f (code.reveal ());
+  }
+
+  current (ss: session_id): steam_credentials | null
+  {
+    const s = this.#sessions.get (ss);
+
+    return s?.token === undefined || s.token === null
+      ? null
+      : {account: s.account, token: s.token};
   }
 
   disconnect (ss: session_id): void

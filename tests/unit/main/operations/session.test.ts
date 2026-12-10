@@ -38,6 +38,7 @@ make_fake (removed: commit_result = {kind: "done"}): fake
       steam: {
         sign_in:     () => Promise.reject (new Error ("no sign_in")),
         submit_code: (): void => {},
+        current:     () => null,
         disconnect:  (s): void => {calls.push (`disconnect ${String (s)}`);},
       },
       credentials: {
