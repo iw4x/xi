@@ -61,6 +61,12 @@ at (generation: number, v: view): presentation
 function
 show (...ps: presentation[]): HTMLElement
 {
+  return show_moving (instant, ...ps);
+}
+
+function
+show_moving (m: motion, ...ps: presentation[]): HTMLElement
+{
   const host = document.createElement ("div");
   document.body.append (host);
 
@@ -71,7 +77,7 @@ show (...ps: presentation[]): HTMLElement
     act (() =>
     {
       r.render (
-        <Stage p={p} m={instant}>
+        <Stage p={p} m={m}>
           {(q) => <div data-content="">{JSON.stringify (q.view)}</div>}
         </Stage>);
     });
@@ -115,4 +121,17 @@ test ("the same view changes in place", () =>
   const h = show (at (1, d), at (1, {...d, done: 2}));
 
   expect (h.textContent).toContain ("\"done\":2");
+});
+
+test ("a page leaves with its latest view", () =>
+{
+  const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
+  const h = show_moving ({shift: 40, exit: 60, enter: 0},
+                         at (1, d),
+                         at (1, {...d, done: 3}),
+                         at (2, {...d, kind: "paused", done: 3}));
+
+  expect (h.querySelector<HTMLElement> (".stage")?.inert).toBe (true);
+  expect (h.textContent).toContain ("\"done\":3");
+  expect (h.textContent).toContain ("downloading");
 });

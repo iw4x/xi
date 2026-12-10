@@ -250,27 +250,46 @@ Stage ({p, m, children}: {
 
   latest.current = p;
 
-  // A generation identifies a particular incarnation of a page. There
-  // may be quite a few presentations of that page during its lifetime
-  // (think of the progress updates during a download).
+  // A generation identifies a particular instance of a page, of which we
+  // may receive many presentations in the course of its lifetime (think
+  // of a page showing the progress of a download).
   //
-  // As long as we are still being presented with the generation on the
-  // stage, pass the new presentation straight through to the page. It
-  // would be quite undesirable to have the progress bar fade out and
-  // back in every time its value changes. This should work even when we
-  // are still animating the page into view.
+  // As long as the presentation we are getting is for the page currently
+  // on the stage, we can render it directly. Note that this applies even
+  // if we haven't finished animating the page into view. There is no
+  // reason to defer a progress update until the incoming animation has
+  // run its course.
   //
-  // Once the generation changes, we hold on to shown until the outgoing
-  // animation completes. Note that shown is the presentation with which
-  // we admitted this generation onto the stage. It may be older than the
-  // last presentation of this generation that we actually rendered.
+  const last = useRef (p);
+
+  if (p.generation === shown.generation)
+    last.current = p;
+
+  // Things get a little more interesting when we receive a presentation
+  // for a different generation. At this point we still need to render
+  // the old page for the duration of its outgoing animation.
   //
-  // @@ Perhaps we should retain the most recently rendered presentation
-  //    of the outgoing generation? Otherwise, for example, a progress
-  //    indicator could momentarily revert to an earlier value as we start
-  //    animating it out.
+  // One might think that we could simply use shown in this case. Note,
+  // though, that shown is the presentation with which the page was
+  // originally brought onto the stage. We could have rendered quite a
+  // few presentations of the page since then. If we were to go back to
+  // shown, we would see, for example, the progress bar jump back to where
+  // it was when the download page first came into view as we animate
+  // the page out in response to Pause.
   //
-  const current = p.generation === shown.generation ? p : shown;
+  // So what we keep in last above is the most recent presentation we
+  // have seen for the generation on the stage. Once we start getting
+  // presentations for another generation, we leave last alone so that
+  // the outgoing page can finish its animation with the contents it had
+  // just before we started the transition.
+  //
+  // Note that last may still be referring to a previous generation if
+  // we have just brought another page onto the stage. In this case shown
+  // is the only presentation we have for that page.
+  //
+  const current = p.generation === shown.generation
+    ? p
+    : last.current.generation === shown.generation ? last.current : shown;
 
   // See if there is a new generation waiting to be presented and, if so,
   // start moving the current one out of the way.
