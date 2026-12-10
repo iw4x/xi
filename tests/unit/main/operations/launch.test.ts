@@ -1,0 +1,345 @@
+import {
+  describe,
+  expect,
+  test,
+} from "vitest";
+
+import {
+  make_launch,
+  rank_protons,
+} from "../../../../xi/main/operations/launch";
+
+import {
+  installed,
+} from "../core/fixtures";
+
+import type {
+  command,
+  launch_deps,
+} from "../../../../xi/main/operations/launch";
+
+import type {
+  client,
+} from "../../../../xi/shared/view";
+
+// The launch against a fake system: the files that exist, the Protons in
+// Steam's library, what each command does, and every command started, run
+// and written, in order.
+//
+
+interface system
+{
+  platform?:         "win32" | "linux";
+  files?:            readonly string[];
+  protons?:          readonly string[];
+  steam?:            string | null;
+  deck?:             boolean;
+  started_by_steam?: boolean;
+  wine?:             string | null;
+
+  // The exit codes of the probe's runs, in order (0 when they run out).
+  //
+  probes?:           readonly number[];
+
+  // The commands that won't start, by file.
+  //
+  refused?:          readonly string[];
+
+  // Whether Steam's process runs, at each look.
+  //
+  running?:          readonly boolean[];
+}
+
+interface fake
+{
+  readonly deps: launch_deps;
+  readonly log:  string[];
+}
+
+const root  = "/games/iw4x";
+const steam = "/home/u/.steam/steam";
+const exe   = `${root}/iw4x.exe`;
+const proton = `${steam}/steamapps/common/Proton 9.0/proton`;
+
+function
+ignore (): void
+{
+}
+
+function
+describe_command (c: command): string
+{
+  return [c.file, ...c.args].join (" ");
+}
+
+function
+make_fake (y: system): fake
+{
+  const log: string[] = [];
+  const probes  = [...(y.probes ?? [])];
+  const running = [...(y.running ?? [])];
+  const files   = new Set ([
+    exe,
+    ...(y.files ?? []),
+    ...(y.protons ?? ["Proton 9.0"]).map (
+      (n) => `${steam}/steamapps/common/${n}/proton`),
+  ]);
+
+  return {
+    log,
+    deps: {
+      platform:         y.platform ?? "linux",
+      env:              {HOME: "/home/u"},
+      started_by_steam: y.started_by_steam ?? false,
+      log:              {debug: ignore, info: ignore, warn: ignore,
+                         error: ignore},
+
+      find_steam_root: (): Promise<string | null> => Promise.resolve (
+        y.steam === undefined ? steam : y.steam),
+      exists:          (p): Promise<boolean> =>
+        Promise.resolve (files.has (p)),
+      list:            (): Promise<readonly string[]> => Promise.resolve (
+        [...(y.protons ?? ["Proton 9.0"]), "Half-Life"]),
+      make_dir:        (d): Promise<void> =>
+      {
+        log.push (`mkdir ${d}`);
+        return Promise.resolve ();
+      },
+      write_text:      (p, t): Promise<void> =>
+      {
+        log.push (`write ${p} ${t}`);
+        return Promise.resolve ();
+      },
+      start:           (c): Promise<void> =>
+      {
+        log.push (`start ${describe_command (c)}`);
+
+        return (y.refused ?? []).includes (c.file)
+          ? Promise.reject (new Error ("ENOENT"))
+          : Promise.resolve ();
+      },
+      run:             (c): Promise<number> =>
+      {
+        log.push (`run ${describe_command (c)}`);
+        return Promise.resolve (probes.shift () ?? 0);
+      },
+      is_deck:         (): Promise<boolean> =>
+        Promise.resolve (y.deck ?? false),
+      steam_running:   (): Promise<boolean> =>
+      {
+        log.push ("pgrep");
+        return Promise.resolve (running.shift () ?? true);
+      },
+      which:           (): Promise<string | null> => Promise.resolve (
+        y.wine === undefined ? "/usr/bin/wine" : y.wine),
+      wait:            (ms): Promise<void> =>
+      {
+        log.push (`wait ${String (ms)}`);
+        return Promise.resolve ();
+      },
+    },
+  };
+}
+
+const sig = new AbortController ().signal;
+
+async function
+launch (f: fake, c: client = "iw4x"): Promise<unknown>
+{
+  return make_launch (f.deps) ({installation: installed, client: c}, sig,
+                               () => {});
+}
+
+const done = {kind: "done", value: null};
+
+test ("the Protons rank Experimental first, then newest first", () =>
+{
+  expect (rank_protons (["Proton 8.0-5", "Proton Hotfix", "Proton 10.0",
+                         "Proton - Experimental", "Proton 9.0",
+                         "Proton 8.0-3"]))
+    .toEqual (["Proton - Experimental", "Proton 10.0", "Proton 9.0",
+               "Proton 8.0-5", "Proton 8.0-3", "Proton Hotfix"]);
+});
+
+test ("Windows starts the executable itself", async () =>
+{
+  const f = make_fake ({platform: "win32"});
+
+  expect (await launch (f)).toEqual (done);
+  expect (f.log).toEqual ([`start ${exe}`]);
+});
+
+test ("a client that isn't there is XI-5001", async () =>
+{
+  const f = make_fake ({platform: "win32"});
+
+  expect (await launch (f, "iw4x_mm")).toEqual (
+    {kind: "failed", failure: {code: "XI-5001", class: "other"}});
+});
+
+test ("a client that won't start is XI-5002", async () =>
+{
+  const f = make_fake ({platform: "win32", refused: [exe]});
+
+  expect (await launch (f)).toEqual (
+    {kind: "failed", failure: {code: "XI-5002", class: "other"}});
+});
+
+describe ("Proton", () =>
+{
+  const probe = `${root}/iw4x-steam.exe`;
+
+  test ("starts the client once the probe finds Steam", async () =>
+  {
+    const f = make_fake ({files: [probe], protons: ["Proton 8.0-5",
+                                                    "Proton 9.0"]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).toEqual ([
+      `mkdir ${steam}/steamapps/compatdata/10190`,
+      `write ${root}/steam_appid.txt 10190`,
+      `run ${proton} run ${probe} check`,
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("starts Steam when the probe doesn't find it", async () =>
+  {
+    const f = make_fake ({files: [probe], probes: [1, 1]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([
+      `run ${proton} run ${probe} check`,
+      "start steam",
+      "wait 5000",
+      `run ${proton} run ${probe} check`,
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("starts Steam without a probe to ask", async () =>
+  {
+    const f = make_fake ({});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([
+      "start steam",
+      "wait 5000",
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("leaves a Steam that started Xi alone", async () =>
+  {
+    const f = make_fake ({files: [probe], probes: [1],
+                          started_by_steam: true});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([`start ${proton} run ${exe}`]);
+  });
+
+  test ("passes Steam's environment to the client", async () =>
+  {
+    const f = make_fake ({files: [probe]});
+    let env: command["env"] = {};
+
+    await make_launch ({...f.deps, start: (c) =>
+    {
+      env = c.env;
+      return Promise.resolve ();
+    }}) ({installation: installed, client: "iw4x"}, sig, () => {});
+
+    expect (env).toEqual ({
+      HOME:                             "/home/u",
+      SteamAppId:                       "10190",
+      SteamGameId:                      "10190",
+      STEAM_COMPAT_DATA_PATH:           `${steam}/steamapps/compatdata/10190`,
+      STEAM_COMPAT_CLIENT_INSTALL_PATH: steam,
+    });
+  });
+
+  test ("runs in the Steam Linux Runtime on the Deck", async () =>
+  {
+    const f = make_fake ({deck: true, running: [false, true]});
+    let env: command["env"] = {};
+
+    const r = await make_launch ({...f.deps, start: (c) =>
+    {
+      f.log.push (`start ${describe_command (c)}`);
+      env = c.env;
+      return Promise.resolve ();
+    }}) ({installation: installed, client: "iw4x"}, sig, () => {});
+
+    expect (r).toEqual (done);
+    expect (env["PROTON_FORCE_LARGE_ADDRESS_AWARE"]).toBe ("1");
+    expect (f.log.slice (2)).toEqual ([
+      "pgrep",
+      "start steam",
+      "wait 5000",
+      "pgrep",
+      `start ${steam}/ubuntu12_32/reaper SteamLaunch AppId=10190 -- ` +
+        `${steam}/ubuntu12_32/steam-launch-wrapper -- ` +
+        `${steam}/steamapps/common/SteamLinuxRuntime_sniper/` +
+        "_v2-entry-point --verb=waitforexitandrun -- " +
+        `${proton} waitforexitandrun ${exe}`,
+    ]);
+  });
+
+  const three = "tries Steam three times on the Deck, then starts anyway";
+
+  test (three, async () =>
+  {
+    const f = make_fake ({deck: true, running: [false, false, false]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.filter ((l) => l === "start steam")).toHaveLength (3);
+  });
+});
+
+describe ("Wine", () =>
+{
+  test ("runs the client without a Proton", async () =>
+  {
+    const f = make_fake ({protons: []});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).toEqual ([`start /usr/bin/wine ${exe}`]);
+  });
+
+  test ("runs the client without Steam", async () =>
+  {
+    const f = make_fake ({steam: null});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).toEqual ([`start /usr/bin/wine ${exe}`]);
+  });
+
+  test ("runs the client when Proton won't start", async () =>
+  {
+    const f = make_fake ({refused: [proton]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.at (-1)).toBe (`start /usr/bin/wine ${exe}`);
+  });
+
+  test ("missing too is XI-5003", async () =>
+  {
+    const f = make_fake ({protons: [], wine: null});
+
+    expect (await launch (f)).toEqual (
+      {kind: "failed", failure: {code: "XI-5003", class: "other"}});
+  });
+});
+
+test ("a root that can't be written is classified", async () =>
+{
+  const f = make_fake ({});
+  const e = Object.assign (new Error ("EACCES"), {code: "EACCES"});
+
+  const r = await make_launch ({...f.deps,
+                                write_text: () => Promise.reject (e)}) (
+    {installation: installed, client: "iw4x"}, sig, () => {});
+
+  expect (r).toEqual (
+    {kind: "failed", failure: {code: "XI-3001", class: "other"}});
+});
