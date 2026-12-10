@@ -4,6 +4,7 @@ import type {
 
 import type {
   cdn_error,
+  steam_error,
   tree_error,
 } from "../core/contract";
 
@@ -67,4 +68,15 @@ classify_tree (e: tree_error): failure
     case "blocked": return {code: "XI-3005", class: "other"};
     case "io":      return classify_error (e.cause);
   }
+}
+
+// Return the failure of a call through a Steam session: Steam refused
+// with its EResult, and otherwise it couldn't be reached.
+//
+export function
+classify_steam (e: steam_error): failure
+{
+  return e.kind === "eresult"
+    ? {code: `XI-1${String (e.eresult).padStart (3, "0")}`, class: "other"}
+    : {code: "XI-2000", class: "network"};
 }
