@@ -157,34 +157,8 @@ declare module "steam-user"
     ownsApp (id: number): boolean;
     ownsDepot (id: number): boolean;
 
-    // Request the product information maintained by Steam. This is where
-    // we get the information necessary to work out which depot manifests
-    // make up the version of the game that we are going to install.
-    //
-    // Steam-user allows us to request information about both apps and
-    // packages in the same call. We have little use for the package part
-    // of the result here since we let steam-user work out ownership for
-    // us (see above). As a result, the only part of the returned object
-    // that we describe is the one containing information about the apps.
-    //
-    // Note that the app IDs end up as string keys in the returned object,
-    // even though we specify them as numbers when making the request.
-    //
-    // We leave appinfo as unknown since its contents depend on what Steam
-    // has recorded for the app in question. It is the code resolving the
-    // installation that knows what information it needs from this object
-    // and can check whether it is actually there.
-    //
-    getProductInfo (
-      apps:        readonly number[],
-      packages:    readonly number[],
-      incl_tokens: boolean
-    ): Promise<{readonly apps: Readonly<Record<string,
-      {readonly appinfo: unknown}>>}>;
-
     // Retrieve a particular revision of a depot. By the time we get here
-    // we should already have resolved the manifest ID from the product
-    // information for the branch that we are interested in.
+    // we already know the manifest ID: Xi pins the one it installs.
     //
     // The manifest describes how the contents of the depot are laid out.
     // In particular, it gives us enough information to work out which
@@ -193,10 +167,10 @@ declare module "steam-user"
     //
     // Note that the manifest ID (gid) is a string. Steam uses a 64-bit
     // integer for this which we cannot in general represent exactly
-    // using a JavaScript number. It must make its way from the product
-    // information to this call without going through such a conversion.
+    // using a JavaScript number. It must make its way from Xi's table of
+    // pinned depots to this call without going through such a conversion.
     //
-    // As with appinfo above, we leave the actual manifest as unknown.
+    // We leave the actual manifest as unknown.
     // Steam-user has taken care of retrieving and parsing it by this
     // point, but we still need to establish that its contents describe
     // something that we can safely materialize on the local filesystem.

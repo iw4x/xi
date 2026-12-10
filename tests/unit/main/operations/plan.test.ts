@@ -21,14 +21,12 @@ import type {
 } from "../../../../xi/main/core/contract";
 
 function
-run (ownership: steam_result<steam_ownership>,
-     info: steam_result<ReadonlyMap<number, unknown>> = {kind: "cancelled"})
+run (ownership: steam_result<steam_ownership>)
   : ReturnType<ReturnType<typeof make_plan>>
 {
   const plan = make_plan ({steam: {
     ...no_steam,
     ownership: () => Promise.resolve (ownership),
-    app_info:  () => Promise.resolve (info),
   }});
 
   return plan (ss, new AbortController ().signal, () => {});
@@ -36,26 +34,18 @@ run (ownership: steam_result<steam_ownership>,
 
 const owner: steam_ownership = {
   owns_app:   (id) => id === 10190,
-  owns_depot: (id) => id === 10184,
+  owns_depot: (id) => [10182, 10183, 10184].includes (id),
 };
 
-const apps = new Map<number, unknown> ([
-  [10180, {depots: {}}],
-  [10190, {depots: {10184: {
-    config:    {oslist: "windows"},
-    manifests: {public: {gid: "84", size: "6"}},
-  }}}],
-]);
-
-test ("an owner gets the depots", async () =>
+test ("an owner gets the pinned depots", async () =>
 {
-  expect (await run ({kind: "done", value: owner},
-                     {kind: "done", value: apps})).toEqual ({
-    kind:  "done",
-    value: {kind:   "owned",
-            depots: [{depot: 10184, manifest: "84", size: 6}],
-            size:   6},
-  });
+  const r = await run ({kind: "done", value: owner});
+
+  expect (r.kind === "done" && r.value.kind === "owned"
+    ? r.value.depots.map ((d) => [d.depot, d.manifest])
+    : r).toEqual ([[10182, "4763212243329962648"],
+                   [10183, "7912706349157053103"],
+                   [10184, "5097141936470808264"]]);
 });
 
 test ("an account without the multiplayer app doesn't own it", async () =>
@@ -67,28 +57,24 @@ test ("an account without the multiplayer app doesn't own it", async () =>
     {kind: "done", value: {kind: "not_owned"}});
 });
 
-test ("an appinfo that isn't MW2's is XI-2001", async () =>
+test ("an account without a needed depot doesn't own it", async () =>
 {
-  expect (await run ({kind: "done", value: owner},
-                     {kind: "done", value: new Map ()})).toEqual (
-    {kind: "failed", failure: {code: "XI-2001", class: "other"}});
+  const part: steam_ownership = {owns_app:   (id) => id === 10190,
+                                 owns_depot: (id) => id === 10184};
+
+  expect (await run ({kind: "done", value: part})).toEqual (
+    {kind: "done", value: {kind: "not_owned"}});
 });
 
-test.each ([
-  {what: "ownership", o: {kind: "failed", error: {kind: "timeout"}},
-   i: {kind: "cancelled"}},
-  {what: "app info", o: {kind: "done", value: owner},
-   i: {kind: "failed", error: {kind: "timeout"}}},
-] as const) ("a $what timeout is XI-2000", async ({o, i}) =>
+test ("an ownership timeout is XI-2000", async () =>
 {
-  expect (await run (o, i)).toEqual (
+  expect (await run ({kind: "failed", error: {kind: "timeout"}})).toEqual (
     {kind: "failed", failure: {code: "XI-2000", class: "network"}});
 });
 
 test ("an explicit rate limit has no deadline", async () =>
 {
-  expect (await run ({kind: "done", value: owner},
-                     {kind: "failed", error: {kind: "eresult", eresult: 84}}))
+  expect (await run ({kind: "failed", error: {kind: "eresult", eresult: 84}}))
     .toEqual ({kind:  "done",
                value: {kind: "rate_limited", retry_at_ms: null}});
 });
@@ -99,10 +85,7 @@ test ("another EResult is Steam's refusal", async () =>
     .toEqual ({kind: "failed", failure: {code: "XI-1002", class: "other"}});
 });
 
-test.each ([
-  {what: "ownership", o: {kind: "cancelled"}, i: {kind: "cancelled"}},
-  {what: "app info", o: {kind: "done", value: owner}, i: {kind: "cancelled"}},
-] as const) ("cancelled during $what", async ({o, i}) =>
+test ("cancelled during ownership", async () =>
 {
-  expect (await run (o, i)).toEqual ({kind: "cancelled"});
+  expect (await run ({kind: "cancelled"})).toEqual ({kind: "cancelled"});
 });

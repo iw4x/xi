@@ -40,7 +40,6 @@ interface client_record
   readonly options:   steam_client_options;
   readonly on:        steam_client_events;
   readonly log_ons:   steam_log_on[];
-  readonly app_infos: number[][];
   logged_off:         boolean;
 }
 
@@ -51,7 +50,7 @@ interface fake
   readonly guards:   [session_id, steam_guard_challenge, boolean][];
   readonly tokens:   [session_id, string][];
   readonly owned:    {apps: number[]; depots: number[]};
-  readonly info:     PromiseWithResolvers<ReadonlyMap<number, unknown>>;
+  readonly held:     PromiseWithResolvers<unknown>;
 
   advance (ms: number): void;
 }
@@ -64,7 +63,7 @@ make_fake (): fake
   const tokens: fake["tokens"]   = [];
   const timers: {at_ms: number; f: () => void; live: boolean}[] = [];
   const owned: fake["owned"]     = {apps: [10190], depots: [10182]};
-  const info = Promise.withResolvers<ReadonlyMap<number, unknown>> ();
+  const held = Promise.withResolvers<unknown> ();
   let now = 0;
 
   const c: clock = {
@@ -82,7 +81,7 @@ make_fake (): fake
     guards,
     tokens,
     owned,
-    info,
+    held,
     advance: (ms): void =>
     {
       now += ms;
@@ -104,7 +103,6 @@ make_fake (): fake
         const r: client_record = {options,
                                   on,
                                   log_ons:    [],
-                                  app_infos:  [],
                                   logged_off: false};
         clients.push (r);
 
@@ -113,13 +111,10 @@ make_fake (): fake
           log_off:    (): void => {r.logged_off = true;},
           owns_app:   (id) => owned.apps.includes (id),
           owns_depot: (id) => owned.depots.includes (id),
-          app_info:   (apps): Promise<ReadonlyMap<number, unknown>> =>
-          {
-            r.app_infos.push ([...apps]);
-            return info.promise;
-          },
           manifest: (app, depot, gid): Promise<unknown> =>
-            Promise.resolve ({app, depot, gid}),
+            gid === "held"
+              ? held.promise
+              : Promise.resolve ({app, depot, gid}),
           chunk: (_app, depot, sha): Promise<Uint8Array> =>
             sha === "bad"
               ? Promise.reject (new Error ("Checksum mismatch"))
@@ -391,26 +386,13 @@ describe ("calls through a session", () =>
     expect ((await f.sessions.ownership (ss, sig)).kind).toBe ("done");
   });
 
-  test ("app info comes back by id", async () =>
-  {
-    const f = make_fake ();
-    await signed_in (f);
-
-    const r = f.sessions.app_info (ss, [10180, 10190], sig);
-    const m = new Map<number, unknown> ([[10190, {depots: {}}]]);
-    f.info.resolve (m);
-
-    expect (await r).toEqual ({kind: "done", value: m});
-    expect (client_of (f).app_infos).toEqual ([[10180, 10190]]);
-  });
-
   test ("an EResult is Steam's error", async () =>
   {
     const f = make_fake ();
     await signed_in (f);
 
-    const r = f.sessions.app_info (ss, [10190], sig);
-    f.info.reject (Object.assign (new Error ("x"), {eresult: 84}));
+    const r = f.sessions.manifest (ss, 10190, 10183, "held", sig);
+    f.held.reject (Object.assign (new Error ("x"), {eresult: 84}));
 
     expect (await r).toEqual (
       {kind: "failed", error: {kind: "eresult", eresult: 84}});
@@ -433,7 +415,7 @@ describe ("calls through a session", () =>
     await signed_in (f);
 
     const a = new AbortController ();
-    const r = f.sessions.app_info (ss, [10190], a.signal);
+    const r = f.sessions.manifest (ss, 10190, 10183, "held", a.signal);
 
     a.abort ();
 

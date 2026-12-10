@@ -5,7 +5,6 @@ import {
 import {
   multiplayer_app,
   select_depots,
-  single_player_app,
 } from "./depots";
 
 import type {
@@ -69,13 +68,9 @@ make_plan (deps: plan_deps): plan
 {
   return async (ss, sig) =>
   {
-    // Start by getting the account's ownership information. We will
-    // need this information twice: here to establish whether we can
-    // install the game and later, when looking at the appinfo, to figure
-    // out which of the available depots apply to this account.
-    //
-    // In particular, there is no point in asking Steam for the appinfo
-    // until we know that the account actually has the game.
+    // Start by getting the account's ownership information. We need it
+    // twice: here to establish whether the account has the game, and
+    // below to see which of the pinned depots it has.
     //
     const o = await deps.steam.ownership (ss, sig);
 
@@ -107,62 +102,25 @@ make_plan (deps: plan_deps): plan
     if (!o.value.owns_app (multiplayer_app))
       return {kind: "done", value: {kind: "not_owned"}};
 
-    // Now that we know the account has the game, get the information
-    // necessary to figure out what to install.
+    // We already know which depots (and which versions thereof) we need
+    // in order to put together an installation of MW2 (see depots.ts).
+    // What remains to be established is whether the account we are
+    // signed in with has access to them.
     //
-    // We need the appinfo of both applications since some of the depots
-    // listed in the multiplayer appinfo refer us back to the single
-    // player application for the actual depot information. So get both
-    // in one go and let select_depots() sort this out.
+    // Note that for the purposes of installing IW4x, we consider the
+    // account to own the game if it has access to all the depots that
+    // make up the base game. If even one of these is missing, there is
+    // little we can do with the remaining depots since we cannot put
+    // together an installation that IW4x can run against.
     //
-    // Note that we are still using the same session from which we got
-    // the ownership information above. The resulting plan is for the
-    // account associated with this session.
+    // The DLC depots are optional and we include whichever of them
+    // the account is entitled to.
     //
-    const i = await deps.steam.app_info (
-      ss, [single_player_app, multiplayer_app], sig);
+    //
+    const d = select_depots (o.value);
 
-    // Much like with the ownership request above, there is nothing to
-    // clean up if we are no longer interested in the answer.
-    //
-    // Note also that Steam may rate-limit us at this point having
-    // successfully answered the ownership request. We handle this the
-    // same way as if it had happened earlier.
-    //
-    if (i.kind === "cancelled")
-      return i;
-
-    if (i.kind === "failed")
-      return fail (i.error);
-
-    // We now have all the information from Steam that should be necessary
-    // to establish what we need to download. The rest is a matter of
-    // interpreting the appinfo in light of what the account owns (see
-    // select_depots() for the details).
-    //
-    // Keeping this part separate from the Steam requests is quite handy
-    // since we can exercise the depot selection logic with previously
-    // obtained appinfo without having to talk to Steam every time.
-    //
-    const d = select_depots (i.value, o.value);
-
-    // If we couldn't come up with a depot plan at this point, then
-    // something about the information we got from Steam is presumably
-    // different from what we expect. In particular, we have already
-    // established that the account owns the game, so reporting that it
-    // doesn't would be rather misleading.
-    //
-    // @@ We may want to distinguish the various reasons why depot
-    //    selection can fail if we find ourselves having to diagnose
-    //    changes to the game's appinfo. For now all we know here is
-    //    that we couldn't establish a usable plan.
-    //
-    // Once we have the plan, there is nothing further for this operation
-    // to do. The machine can proceed with the installation knowing what
-    // it will eventually need to download from Steam.
-    //
     return d === null
-      ? {kind: "failed", failure: {code: "XI-2001", class: "other"}}
+      ? {kind: "done", value: {kind: "not_owned"}}
       : {kind: "done", value: {kind: "owned", ...d}};
   };
 }

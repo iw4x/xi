@@ -1552,26 +1552,6 @@ export interface steam
     sig: AbortSignal
   ): Promise<steam_result<steam_ownership>>;
 
-  // Obtain the appinfo of the specified apps, indexed by app id.
-  //
-  // This is the information as interpreted by steam-user. The service
-  // deals with obtaining it from Steam, leaving the interpretation
-  // of the parts relevant to the installation to the caller.
-  //
-  // Note the unknown value type. Having received appinfo from Steam
-  // does not establish that it has the structure the planning
-  // operation expects. The operation must examine the relevant parts
-  // before relying on them.
-  //
-  // @@ Specify whether the result can omit an app we asked for or
-  //    whether that constitutes a failed request.
-  //
-  app_info (
-    ss:   session_id,
-    apps: readonly number[],
-    sig:  AbortSignal
-  ): Promise<steam_result<ReadonlyMap<number, unknown>>>;
-
   // Obtain the specified manifest of the depot on the public branch.
   //
   // Note that the caller supplies the gid of the manifest. We are

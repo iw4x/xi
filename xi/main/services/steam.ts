@@ -51,9 +51,8 @@ import type {
 // doesn't provide TypeScript declarations.
 //
 // In particular, the asynchronous calls below give us the part of the
-// response that we are interested in. For getProductInfo() this is the
-// appinfo of each app, indexed by its id. For getManifest() we are only
-// interested in the manifest of the public branch.
+// response that we are interested in. For getManifest() this is the
+// manifest of the public branch.
 //
 export type steam_log_on =
   | {readonly account: string; readonly password: string}
@@ -81,7 +80,6 @@ export interface steam_client
   owns_app (id: number): boolean;
   owns_depot (id: number): boolean;
 
-  app_info (apps: readonly number[]): Promise<ReadonlyMap<number, unknown>>;
   manifest (app: number, depot: number, gid: string): Promise<unknown>;
   chunk (app: number, depot: number, sha: string): Promise<Uint8Array>;
 }
@@ -103,7 +101,6 @@ const no_client: steam_client = {
   log_off:    () => {},
   owns_app:   () => false,
   owns_depot: () => false,
-  app_info:   () => Promise.reject (new Error ("no client")),
   manifest:   () => Promise.reject (new Error ("no client")),
   chunk:      () => Promise.reject (new Error ("no client")),
 };
@@ -706,29 +703,6 @@ export class steam_sessions implements steam
       owns_app:   (id: number) => s.client.owns_app (id),
       owns_depot: (id: number) => s.client.owns_depot (id),
     })), sig);
-  }
-
-  app_info (
-    ss:   session_id,
-    apps: readonly number[],
-    sig:  AbortSignal
-  ): Promise<steam_result<ReadonlyMap<number, unknown>>>
-  {
-    const s = this.#session (ss);
-
-    // Obtain the product information in the context of the signed-in
-    // account. Some of the information we need to resolve the game's
-    // depots may require access tokens obtained using this account.
-    //
-    // At this level we don't concern ourselves with what the appinfo
-    // contains. The operation that asked for it knows what it is looking
-    // for and will have to establish whether Steam gave us enough
-    // information to proceed.
-    //
-    // The only thing we impose on the request here is a limit on how long
-    // the operation is prepared to wait for it.
-    //
-    return this.#bounded (s.client.app_info (apps), sig);
   }
 
   manifest (

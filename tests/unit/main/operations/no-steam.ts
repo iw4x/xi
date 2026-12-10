@@ -7,7 +7,6 @@ export const no_steam: steam = {
   submit_code: (): void => {throw new Error ("no submit_code");},
   current:     () => {throw new Error ("no current");},
   ownership:   () => Promise.reject (new Error ("no ownership")),
-  app_info:    () => Promise.reject (new Error ("no app_info")),
   manifest:    () => Promise.reject (new Error ("no manifest")),
   chunk:       () => Promise.reject (new Error ("no chunk")),
   disconnect:  (): void => {throw new Error ("no disconnect");},

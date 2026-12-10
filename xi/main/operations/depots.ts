@@ -3,36 +3,130 @@ import type {
   steam_ownership,
 } from "../core/contract";
 
-// Figure out which of MW2's Steam depots we need to download in order to
-// arrive at an installation suitable for IW4x.
+// The Steam depots from which we put together an installation of MW2
+// suitable for running IW4x.
 //
-// The somewhat peculiar arrangement here is that MW2 is actually two Steam
-// apps, each with its own appinfo but with a common installation directory.
-// The bulk of the game data is in the single player app and is shared with
-// the multiplayer app, which is the one we are interested in.
+// As far as Steam is concerned, MW2 is two applications that happen to
+// be installed into the same directory. Most of the game's content
+// belongs to the single player application and is made available to
+// the multiplayer application by way of shared depots. Since it is
+// the multiplayer application that we are effectively installing,
+// we use its application id when requesting the depots, including
+// those that belong to the single player application.
 //
-// The way this is expressed in the appinfo is that the multiplayer app
-// lists the shared depots along with its own, with depotfromapp referring
-// us to the app that owns the depot. In particular, to get the manifest of
-// such a depot, we have to look it up in the single player app's appinfo.
+// One might wonder why we have a table of depots here seeing that
+// Steam can tell us which depots make up the application and which
+// manifests correspond to its current build.
 //
-// Steam-user gives us the appinfo as parsed KeyValues. For our purposes
-// this amounts to a tree of objects with strings for the leaf values (so,
-// for example, a depot's size is a decimal string).
+// The problem with doing it this way is that what constitutes the
+// current build of MW2 from Steam's point of view can change without
+// a corresponding change in IW4x. We ran into precisely this problem
+// when the Steam version of MW2 was switched from x86 to x64. Users
+// ended up with installations of the game that the then-current
+// version of IW4x could no longer use and we had to put together
+// a fix on fairly short notice.
 //
-// We only know how to deal with the arrangement of depots as found in
-// MW2's appinfo. Should Valve change this arrangement, we may have to
-// revisit some of the assumptions below.
+// We would like to be able to deal with such changes at our own pace
+// without affecting the user's ability to install and run IW4x in
+// the meantime.
 //
-export const single_player_app = 10180;
-export const multiplayer_app   = 10190;
+// So for the purposes of installing IW4x, we treat the version of
+// MW2 that it runs against as something that needs to be specified
+// explicitly. If there is a new build of MW2 on Steam, we can look
+// into what has changed and, once IW4x can work with it, arrange
+// for a corresponding version of this table to be shipped with Xi.
+//
+// This way two users installing the game with the same version of
+// Xi should get the same version of the game regardless of what may
+// have happened to the public branch in the meantime.
+//
+export const multiplayer_app = 10190;
 
-// The selection we are going to hand to the downloader together with the
-// amount of disk space the selected manifests say their files occupy.
+// A depot at a particular manifest, which is how we specify the version
+// of the depot that we want to install. We keep the total size of the
+// files in the manifest here so that we can establish how much space an
+// installation will require without having to fetch the manifests from
+// Steam first.
 //
-// Note that the size is for the resulting depot contents and is used to
-// decide whether we have enough space for the installation. Any space
-// needed by the downloader itself has to be accounted for separately.
+// Note that the depot id and the manifest id, though both numbers as
+// far as Steam is concerned, are of different types here. The manifest
+// id is a 64-bit integer and converting it to a JavaScript number could
+// lose some of the low bits. Seeing that we only ever use it to refer
+// to a particular manifest, we can keep it in the decimal representation
+// that we get from Steam.
+//
+// If the depot contains DLC content, we need to know the application id
+// of the DLC in question so that we can establish whether the account
+// we are installing the game with is entitled to it. We can leave such
+// a depot out of the installation and still end up with a working game.
+//
+// For the depots that make up the base game this member is null, which
+// we take to mean that we cannot proceed with the installation if the
+// account does not have access to the depot (see select_depots() below).
+//
+interface pinned_depot
+{
+  readonly depot:    number;
+  readonly manifest: string;
+  readonly size:     number;
+  readonly dlc:      number | null;
+}
+
+// The set of depots as listed in the multiplayer application's appinfo
+// on 2026-12-10, with each depot pinned to the manifest that was on its
+// public branch at the time.
+//
+// Note that the choice of depots is independent of the platform we
+// are installing on. In particular, on Linux we run the Windows
+// version of IW4x under Proton and expect to find the same game files
+// as we would on Windows.
+//
+// We only install the English version of the game for now. There
+// are assumptions about the language of the game content in the
+// IW4x server and in some of the mods that people run on it, so
+// installing the game in the user's preferred language is not
+// necessarily going to result in a usable installation.
+//
+// The first three depots give us everything we need to run the game.
+// The remaining two correspond to the DLC and are only included in
+// the installation if the Steam account is entitled to them.
+//
+// When updating this table for a newer build of MW2, make sure the
+// size of each depot corresponds to the manifest we are pinning it
+// to. It is quite easy to get these out of step if, for example, we
+// change a manifest id and leave the size from the previous build
+// in place. We would then be working out the space requirements for
+// an installation that we are no longer going to perform.
+//
+// @@ Can an account that purchased MW2 in another language access
+//    the English depots? From what we have tested so far, it was
+//    possible to download most of the other language depots with
+//    an account that owns the English version (with the exception
+//    of Japanese, if memory serves). We should check whether the
+//    reverse is true as well.
+//
+const pinned_depots: readonly pinned_depot[] = [
+  {depot: 10182, manifest: "4763212243329962648", size: 4342862075, dlc: null},
+  {depot: 10183, manifest: "7912706349157053103", size: 7752583665, dlc: null},
+  {depot: 10184, manifest: "5097141936470808264", size: 6378247,    dlc: null},
+  {depot: 10195, manifest: "7626146015215533965", size: 353616082,  dlc: 10195},
+  {depot: 10196, manifest: "2285673490395439658", size: 373547218,  dlc: 10196},
+];
+
+// The part of the above table that pertains to a particular Steam
+// account together with the total size of the files that we expect
+// to get from these depots.
+//
+// We keep the size alongside the selection since what we are going
+// to download depends on which of the DLCs the account owns. This
+// way the code that works out whether an installation will fit on
+// a given filesystem need not know anything about the game's DLC.
+//
+// Note that this is the sum of the sizes of the individual depots.
+// We make no attempt here to account for files that may occur in
+// more than one depot. Nor does it include any additional space
+// that the downloader may need in the course of putting these
+// files in place.
 //
 export interface depot_selection
 {
@@ -40,317 +134,117 @@ export interface depot_selection
   readonly size:   number;
 }
 
-type object_value = Readonly<Record<string, unknown>>;
-
-// Return whether the value can be examined as a KeyValues object.
+// Return the selection of depots for the specified account or null if
+// we cannot put together a complete installation of the base game
+// with the depots to which the account is entitled.
 //
-// Note that we leave the examination of individual members to the caller
-// since what constitutes a sensible object depends on where in the
-// appinfo we found it.
-//
-function
-is_object (v: unknown): v is object_value
-{
-  return typeof v === "object" && v !== null && !Array.isArray (v);
-}
-
-// Get a member of a KeyValues object returning undefined if we cannot
-// get to it.
-//
-// This allows us to descend several levels into the appinfo without
-// having to deal with a missing intermediate object at each level. The
-// caller will normally know what to make of the missing value once it
-// gets to the member it is interested in.
-//
-// Note that we only look at the object's own properties. Anything we
-// might find further up its prototype chain is not part of the appinfo.
-//
-function
-field (v: unknown, k: string): unknown
-{
-  return is_object (v) && Object.hasOwn (v, k) ? v[k] : undefined;
-}
-
-const decimal_text = /^(0|[1-9][0-9]*)$/;
-
-// Convert a decimal string from the appinfo to a number returning null
-// if we cannot represent its value exactly.
-//
-function
-decimal (v: unknown): number | null
-{
-  // We could probably get away with passing the value directly to
-  // Number() for most of what we read from the appinfo. The problem
-  // with doing that is that quite a few things which have no business
-  // appearing here would end up being interpreted as valid numbers
-  // (an empty string, for example, would become zero).
-  //
-  // Note that we expect the canonical decimal representation here,
-  // which is how the numbers of interest to us are represented in the
-  // appinfo.
-  //
-  if (typeof v !== "string" || !decimal_text.test (v))
-    return null;
-
-  // Having established that this is a non-negative decimal integer,
-  // the remaining question is whether we can represent it as a number
-  // without losing any of its value.
-  //
-  // This should be sufficient for the sizes of the depots we are
-  // dealing with, and is certainly sufficient for the app and depot
-  // ids. The manifest ids are a different story (see below).
-  //
-  const n = Number (v);
-  return Number.isSafeInteger (n) ? n : null;
-}
-
-// Get the information about the depot's manifest on the public branch
-// that we need for the installation. Return null if we cannot get it
-// from the appinfo.
-//
-function
-public_manifest (depot: unknown): {gid: string; size: number} | null
-{
-  // We are installing the publicly available version of MW2 and so
-  // only look at the public branch here. In particular, the channel
-  // selected for the IW4x installation has no effect on which version
-  // of the Steam depots we use.
-  //
-  // The public entry used to contain just the manifest id. It now
-  // contains an object with the manifest id (gid) and the size of its
-  // contents.
-  //
-  // We need the latter before we start downloading anything since at
-  // this point we are still figuring out how much disk space to ask
-  // the user for.
-  //
-  // @@ If we ever have to deal with the old representation, presumably
-  //    we could obtain the size from the manifest itself. For now we
-  //    assume the appinfo contains everything we need to plan the
-  //    download.
-  //
-  const m    = field (field (depot, "manifests"), "public");
-  const gid  = field (m, "gid");
-  const size = decimal (field (m, "size"));
-
-  // Note that the gid is a 64-bit integer and can easily be outside
-  // the range of integers representable exactly by a JavaScript
-  // number. Converting it to a number and then back to a string when
-  // requesting the manifest could get us a different manifest id.
-  //
-  // We can conveniently avoid the whole issue by keeping the decimal
-  // representation throughout. All we need to establish here is that
-  // what we are going to pass on to the downloader looks like a
-  // manifest id.
-  //
-  return typeof gid === "string" && decimal_text.test (gid) && size !== null
-    ? {gid, size}
-    : null;
-}
-
-// Figure out the set of depots that make up the multiplayer installation
-// for the given Steam account.
-//
-// The apps argument is the appinfo indexed by app id. The owns argument
-// describes what the account's Steam licenses give it access to.
-//
-// Return null if we cannot arrive at a usable selection from this
-// information. In particular, if we have determined that a depot should
-// be installed but cannot get its manifest, then we have to give up on
-// the selection as a whole.
+// For the purposes of establishing whether the user owns MW2, what
+// we are really interested in is whether we will be able to obtain
+// the version of the game specified above. An account may well own
+// some version of MW2 for which this function returns null (see the
+// note about the language of the depots above).
 //
 export function
-select_depots (apps: ReadonlyMap<number, unknown>,
-               owns: steam_ownership): depot_selection | null
+select_depots (owns: steam_ownership): depot_selection | null
 {
-  // We are going to use the multiplayer app as the starting point for
-  // figuring out what belongs in the installation.
-  //
-  // It may be tempting to go through the depots of both apps seeing
-  // how the two share an installation directory. The reason we don't
-  // need to do that is that the multiplayer app already describes
-  // which of the single player depots it needs. We only need the
-  // single player appinfo to fill in the information missing from
-  // those entries.
-  //
-  const mp = field (apps.get (multiplayer_app), "depots");
-  const sp = field (apps.get (single_player_app), "depots");
-
-  // Bail out if we didn't get the depot section of either app.
-  //
-  // In particular, proceeding without the single player section would
-  // leave us unable to make sense of much of what we are about to
-  // find in the multiplayer section.
-  //
-  if (!is_object (mp) || !is_object (sp))
-    return null;
-
   const depots: depot_plan[] = [];
   let size = 0;
 
-  for (const [k, d] of Object.entries (mp))
+  for (const p of pinned_depots)
   {
-    // The depots section is a bit of a mixed bag. It contains the
-    // description of each depot keyed by its id but it is used to
-    // store some information pertaining to the app's depots as a
-    // whole (branches, for example).
+    // The information we get from Steam about what the account owns
+    // comes from the packages for which the account has licenses.
+    // A package can specify which depots it gives access to and it
+    // is normally sufficient for us to find the depot id in one of
+    // these packages.
     //
-    // Fortunately, we can distinguish the depot entries by their
-    // keys and so don't need to know about all the other things
-    // Steam may put in this section.
+    // There is a wrinkle with the DLC depots, though. In particular,
+    // we can come across a package that lists the application id of
+    // the DLC without listing its depot id as such.
     //
-    const id = decimal (k);
+    // Since we know which DLC the depot belongs to (there is just
+    // one depot per DLC in MW2), we can check whether the account
+    // owns the corresponding application in this case. Note that
+    // DepotDownloader deals with much the same issue by looking
+    // for the id in both the appids and depotids sections of the
+    // package (see AccountHasAccess()).
+    //
+    // For the base game depots we require the depot itself to be
+    // covered by one of the licenses. Knowing that the account owns
+    // the multiplayer application tells us little about whether it
+    // has access to the particular language of the game that we
+    // intend to install.
+    //
+    // Note that this is as much as we can establish from the
+    // ownership information. Whether Steam will actually let us
+    // download the pinned manifest is something we will find out
+    // later when we try to obtain it.
+    //
+    const has = owns.owns_depot (p.depot) ||
+                (p.dlc !== null && owns.owns_app (p.dlc));
 
-    if (id === null || !is_object (d))
+    if (!has)
+    {
+      // Bail out if we are missing one of the base game depots.
+      //
+      // There is little point in proceeding with the rest of the
+      // selection in this case since we would end up with a set
+      // of depots from which the downloader cannot put together
+      // a usable installation.
+      //
+      // Note that by this point we may have established that the
+      // account has access to some of the other base game depots.
+      // The selection is only of interest to the caller if we
+      // manage to get all of them.
+      //
+      // @@ We currently use null to indicate to the caller that
+      //    the account does not own the game for our purposes.
+      //    If it turns out that some of the regional versions of
+      //    MW2 don't give access to the English depots, we will
+      //    probably want to distinguish this case so that we can
+      //    explain to the user why we cannot install the game
+      //    they quite legitimately own.
+      //
+      if (p.dlc === null)
+        return null;
+
+      // A missing DLC depot, on the other hand, is quite normal.
+      // The user may have purchased just the base game and we
+      // should be able to install IW4x with what they have.
+      //
+      // Note that we skip the depot before accounting for its size
+      // below. Otherwise we could end up asking the user to make
+      // room for content that we are never going to download.
+      //
       continue;
+    }
 
-    // Figure out whether this depot is applicable to the installation
-    // we are putting together.
+    // At this point we have established that this depot should be
+    // accessible to the account and can include it in the installation.
     //
-    // Steam uses the depot's config to describe the circumstances
-    // under which it would install the depot. In our case some of
-    // these circumstances are fixed regardless of the machine Xi
-    // happens to be running on.
+    // From here on the fact that a depot happens to contain DLC is
+    // of no interest to the downloader. All it needs to know is which
+    // depot to download and which version of it we expect to find in
+    // the resulting installation.
     //
-    const config = field (d, "config");
-    const os     = field (config, "oslist");
-    const lang   = field (config, "language");
-
-    // In particular, on Linux we are still installing the Windows
-    // version of MW2 since this is what IW4x uses under Proton. So
-    // there is no point in consulting the host's operating system
-    // here.
-    //
-    // Note that oslist may name more than one operating system. We
-    // are interested in the depot as long as Windows is one of them.
-    //
-    // @@ For now we assume all the depots applicable to MW2 have an
-    //    explicit oslist. A depot without one would presumably be
-    //    applicable to all operating systems as far as Steam is
-    //    concerned. Should such a depot appear in the appinfo, we
-    //    will need to revisit this check.
-    //
-    if (typeof os !== "string" || !os.split (",").includes ("windows"))
-      continue;
-
-    // We install the English version of the game since this is the
-    // version the IW4x servers and mods are generally made for.
-    //
-    // A good portion of the game data is common to all languages
-    // and is in depots without a language restriction. Note that
-    // these may have an empty language entry as well as no entry
-    // at all.
-    //
-    if (lang !== undefined && lang !== "" && lang !== "english")
-      continue;
-
-    // Next see where the depot comes from.
-    //
-    // There are two kinds of borrowed depots we can encounter here.
-    // Most of them come from the single player app and belong in the
-    // game's installation directory. There are some that come from
-    // app 228980 (Steam Common Redistributables) which Steam keeps
-    // elsewhere and which we have no business putting in the game's
-    // directory.
-    //
-    // Note that we keep using the multiplayer entry to decide
-    // whether the depot is applicable to us. We will consult the
-    // single player entry later to get the manifest of the depot
-    // we have decided to install.
-    //
-    const from = field (d, "depotfromapp");
-
-    if (from !== undefined && decimal (from) !== single_player_app)
-      continue;
-
-    // Now that we have established that this is a depot we would
-    // otherwise install, see if the account actually owns it.
-    //
-    // The fact that the depot is mentioned in the appinfo says
-    // nothing about whether this particular account has access to
-    // it. For example, the DLC depots are listed in the same section
-    // regardless of whether the account has bought any of the DLCs.
-    //
-    // There is a bit of a complication here in that the account's
-    // licenses may grant access to a DLC by its app id without
-    // explicitly naming its depot. The appinfo associates such a
-    // depot with its DLC app by means of dlcappid.
-    //
-    // So if the account owns the depot, we are good. Failing that,
-    // see if it owns the DLC app with which the depot is associated.
-    //
-    const dlc = decimal (field (d, "dlcappid"));
-
-    if (!owns.owns_depot (id) && (dlc === null || !owns.owns_app (dlc)))
-      continue;
-
-    // At this point we have decided that this depot belongs in the
-    // installation. All that remains is to figure out which manifest
-    // of it we are going to download.
-    //
-    // For a depot that belongs to the multiplayer app itself, the
-    // manifest information is in the entry we have been examining.
-    // For a borrowed depot, this entry is effectively a reference
-    // to the depot in the single player app's depot section.
-    //
-    // Note that the depot id is the same in both apps and so we can
-    // use the original key to look up the corresponding entry in
-    // the single player section.
-    //
-    const m = public_manifest (from === undefined ? d : field (sp, k));
-
-    // Note the distinction between arriving here without a usable
-    // manifest and the cases above where we simply skipped the depot.
-    //
-    // Here we already know that we need the depot. If we were to
-    // continue without it, we could end up presenting the user with
-    // what looks like a successful installation plan but with some
-    // of the game data missing. The space requirement would be off
+    // Note that we take the manifest id from the same entry as the
+    // size. If at some point we start selecting manifests dynamically
+    // (say, depending on the version of IW4x being installed), we will
+    // need to arrange for the corresponding size to come from there
     // as well.
     //
-    // So bail out and let the caller deal with the fact that we
-    // couldn't make sense of the appinfo.
-    //
-    if (m === null)
-      return null;
-
-    // From this point on the downloader needn't concern itself with
-    // how we arrived at the depot. It has the depot id and the exact
-    // manifest to request from Steam.
-    //
-    // Keeping the manifest id in the plan is particularly useful
-    // since we will have done the selection some time before the
-    // actual download begins (the user still has to select where
-    // to install, etc.). There is no need to consult the public
-    // branch again and potentially get a different manifest.
-    //
-    // The size we accumulate here is for the same manifests that
-    // we are going to download.
-    //
-    // @@ We have checked that each individual size is representable
-    //    exactly but haven't done the same for their sum. With the
-    //    amount of data in MW2 this is unlikely to be an issue.
-    //
-    depots.push ({depot: id, manifest: m.gid, size: m.size});
-    size += m.size;
+    depots.push ({depot: p.depot, manifest: p.manifest, size: p.size});
+    size += p.size;
   }
 
-  // If we haven't come up with a single depot, then presumably
-  // something about the appinfo or the account's ownership doesn't
-  // agree with what we expect.
+  // If we made it this far, then we have access to every depot that
+  // is necessary to install the base game and have included whatever
+  // DLC the account happens to own.
   //
-  // There is no sensible interpretation of an empty MW2 installation
-  // and so treat this the same way as being unable to make a selection.
+  // The caller can now use the size to work out where the installation
+  // will fit and eventually pass the selection to the downloader.
+  // There should be no need to revisit the question of which depots
+  // to install at that point.
   //
-  // Note that a non-empty selection by itself doesn't establish that
-  // we have all the depots necessary to run the game. We rely on
-  // MW2's appinfo describing a usable installation when interpreted
-  // according to the rules above.
-  //
-  // @@ Should we check for the presence of certain known depots
-  //    here? For example, it would be useful to detect a change in
-  //    the appinfo which causes us to skip the main game data but
-  //    still select one of the smaller depots.
-  //
-  return depots.length === 0 ? null : {depots, size};
+  return {depots, size};
 }

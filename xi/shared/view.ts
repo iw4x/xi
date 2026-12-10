@@ -115,7 +115,8 @@ export interface failure
 //   XI-1nnn  An operation refused by Steam, where nnn is its EResult
 //            (for example, XI-1043 corresponds to AccountDisabled).
 //   XI-2000  Unable to communicate with Steam.
-//   XI-2001  Steam's app info is in a form we cannot use.
+//   XI-2001  Retired: Steam's app info is no longer read since the depots
+//            are pinned. Not to be reused.
 //   XI-2002  A depot chunk continues to fail verification after retrying.
 //   XI-2003  A depot manifest specifies a path that we cannot use.
 //   XI-3000  Insufficient space on the file system.
@@ -155,7 +156,7 @@ export interface failure
 export type failure_code =
   | "XI-0000" | "XI-0001" | "XI-0002"
   | `XI-1${string}`
-  | "XI-2000" | "XI-2001" | "XI-2002" | "XI-2003"
+  | "XI-2000" | "XI-2002" | "XI-2003"
   | "XI-3000" | "XI-3001" | "XI-3002" | "XI-3003" | "XI-3004" | "XI-3005"
   | "XI-4000" | "XI-4001" | "XI-4002" | "XI-4003" | "XI-4004" | "XI-4005"
   | "XI-5001" | "XI-5002" | "XI-5003"

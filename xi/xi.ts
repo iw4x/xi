@@ -1076,29 +1076,6 @@ make_steam_client (o: steam_client_options,
     owns_app:   (id) => u.ownsApp (id),
     owns_depot: (id) => u.ownsDepot (id),
 
-    app_info: async (apps): Promise<ReadonlyMap<number, unknown>> =>
-    {
-      // Ask for the product information of the specified apps. We
-      // don't need package information here. The last argument tells
-      // steam-user to obtain the access tokens that may be necessary
-      // to query the requested information.
-      //
-      const r = await u.getProductInfo (apps, [], true);
-
-      // steam-user returns the apps keyed by their IDs in an ordinary
-      // JavaScript object, meaning that the IDs we get from enumerating
-      // it are strings. The service works with numeric app IDs, so
-      // restore them here.
-      //
-      // Note that we leave the actual appinfo value opaque at this
-      // point. It originates from Steam and still has to be interpreted
-      // by the code that knows which parts of the product information
-      // it needs.
-      //
-      return new Map (Object.entries (r.apps).map (
-        ([k, v]) => [Number (k), v.appinfo]));
-    },
-
     // We install the game from the public branch. By the time we get
     // here, the service has established which manifest it wants from
     // the depot.
