@@ -152,7 +152,6 @@ interface options
 {
   readonly free?:    number;
   readonly fails?:   steam_error | null;
-  readonly removed?: commit_result;
   readonly commit?:  commit_result;
 }
 
@@ -200,15 +199,6 @@ make_fake (o: options = {}): fake
         },
         disconnect: (): void => {calls.push ("disconnect");},
       },
-      credentials: {
-        load:   () => Promise.reject (new Error ("no load")),
-        save:   () => Promise.reject (new Error ("no save")),
-        remove: (): Promise<commit_result> =>
-        {
-          calls.push ("remove token");
-          return Promise.resolve (o.removed ?? {kind: "done"});
-        },
-      },
       store: {
         load:   () => Promise.reject (new Error ("no load")),
         commit: (r): Promise<commit_result> =>
@@ -241,7 +231,7 @@ run (f: fake,
 
 const denied = Object.assign (new Error ("x"), {code: "EACCES"});
 
-test ("the depots, the token, IW4x, then the record", async () =>
+test ("the depots, the session ended, IW4x, then the record", async () =>
 {
   const f = make_fake ();
   const reports: download_progress[] = [];
@@ -254,7 +244,7 @@ test ("the depots, the token, IW4x, then the record", async () =>
   expect (await readFile (join (root, "main/a.iwd"), "utf8")).toBe ("aaaa");
   expect (await readFile (join (root, "iw4x.bin"), "utf8"))
     .toBe (i.target.builds[0]?.build);
-  expect (f.calls).toEqual (["chunk aaaa", "disconnect", "remove token"]);
+  expect (f.calls).toEqual (["chunk aaaa", "disconnect"]);
   expect (f.commits).toEqual ([{version: 2, installation: next}]);
   expect (reports.at (0)?.phase).toBe ("depots");
   expect (reports.at (-1)?.phase).toBe ("iw4x");
@@ -273,13 +263,12 @@ test ("what doesn't fit is no space, before anything is fetched", async () =>
   expect (f.calls).toEqual ([]);
 });
 
-test ("a rate limit keeps the token", async () =>
+test ("a rate limit is the download's outcome", async () =>
 {
   const f = make_fake ({fails: {kind: "eresult", eresult: 84}});
 
   expect (await run (f)).toEqual (
     {kind: "done", value: {kind: "rate_limited", retry_at_ms: null}});
-  expect (f.calls).not.toContain ("remove token");
 });
 
 test ("a depot failure is the download's", async () =>
@@ -290,14 +279,6 @@ test ("a depot failure is the download's", async () =>
     {kind: "failed", failure: {code: "XI-1015", class: "other"}});
 });
 
-test ("a token that can't be removed stops before IW4x", async () =>
-{
-  const f = make_fake ({removed: {kind: "failed", error: denied}});
-
-  expect (await run (f)).toEqual (
-    {kind: "failed", failure: {code: "XI-3001", class: "other"}});
-  expect (f.commits).toEqual ([]);
-});
 
 test ("a record that isn't committed is classified", async () =>
 {

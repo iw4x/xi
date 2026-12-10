@@ -282,7 +282,7 @@ describe ("operations", () =>
   test ("a failed sign-in is logged with its reason", async () =>
   {
     const f = make_fakes ();
-    const t = into ({kind: "welcome"});
+    const t = into ({kind: "welcome", saved: null});
 
     const rt = new runtime (f.deps, t);
     rt.dispatch ({kind:       "intent",
@@ -574,7 +574,7 @@ describe ("exit", () =>
   test ("exit is called once", async () =>
   {
     const f  = make_fakes ();
-    const rt = new runtime (f.deps, into ({kind: "welcome"}));
+    const rt = new runtime (f.deps, into ({kind: "welcome", saved: null}));
 
     rt.dispatch ({kind: "close"});
     rt.dispatch ({kind: "close"});
@@ -625,7 +625,7 @@ describe ("contract violations", () =>
   {
     const f  = make_fakes ();
     const rt = new runtime (f.deps, into (
-      {kind: "welcome"},
+      {kind: "welcome", saved: null},
       {kind:    "start",
        op:      make_op_id<"mutating"> (1),
        request: {operation: "install_xi"}},
@@ -652,7 +652,7 @@ describe ("intents and views", () =>
   test ("a refused intent is logged by its kind only", () =>
   {
     const f  = make_fakes ();
-    const rt = new runtime (f.deps, into ({kind: "welcome"}));
+    const rt = new runtime (f.deps, into ({kind: "welcome", saved: null}));
 
     rt.dispatch (intent_of (rt, {kind:     "sign_in",
                                  account:  "user",
@@ -666,7 +666,7 @@ describe ("intents and views", () =>
   test ("a step that doesn't change the view publishes nothing", () =>
   {
     const f  = make_fakes ();
-    const rt = new runtime (f.deps, into ({kind: "welcome"}));
+    const rt = new runtime (f.deps, into ({kind: "welcome", saved: null}));
     const n  = f.published.length;
 
     rt.dispatch ({kind: "second_instance", client: null});

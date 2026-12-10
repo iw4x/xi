@@ -291,12 +291,28 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
       if (it.kind !== "start_over")
         return stay (s);
 
-      return go (s, s.counters, {kind: "welcome"}, []);
+      return go (s, s.counters, {kind: "welcome", saved: p.saved}, []);
     }
     case "welcome":
     {
       if (it.kind !== "begin")
         return stay (s);
+
+      // With a saved token, sign in with it, and a refused one lands on
+      // the form with the account.
+      //
+      if (p.saved !== null)
+      {
+        const started = launch (s.counters, "disposable", {
+          operation: "sign_in",
+          input:     {kind: "token"},
+        });
+
+        return go (s, started.counters, {kind:    "signing_in",
+                                         op:      started.op,
+                                         account: p.saved,
+                                         resume:  null}, [started.effect]);
+      }
 
       return go (s, s.counters, {kind:             "sign_in",
                                  account:          null,
@@ -323,8 +339,11 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
                                          resume:  p.resume}, [started.effect]);
       }
 
+      // Back at welcome the user is choosing the account, so begin shows
+      // the form again.
+      //
       if (it.kind === "go_back" && p.resume === null)
-        return go (s, s.counters, {kind: "welcome"}, []);
+        return go (s, s.counters, {kind: "welcome", saved: null}, []);
 
       return stay (s);
     }
@@ -799,13 +818,15 @@ settle_load (s: state, o: outcome<load_value, failure>): transition
 
   const v = o.value;
   const status = v.record;
+  const saved = v.token === null ? null : v.token.account;
 
   switch (status.kind)
   {
-    case "missing": return go (s, s.counters, {kind: "welcome"}, []);
+    case "missing": return go (s, s.counters, {kind: "welcome", saved}, []);
     case "newer":   return go (s, s.counters, {kind: "unsupported"}, []);
-    case "damaged": return go (s, s.counters, {kind: "damaged",
-                                               kept: status.kept}, []);
+    case "damaged": return go (s, s.counters, {kind:  "damaged",
+                                               kept:  status.kept,
+                                               saved}, []);
     case "loaded":  break;
     default:        return unreachable (status);
   }
@@ -813,7 +834,7 @@ settle_load (s: state, o: outcome<load_value, failure>): transition
   const i = status.record.installation;
 
   if (i === null)
-    return go (s, s.counters, {kind: "welcome"}, []);
+    return go (s, s.counters, {kind: "welcome", saved}, []);
 
   // An installation that was interrupted. If Steam had throttled it, wait
   // for the time Steam gave first (a tick for a past time comes at once).
@@ -1763,9 +1784,9 @@ step_guard (s: state, e: Extract<event, {kind: "guard"}>): transition
                              resume:     p.resume}, []);
 }
 
-// Steam renewed the session's token. Save it only while a committed
-// installation needs Steam: the authorization commit saves the token that
-// onboarding signed in with.
+// Steam gave the session a token: the first one of a password sign-in,
+// and each renewal. Save it while the phase owns the session, except in
+// no_game, whose account is being abandoned.
 //
 function
 step_token (s: state, e: Extract<event, {kind: "token"}>): transition
@@ -1782,7 +1803,16 @@ step_token (s: state, e: Extract<event, {kind: "token"}>): transition
 
     case "signing_in":
     case "steam_guard":
-      owned = p.op === e.op && p.resume !== null;
+      owned = p.op === e.op;
+      break;
+
+    case "checking_ownership":
+    case "channel":
+    case "resolving":
+    case "location":
+    case "shortcuts":
+    case "committing":
+      owned = p.session === e.op;
       break;
 
     case "downloading":

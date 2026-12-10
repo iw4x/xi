@@ -790,18 +790,18 @@ describe ("ready", () =>
 
 describe ("damaged", () =>
 {
-  test ("start_over is a first run", () =>
+  test ("start_over is a first run, with the saved account", () =>
   {
-    const tr = ask (make_state ({kind: "damaged", kept: "/x"}),
+    const tr = ask (make_state ({kind: "damaged", kept: "/x", saved: "user"}),
                     {kind: "start_over"});
 
-    expect (tr.state.phase).toEqual ({kind: "welcome"});
+    expect (tr.state.phase).toEqual ({kind: "welcome", saved: "user"});
     expect (tr.effects).toEqual ([]);
   });
 
   test ("refuses anything else", () =>
   {
-    const s = make_state ({kind: "damaged", kept: "/x"});
+    const s = make_state ({kind: "damaged", kept: "/x", saved: null});
 
     expect (ask (s, {kind: "begin"}).state).toBe (s);
   });

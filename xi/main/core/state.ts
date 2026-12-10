@@ -161,7 +161,9 @@ export type phase =
   | {readonly kind: "starting"; readonly op: op_id<"disposable">}
   | {readonly kind: "unreadable"; readonly failure: failure}
   | {readonly kind: "unsupported"}
-  | {readonly kind: "damaged"; readonly kept: string}
+  | {readonly kind:  "damaged";
+     readonly kept:  string;
+     readonly saved: string | null}
   | {readonly kind:         "recovering";
      readonly op:           op_id<"mutating">;
      readonly installation: installation}
@@ -179,7 +181,11 @@ export type phase =
   // Signing in. An installation being resumed without a saved token goes
   // through the same forms, and resume holds it.
   //
-  | {readonly kind: "welcome"}
+  //
+  // Welcome knows the saved token's account, if any, and then begins by
+  // signing in with the token.
+  //
+  | {readonly kind: "welcome"; readonly saved: string | null}
   | {readonly kind:             "sign_in";
      readonly account:          string | null;
      readonly previous_failure: sign_in_failure | null;

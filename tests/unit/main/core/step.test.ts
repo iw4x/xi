@@ -155,8 +155,16 @@ describe ("starting", () =>
   {
     const tr = step (starting, outcome (loading, loaded (v)));
 
-    expect (tr.state.phase).toEqual ({kind: "welcome"});
+    expect (tr.state.phase).toEqual ({kind: "welcome", saved: null});
     expect (tr.effects).toEqual ([]);
+  });
+
+  test ("welcome knows the saved token's account", () =>
+  {
+    const tr = step (starting, outcome (loading, loaded (
+      load_of (record_of (null), "user"))));
+
+    expect (tr.state.phase).toEqual ({kind: "welcome", saved: "user"});
   });
 
   test ("a newer record is unsupported", () =>
@@ -172,12 +180,12 @@ describe ("starting", () =>
   {
     const tr = step (starting, outcome (loading, loaded ({
       record:  {kind: "damaged", kept: "/x/state.json.damaged"},
-      token:   null,
+      token:   {account: "user"},
       journal: false,
     })));
 
     expect (tr.state.phase).toEqual (
-      {kind: "damaged", kept: "/x/state.json.damaged"});
+      {kind: "damaged", kept: "/x/state.json.damaged", saved: "user"});
   });
 
   test ("an installation with a token is restored with it", () =>
@@ -296,7 +304,7 @@ describe ("intents", () =>
 {
   test ("an intent from a stale view is refused", () =>
   {
-    const s = make_state ({kind: "welcome"});
+    const s = make_state ({kind: "welcome", saved: null});
     const tr = step (s, {
       kind:       "intent",
       generation: make_generation (2),
@@ -308,7 +316,7 @@ describe ("intents", () =>
 
   test ("an intent the state doesn't accept is refused", () =>
   {
-    const s = make_state ({kind: "welcome"});
+    const s = make_state ({kind: "welcome", saved: null});
     const tr = step (s, intent (s, {kind: "retry"}));
 
     expect (tr.state).toBe (s);
@@ -322,11 +330,25 @@ describe ("signing in", () =>
 
   test ("begin asks for the account", () =>
   {
-    const s = make_state ({kind: "welcome"});
+    const s = make_state ({kind: "welcome", saved: null});
     const tr = step (s, intent (s, {kind: "begin"}));
 
     expect (tr.state.phase).toEqual (sign_in);
     expect (advanced (s, tr)).toBe (true);
+  });
+
+  test ("begin signs in with a saved token", () =>
+  {
+    const s = make_state ({kind: "welcome", saved: "user"});
+    const tr = step (s, intent (s, {kind: "begin"}));
+
+    expect (tr.state.phase).toEqual (
+      {kind: "signing_in", op: next, account: "user", resume: null});
+    expect (tr.effects).toEqual ([{
+      kind:    "start",
+      op:      next,
+      request: {operation: "sign_in", input: {kind: "token"}},
+    }]);
   });
 
   test ("signing in starts the sign-in, and the state keeps no secret", () =>
@@ -365,7 +387,7 @@ describe ("signing in", () =>
     const s = make_state (sign_in);
 
     expect (step (s, intent (s, {kind: "go_back"})).state.phase).toEqual (
-      {kind: "welcome"});
+      {kind: "welcome", saved: null});
   });
 
   test ("back is refused for a resumed installation", () =>
@@ -479,6 +501,20 @@ describe ("signing in", () =>
     expect (tr.state.phase).toEqual (
       {...sign_in, account: "user", previous_failure: shown});
   });
+
+  test ("a refused saved token goes to the form, with the account", () =>
+  {
+    const s = make_state (signing_in);
+    const tr = step (s, outcome (ss, {
+      operation: "sign_in",
+      outcome:   {kind: "failed", failure: {reason: "credentials"}},
+    }));
+
+    expect (tr.state.phase).toEqual ({...sign_in,
+                                      account:          "user",
+                                      previous_failure: {reason:
+                                        "credentials"}});
+  });
 });
 
 describe ("tokens", () =>
@@ -498,18 +534,33 @@ describe ("tokens", () =>
                                      installation} satisfies phase},
     {what: "a resumed sign-in",  p: {...signing_in,
                                      resume: installation} satisfies phase},
+    {what: "a first sign-in",    p: signing_in},
+    {what: "Steam Guard",        p: steam_guard},
+    {what: "checking ownership", p: {kind:    "checking_ownership",
+                                     op:      make_op_id<"disposable"> (4),
+                                     session: ss,
+                                     account: "user"} satisfies phase},
+    {what: "the channel form",   p: {kind:       "channel",
+                                     selected:   null,
+                                     session:    ss,
+                                     account:    "user",
+                                     depots:     [],
+                                     depot_size: 1} satisfies phase},
     {what: "downloading",        p: downloading},
-  ]) ("$what saves a renewed token", ({p}) =>
+  ]) ("$what saves the token", ({p}) =>
   {
     expect (renew (p).effects).toEqual (
       [{kind: "save_token", session: ss, token}]);
   });
 
   test.each ([
-    {what: "onboarding",       p: signing_in},
+    {what: "no game",          p: {kind:    "no_game",
+                                   session: ss,
+                                   account: "user",
+                                   op:      null} satisfies phase},
     {what: "another session",  p: {...downloading,
                                    session: make_op_id<"disposable"> (99)}},
-  ]) ("$what drops a renewed token", ({p}) =>
+  ]) ("$what drops the token", ({p}) =>
   {
     expect (renew (p).effects).toEqual ([]);
   });
@@ -1051,7 +1102,7 @@ describe ("closing", () =>
 
   test ("a second instance brings the window to the front", () =>
   {
-    const s = make_state ({kind: "welcome"});
+    const s = make_state ({kind: "welcome", saved: null});
 
     expect (step (s, {kind: "second_instance", client: null})).toEqual (
       {state: s, effects: [{kind: "focus"}]});

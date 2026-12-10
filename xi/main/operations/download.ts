@@ -22,7 +22,6 @@ import type {
 
 import type {
   cdn,
-  credential_store,
   download_input,
   download_progress,
   download_value,
@@ -35,9 +34,10 @@ import type {
 } from "../core/contract";
 
 // Install MW2's depots, then IW4x, and commit the installation finished.
-// Once the depots are complete, the session ends and the saved token goes:
-// nothing needs Steam after that. Cancelling stops at a chunk's boundary
-// with the journal written, and in the IW4x phase where the engine does.
+// Once the depots are complete, the session ends, and the saved token
+// stays for the next time Xi needs Steam. Cancelling stops at a chunk's
+// boundary with the journal written, and in the IW4x phase where the
+// engine does.
 //
 
 export interface download_deps
@@ -45,7 +45,6 @@ export interface download_deps
   readonly steam:       steam;
   readonly cdn:         cdn;
   readonly store:       store;
-  readonly credentials: credential_store;
   readonly log:         logger;
   readonly make_tree:   (root: string) => tree;
 
@@ -113,14 +112,9 @@ make_download (deps: download_deps): download
     if (d.kind !== "done")
       return ended (d);
 
-    // The depots are complete: end the session and remove the token.
+    // The depots are complete: end the session.
     //
     deps.steam.disconnect (x.session);
-
-    const r = await deps.credentials.remove ();
-
-    if (r.kind === "failed")
-      return {kind: "failed", failure: classify_error (r.error)};
 
     // Install IW4x.
     //
