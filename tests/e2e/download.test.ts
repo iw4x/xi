@@ -311,7 +311,19 @@ test ("the download's bar never goes back, through a pause", async () =>
     await expect.poll (async () =>
       (await series_of (page, "widths")).some ((w) => w > 0)).toBe (true);
 
+    expect (await page.locator (".track .fill").evaluate ((e) =>
+    {
+      const t = getComputedStyle (e.parentElement ?? e);
+      const n = getComputedStyle (document.querySelector (".percent") ?? e);
+      const dark = matchMedia ("(prefers-color-scheme: dark)").matches;
+
+      return [n.fontWeight, t.backgroundColor === (dark
+        ? "rgb(42, 44, 42)"
+        : "rgb(220, 221, 217)")];
+    })).toEqual (["400", true]);
+
     await page.getByRole ("button", {name: "Pause"}).click ();
+    await expect (page.locator (".track .fill")).not.toHaveClass (/moving/);
     await page.getByRole ("button", {name: "Resume"}).click ();
     await ready (page);
 

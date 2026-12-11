@@ -32,6 +32,7 @@
   --accent:       #8fd629;
   --select:       #8fd629;
   --selection:    rgb(143 214 41 / 0.35);
+  --track:        #2a2c2a;
   --option:       #232523;
   --scrollbar:    #3a3d3a;
   --popup-shadow: rgb(0 0 0 / 0.5);
@@ -76,6 +77,7 @@
                     0 2px 6px 2px rgb(0 0 6 / 0.03);
     --select:       #4d8a00;
     --selection:    rgb(77 138 0 / 0.25);
+    --track:        #dcddd9;
     --option:       #f1f2ef;
     --scrollbar:    #c9cbc6;
     --popup-shadow: rgb(0 0 0 / 0.14);
@@ -1000,7 +1002,7 @@ input.invalid
   height: 8px;
   overflow: hidden;
   border-radius: 4px;
-  background: var(--raised);
+  background: var(--track);
 }
 
 .fill
@@ -1012,7 +1014,7 @@ input.invalid
   background: var(--select);
 }
 
-.fill::after
+.fill.moving::after
 {
   content: "";
   position: absolute;
@@ -1043,7 +1045,6 @@ input.invalid
 
 .percent
 {
-  font-weight: 700;
   color: var(--text);
 }
 
@@ -1352,7 +1353,7 @@ option::checkmark
     animation: none;
   }
 
-  .fill::after
+  .fill.moving::after
   {
     animation: none;
     visibility: hidden;

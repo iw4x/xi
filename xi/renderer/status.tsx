@@ -102,6 +102,7 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
       <Head icon="wordmark" title="Getting your game ready" lead={lead} />
 
       <Bar p={v}
+        paused={v.kind === "paused"}
         label="Installing Modern Warfare 2 and IW4x"
         {...(speed === null ? {} : {extra: format_speed (speed)})} />
 

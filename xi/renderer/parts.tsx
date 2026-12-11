@@ -712,10 +712,12 @@ export function
 Bar ({p,
       label,
       extra,
-      size}: {readonly p:      progress | null;
-              readonly label:  string;
-              readonly extra?: string;
-              readonly size?:  "small"}): ReactNode
+      size,
+      paused}: {readonly p:       progress | null;
+                readonly label:   string;
+                readonly extra?:  string;
+                readonly size?:   "small";
+                readonly paused?: boolean}): ReactNode
 {
   // Note that we may have started receiving progress reports by the time
   // we know how much work there is to do. It is equally possible for us
@@ -786,7 +788,14 @@ Bar ({p,
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}>
-        <div className="fill" ref={fill} />
+        {/*
+          The shine along the fill (see .moving in the stylesheet) says
+          that something is happening even when the percentage doesn't
+          move for a while, such as during a big file. A paused bar has
+          nothing happening, so it stays still.
+        */}
+        <div className={paused === true ? "fill" : "fill moving"}
+          ref={fill} />
       </div>
       <div className="numbers">
         <span className="percent">{percent}%</span>

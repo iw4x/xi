@@ -873,6 +873,17 @@ test ("without a total, the bar is at 0%", () =>
   expect (r.text ()).not.toContain (" of ");
 });
 
+test.each ([
+  {kind: "downloading", moving: true},
+  {kind: "pausing",     moving: true},
+  {kind: "paused",      moving: false},
+] as const) ("the bar shines while $kind: $moving", (c) =>
+{
+  const r = render (samples[c.kind]);
+
+  expect (r.find (".fill").classList.contains ("moving")).toBe (c.moving);
+});
+
 test ("the bar's fill follows the bytes, its percentage rounds down", () =>
 {
   const r = render ({kind:     "updating",
