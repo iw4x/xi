@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import gsap from "gsap";
+
 import {
   act,
 } from "react";
@@ -12,6 +14,7 @@ import {
   afterEach,
   expect,
   test,
+  vi,
 } from "vitest";
 
 import {
@@ -47,6 +50,7 @@ let root: Root | null = null;
 
 afterEach (() =>
 {
+  vi.restoreAllMocks ();
   act (() => {root?.unmount ();});
   root = null;
   document.body.innerHTML = "";
@@ -89,10 +93,65 @@ test ("forward and back follow the onboarding's order", () =>
 {
   expect (direction ("welcome", "sign_in")).toBe (1);
   expect (direction ("location", "channel")).toBe (-1);
-  expect (direction ("downloading", "paused")).toBe (0);
-  expect (direction ("sign_in", "failed")).toBe (0);
-  expect (direction ("steam_guard", "signing_in")).toBe (0);
-  expect (direction ("signing_in", "steam_guard")).toBe (0);
+  expect (direction ("sign_in", "failed")).toBe (1);
+  expect (direction ("signing_in", "checking_ownership")).toBe (1);
+});
+
+test.each ([
+  {from: "downloading",   to: "paused"},
+  {from: "ready",         to: "updating"},
+  {from: "removing",      to: "ready"},
+  {from: "play_checking", to: "launching"},
+  {from: "failed",        to: "failed"},
+] as const) ("$from to $to changes in place", (c) =>
+{
+  expect (direction (c.from, c.to)).toBe (0);
+});
+
+test.each ([
+  {from: "welcome",     to: "signing_in",  origin: "welcome",     d:  1},
+  {from: "sign_in",     to: "signing_in",  origin: "sign_in",     d:  1},
+  {from: "steam_guard", to: "signing_in",  origin: "steam_guard", d:  1},
+  {from: "signing_in",  to: "sign_in",     origin: "sign_in",     d: -1},
+  {from: "signing_in",  to: "steam_guard", origin: "steam_guard", d: -1},
+  {from: "signing_in",  to: "steam_guard", origin: "sign_in",     d:  1},
+  {from: "signing_in",  to: "sign_in",     origin: "welcome",     d:  1},
+  {from: "signing_in",  to: "welcome",     origin: "sign_in",     d: -1},
+  {from: "signing_in",  to: "steam_guard", origin: "signing_in",  d:  1},
+  {from: "channel",     to: "resolving",   origin: "channel",     d:  1},
+  {from: "resolving",   to: "location",    origin: "channel",     d:  1},
+  {from: "resolving",   to: "failed",      origin: "channel",     d:  1},
+  {from: "failed",      to: "channel",     origin: "channel",     d: -1},
+  {from: "updating",    to: "failed",      origin: "ready",       d:  1},
+  {from: "failed",      to: "ready",       origin: "ready",       d: -1},
+  {from: "restoring",   to: "ready",       origin: "restoring",   d:  1},
+] as const) ("from $origin, $from to $to moves $d", (c) =>
+{
+  expect (direction (c.from, c.to, c.origin)).toBe (c.d);
+});
+
+test ("a sign-in slides out the way it went", () =>
+{
+  const to = vi.spyOn (gsap, "to");
+  const form = {kind:             "sign_in",
+                account:          null,
+                previous_failure: null} as const;
+  const busy = {kind: "signing_in", account: "soap"} as const;
+  const code = {kind:       "steam_guard",
+                method:     "device",
+                wrong_code: false} as const;
+
+  show (at (1, {kind: "welcome"}),
+        at (2, form),
+        at (3, busy),
+        at (4, form),
+        at (5, busy),
+        at (6, code),
+        at (7, busy),
+        at (8, {...code, wrong_code: true}));
+
+  expect (to.mock.calls.map (([, vars]) => vars.x))
+    .toEqual ([-40, -40, 40, -40, -40, -40, 40]);
 });
 
 test ("another view takes the stage", () =>

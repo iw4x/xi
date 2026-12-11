@@ -24,9 +24,10 @@ import type {
 // in the installation process.
 //
 // We slide the content to the left when advancing through the steps of the
-// installation and to the right when going back. There are views for which
-// such a direction would make little sense (say, a failure reported by the
-// main process). In this case we simply fade from one view to the other.
+// installation and to the right when going back. A view that isn't a step
+// (say, a failure reported by the main process) slides in forward and
+// slides out the way things went (see direction()). Only views drawn by the
+// same page fade from one to the other.
 //
 // There is a bit of subtlety in how we go about replacing the view. The main
 // process may have moved through several states by the time we are done
@@ -50,9 +51,9 @@ import type {
 // assigned each of these views a position of its own.
 //
 // We leave the transient views (signing in, resolving, etc.) out of this
-// sequence. There is no particularly useful notion of going forward or back
-// from one of these views, especially since the same kind of operation may
-// eventually be performed from several places in the installation process.
+// sequence. They have no position of their own, especially since the same
+// kind of operation may eventually be performed from several places in the
+// installation process. See direction() for how we move through them.
 //
 const steps: readonly (readonly view["kind"][])[] = [
   ["welcome"],
@@ -62,7 +63,24 @@ const steps: readonly (readonly view["kind"][])[] = [
   ["location"],
   ["shortcuts"],
   ["downloading", "pausing", "paused"],
-  ["ready"],
+  ["ready", "updating", "changing_shortcuts", "removing"],
+];
+
+// Some views are presented by the same page without that page having
+// a position in the sequence of steps.
+//
+// Consider the page from which we launch the game. We may go through
+// several of these views in the course of a single launch, with the
+// only visible change being what the page says we are doing. It would
+// look rather odd to slide the page out and then bring what is
+// effectively the same page back in every time this happens.
+//
+// So treat a transition between views in one of these groups in the
+// same way as a transition between views belonging to the same step,
+// updating the page in place.
+//
+const pages: readonly (readonly view["kind"][])[] = [
+  ["play_checking", "play_updating", "launching", "play_closing"],
 ];
 
 // The views that use the form layout.
@@ -87,29 +105,63 @@ step_of (k: view["kind"]): number
   return steps.findIndex ((s) => s.includes (k));
 }
 
+function
+same_page (a: view["kind"], b: view["kind"]): boolean
+{
+  return a === b ||
+    [...steps, ...pages].some ((g) => g.includes (a) && g.includes (b));
+}
+
 // Return 1 for a step forward, -1 for a step back, and 0 if the transition
-// has no direction.
+// has no direction. The origin is the last step shown, which is what a
+// transient view is measured against when we leave it.
 //
 export function
-direction (from: view["kind"], to: view["kind"]): number
+direction (from:   view["kind"],
+           to:     view["kind"],
+           origin: view["kind"] = from): number
 {
+  // Two views drawn by the same page give us a fade, since the page itself
+  // stays.
+  //
+  if (same_page (from, to))
+    return 0;
+
   const a = step_of (from);
   const b = step_of (to);
 
-  // Note that both views must have a position in the sequence for their
-  // relative order to tell us anything useful. For example, if we are
-  // coming from the resolving view, treating its position of -1 as an
-  // actual position would make every subsequent transition appear to be
-  // a step forward.
-  //
   // We are only interested in the sign of the difference. Skipping over
   // several steps (say, when Steam Guard isn't required) should look much
   // the same as advancing by one step.
   //
-  // A difference of zero gives us a fade between two views belonging to
-  // the same step.
+  if (a !== -1 && b !== -1)
+    return Math.sign (b - a);
+
+  // We don't assign a position to a transient view since it can be
+  // presented at various points in the course of going through the
+  // steps. Normally we animate going into and coming out of such a
+  // view as going forward (including going from one transient view
+  // to another).
   //
-  return a === -1 || b === -1 ? 0 : Math.sign (b - a);
+  // There is one case where we would like to animate going back,
+  // though. Consider the user submitting the sign-in form and getting
+  // a transient view for the duration of the sign-in attempt. If the
+  // attempt fails and we present the sign-in form again, from the
+  // user's point of view we have gone back to where we started.
+  //
+  // So when coming out of a transient view, compare the position of
+  // the new view with that of the view from which we entered the
+  // transient sequence. If we have arrived at the same step or an
+  // earlier one, animate going back.
+  //
+  // Note that we may not have a position for the origin either (think
+  // of Xi starting with a transient view). In this case we have no
+  // basis for establishing that we are going back and assume we are
+  // going forward.
+  //
+  const o = step_of (origin);
+
+  return a === -1 && b !== -1 && o !== -1 && b <= o ? -1 : 1;
 }
 
 // The parameters governing the movement of the content. Distances are in
@@ -238,6 +290,11 @@ Stage ({p, m, children}: {
   //
   const from   = useRef<view["kind"]> (p.view.kind);
 
+  // Keep the last step we showed, which is what we measure a passage
+  // against (see direction()).
+  //
+  const origin = useRef<view["kind"]> (p.view.kind);
+
   // The completion callback of the outgoing animation may run some time
   // after the render that started it. By then the presentation captured
   // by that render may be several generations out of date.
@@ -322,7 +379,10 @@ Stage ({p, m, children}: {
     // it started. We will work out the incoming half based on the view
     // that we actually end up showing.
     //
-    const d = direction (shown.view.kind, p.view.kind);
+    if (step_of (shown.view.kind) !== -1)
+      origin.current = shown.view.kind;
+
+    const d = direction (shown.view.kind, p.view.kind, origin.current);
 
     from.current = shown.view.kind;
 
@@ -399,7 +459,7 @@ Stage ({p, m, children}: {
     // showing the next form and received a failure presentation in the
     // meantime. In this case we simply fade the failure into view.
     //
-    const d = direction (from.current, shown.view.kind);
+    const d = direction (from.current, shown.view.kind, origin.current);
 
     // Similarly, collect the elements based on the contents of the stage
     // now. The elements we animated out may have ceased to exist as part
