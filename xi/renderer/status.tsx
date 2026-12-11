@@ -7,8 +7,10 @@ import {
   Page,
   failure_text,
   format_left,
+  format_speed,
   format_size,
   useEstimate,
+  useSpeed,
 } from "./parts";
 
 import type {
@@ -62,7 +64,8 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
   // We still call the hook in these states since a change in the kind of the
   // view can result in another render of this component.
   //
-  const left = useEstimate (v.kind === "downloading" ? v : null, Date.now);
+  const left  = useEstimate (v.kind === "downloading" ? v : null, Date.now);
+  const speed = useSpeed (v.kind === "downloading" ? v : null, Date.now);
 
   // Normally we would like to tell the user how much longer they have to
   // wait. We may have to observe the download for some time before we have
@@ -98,7 +101,9 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
     <Page send={send}>
       <Head icon="wordmark" title="Getting your game ready" lead={lead} />
 
-      <Bar p={v} label="Installing Modern Warfare 2 and IW4x" />
+      <Bar p={v}
+        label="Installing Modern Warfare 2 and IW4x"
+        {...(speed === null ? {} : {extra: format_speed (speed)})} />
 
       <Note kind="info">
         It's safe to close Xi. It will finish installing when you open it

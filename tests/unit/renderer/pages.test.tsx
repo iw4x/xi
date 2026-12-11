@@ -10,6 +10,7 @@ import {
 
 import {
   afterEach,
+  beforeEach,
   describe,
   expect,
   test,
@@ -753,6 +754,73 @@ test ("the download estimates the time left once it has seen enough", () =>
   {
     vi.useRealTimers ();
   }
+});
+
+describe ("the download's speed", () =>
+{
+  const v = {kind:  "downloading",
+             phase: "depots",
+             done:  0,
+             total: 600 * gb} as const;
+
+  function
+  at (r: rendered, ms: number, done: number): void
+  {
+    vi.setSystemTime (ms);
+    r.update ({...v, done});
+  }
+
+  beforeEach (() => {vi.useFakeTimers ({now: 0});});
+  afterEach (() => {vi.useRealTimers ();});
+
+  test ("shows after three seconds of reports", () =>
+  {
+    const r = render (v);
+
+    at (r, 2_000, 8_000_000);
+    expect (r.text ()).not.toContain ("/s");
+
+    at (r, 4_000, 16_000_000);
+    expect (r.text ()).toContain ("16 MB of 600 GB · 4.0 MB/s");
+  });
+
+  test ("averages about the last 30 seconds", () =>
+  {
+    const r = render (v);
+
+    at (r, 30_000, 300_000_000);
+    at (r, 40_000, 400_000_000);
+    expect (r.text ()).toContain ("· 10 MB/s");
+
+    at (r, 70_000, 500_000_000);
+    expect (r.text ()).toContain ("· 3.3 MB/s");
+  });
+
+  test ("goes away when the window brought no bytes", () =>
+  {
+    const r = render (v);
+
+    at (r, 5_000, 50_000_000);
+    at (r, 40_000, 50_000_000);
+    at (r, 75_000, 50_000_000);
+    expect (r.text ()).not.toContain ("/s");
+  });
+
+  test ("starts afresh after a pause", () =>
+  {
+    const r = render (v);
+
+    at (r, 5_000, 50_000_000);
+    r.update ({...v, kind: "paused", done: 50_000_000});
+    expect (r.text ()).not.toContain ("/s");
+
+    at (r, 600_000, 50_000_000);
+    at (r, 602_000, 60_000_000);
+    expect (r.text ()).not.toContain ("/s");
+
+    at (r, 604_000, 70_000_000);
+    expect (r.text ()).toContain ("· 5.0 MB/s");
+  });
 });
 
 describe ("play mode", () =>

@@ -450,6 +450,141 @@ useEstimate (p: progress | null, now_ms: () => number): number | null
   return elapsed < 5 || rate <= 0 ? null : (p.total - p.done) / rate;
 }
 
+// Format a download speed for display alongside the amount downloaded,
+// using the same units as for the latter.
+//
+export function
+format_speed (bytes_per_second: number): string
+{
+  // The rate we calculate below is in fractional bytes per second. Round
+  // it to a whole number of bytes before passing it to format_size(),
+  // which takes care of picking a suitable unit for us.
+  //
+  return `${format_size (Math.round (bytes_per_second))}/s`;
+}
+
+// Estimate the current download speed from the progress observed by this
+// instance of the page. Return null if we have yet to observe enough
+// progress to come up with a meaningful figure.
+//
+export function
+useSpeed (p: progress | null, now_ms: () => number): number | null
+{
+  // For the purposes of showing the download speed, what we would like
+  // to know is roughly how fast the download has been going as of late.
+  //
+  // The difficulty with measuring this from individual progress updates
+  // is that the Steam download proceeds in bursts. We could get the
+  // progress for several chunks within a very short period of time and
+  // then get nothing for a second or so. Calculating the rate between
+  // successive updates would give us a figure that jumps around quite
+  // considerably even on a perfectly good connection.
+  //
+  // So for now we calculate the average over the last 30 seconds or so.
+  // This should still give the user a reasonably timely indication of
+  // a change in the download speed (say, if they started downloading
+  // something else over the same connection).
+  //
+  // As in useEstimate(), keep the samples in a ref and collect them as
+  // part of rendering the page. We can calculate the new figure from
+  // the progress that caused us to render in the first place and have
+  // no need to arrange for another render to show it.
+  //
+  const window_ms = 30_000;
+  const samples   = useRef<sample[]> ([]);
+
+  // Discard whatever measurements we have accumulated if there is no
+  // longer a download in progress.
+  //
+  // Consider what would happen if we kept them across a pause. On
+  // resuming the download we would end up dividing the number of bytes
+  // received by a period of time during part of which we weren't even
+  // trying to download anything. So start measuring afresh once we
+  // have some progress again.
+  //
+  if (p === null || p.total === 0)
+  {
+    samples.current = [];
+    return null;
+  }
+
+  // As in useEstimate(), we assume that the progress belongs to the
+  // same download for as long as the total remains the same and the
+  // amount done doesn't go backwards.
+  //
+  // If either of these assumptions no longer holds, we cannot use the
+  // previous samples to calculate how much was downloaded over a
+  // period of time. In particular, part of the difference in the amount
+  // done could be accounted for by a change in what we are downloading.
+  //
+  const t  = now_ms ();
+  const ss = samples.current;
+  const l  = ss.at (-1);
+
+  if (l !== undefined && (l.total !== p.total || p.done < l.done))
+    ss.length = 0;
+
+  // Record the progress even if the amount done hasn't changed since
+  // the last time we rendered. A period during which the download made
+  // no progress is still part of the time over which we want to measure
+  // its speed.
+  //
+  ss.push ({done: p.done, total: p.total, at_ms: t});
+
+  // Get rid of the samples that we no longer need for calculating the
+  // rate. Note that we look at the second sample when deciding whether
+  // to discard the first one.
+  //
+  // The idea here is to retain the last sample at or before the start
+  // of the window, provided we have one. Had we simply discarded all
+  // the samples older than 30 seconds, the period over which we
+  // calculate the rate could end up being considerably shorter
+  // depending on how frequently we happened to get progress updates.
+  //
+  // As a result, the period we measure over can be somewhat longer than
+  // 30 seconds. This seems preferable to trying to interpolate the
+  // amount done at the exact start of the window, seeing that we have
+  // little idea of how the bytes arrived between two samples.
+  //
+  // @@ If there can be sufficiently long gaps between progress updates,
+  //    we may need to put an upper limit on the age of the first sample.
+  //
+  while (ss.length > 2 && t - (ss[1]?.at_ms ?? t) >= window_ms)
+    ss.shift ();
+
+  // We don't have to wait for the entire window to fill up before
+  // showing the speed. On the other hand, the first few progress
+  // updates could all come from the same burst of chunks, in which
+  // case the figure we would calculate could be quite misleading.
+  //
+  // For now require at least three seconds' worth of observations.
+  // From that point on, the period over which we calculate the rate
+  // will grow until we have approximately a full window's worth of
+  // samples.
+  //
+  const f       = ss[0];
+  const elapsed = f === undefined ? 0 : (t - f.at_ms) / 1000;
+
+  if (f === undefined || elapsed < 3)
+    return null;
+
+  // Calculate the average rate over the period covered by the samples.
+  // Note that elapsed is in seconds so the resulting figure is in
+  // bytes per second regardless of the unit in which we eventually
+  // present it to the user.
+  //
+  // If we haven't made any progress over this period, leave the speed
+  // out of the presentation for now. It will reappear once we have
+  // observed some more bytes being downloaded.
+  //
+  // @@ Should we distinguish a download that has stalled from one for
+  //    which we have yet to calculate the speed? Currently both are
+  //    represented by null.
+  //
+  const r = (p.done - f.done) / elapsed;
+  return r > 0 ? r : null;
+}
+
 // Return the ref to the element whose width we are to adjust as new
 // progress reports come in (see glide.ts for how we move the fill).
 //
