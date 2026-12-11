@@ -2,15 +2,13 @@
      iw4x/branding repository) on the tile of its rounded icon. The x is
      the logo's, with the bottom left arm that the logo cuts short around
      the 4 completed as the mirror of the bottom right one, and the i is
-     the logo's I stroke with a dot of its width. xi.png is rendered from
-     this file:
+     the logo's I stroke. xi.png is rendered from this file:
 
        magick -background none -density 96 assets/xi.svg PNG32:assets/xi.png -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="50" fill="#222226"/>
-  <g transform="translate(66 173.24) scale(0.219526)">
+  <g transform="translate(66 127.14) scale(0.219526)">
     <path fill="#fefefe" d="M0,1174 L383,1174 L622,813 L867,1174 L1250,1174 L816,567 L1219,2 L864,2 L633,340 L400,0 L27,0 L433,583 Z"/>
     <rect fill="#86bc25" x="1400" y="0" width="331" height="1174"/>
-    <rect fill="#86bc25" x="1400" y="-420" width="331" height="300"/>
   </g>
 </svg>
