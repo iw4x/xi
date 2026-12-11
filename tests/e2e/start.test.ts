@@ -68,10 +68,8 @@ test ("a first start welcomes, and Not now quits", async () =>
 test ("a package in a folder with a space shows its page", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
-  const dir  = join ("out", "e2e", "Xi with space");
+  const dir  = join (home, "Xi with space");
 
-  await rm (dir, {recursive: true, force: true});
-  await mkdir (join ("out", "e2e"), {recursive: true});
   await cp (dirname (executable), dir, {recursive: true});
 
   try
@@ -90,8 +88,7 @@ test ("a package in a folder with a space shows its page", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
-    await rm (dir, {recursive: true, force: true});
+    await rm (home, {recursive: true, force: true, maxRetries: 10});
   }
 });
 
