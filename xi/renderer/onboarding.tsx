@@ -813,7 +813,7 @@ Channel ({v, send}: props<"channel">): ReactNode
   return (
     <Page send={send}
       layout="form"
-      width={440}
+      width={400}
       back
       next={{form: "channel", disabled: false}}>
       <Head icon="updates"
@@ -821,6 +821,7 @@ Channel ({v, send}: props<"channel">): ReactNode
         lead="Stable suits most players. The others update sooner." />
 
       <form id="channel"
+        className="stretch"
         onSubmit={(e) =>
         {
           e.preventDefault ();
@@ -1097,7 +1098,7 @@ Shortcuts ({v, send}: props<"shortcuts">): ReactNode
   return (
     <Page send={send}
       layout="form"
-      width={440}
+      width={400}
       back
       next={{form: "shortcuts", disabled: false}}>
       <Head icon="shortcuts"
@@ -1105,6 +1106,7 @@ Shortcuts ({v, send}: props<"shortcuts">): ReactNode
         lead="Choose where you want to start IW4x." />
 
       <form id="shortcuts"
+        className="stretch"
         onSubmit={(e) =>
         {
           e.preventDefault ();

@@ -593,6 +593,14 @@ input.invalid
 
 /* The cards to pick one from. */
 
+/* A form whose contents span the page's column. The column centres its
+   children, which would otherwise shrink the form to its contents. */
+
+.stretch
+{
+  width: 100%;
+}
+
 .cards
 {
   display: flex;

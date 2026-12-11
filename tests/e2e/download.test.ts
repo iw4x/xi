@@ -227,6 +227,8 @@ onboard (page: Page): Promise<void>
   await next.click ();
 
   await expect (page.getByText ("Choose your updates")).toBeVisible ();
+  expect (await page.locator (".cards").evaluate ((e) =>
+    Math.round (e.getBoundingClientRect ().width))).toBe (400);
   await next.click ();
 
   await expect (page.getByText ("Choose where to install")).toBeVisible ();
@@ -237,6 +239,8 @@ onboard (page: Page): Promise<void>
   await next.click ();
 
   await expect (page.getByText ("Add shortcuts")).toBeVisible ();
+  expect (await page.locator (".switches").evaluate ((e) =>
+    Math.round (e.getBoundingClientRect ().width))).toBe (400);
   await next.click ();
 }
 
