@@ -834,10 +834,16 @@ Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
           letting the user confirm removal at the same time we are
           showing an update in progress.
       */}
+      {/* @@ For now we don't offer removal and keep the button hidden
+             until we have revisited removing Xi. The dialog and the rest
+             of the arrangement stay as they are, so showing the button
+             again brings it back.
+      */}
       {!updating &&
         <button type="button"
           className="quiet"
           aria-haspopup="dialog"
+          hidden
           onClick={() => {set_open ("remove");}}>
           Remove Xi from this computer
         </button>}

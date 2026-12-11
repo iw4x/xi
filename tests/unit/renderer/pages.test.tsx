@@ -871,6 +871,13 @@ describe ("ready", () =>
                                steam:   false}]);
   });
 
+  test ("hides removal for now", () =>
+  {
+    const r = render (samples.ready);
+
+    expect (r.button ("Remove Xi from this computer").hidden).toBe (true);
+  });
+
   test ("removes after asking, with the settings when chosen", () =>
   {
     const r = render (samples.ready);
