@@ -1723,15 +1723,15 @@ main (): Promise<void>
     // value. The service expects a failing filesystem operation to
     // reject its promise, so adapt the result accordingly.
     //
-    // Note that we use Electron's replace operation here.
+    // Note that we use Electron's create operation here.
     //
     write_link: (file, l): Promise<void> =>
-      shell.writeShortcutLink (file, "replace", {target:      l.target,
-                                                 args:        l.args,
-                                                 cwd:         l.cwd,
-                                                 description: l.description,
-                                                 icon:        l.icon,
-                                                 iconIndex:   l.icon_index})
+      shell.writeShortcutLink (file, "create", {target:      l.target,
+                                                args:        l.args,
+                                                cwd:         l.cwd,
+                                                description: l.description,
+                                                icon:        l.icon,
+                                                iconIndex:   l.icon_index})
         ? Promise.resolve ()
         : Promise.reject (new Error (`unable to write ${file}`)),
   });
