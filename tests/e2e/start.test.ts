@@ -1,4 +1,8 @@
 import {
+  execFileSync,
+} from "node:child_process";
+
+import {
   access,
   mkdir,
   mkdtemp,
@@ -59,6 +63,39 @@ test ("a first start welcomes, and Not now quits", async () =>
   finally
   {
     await rm (home, {recursive: true, force: true});
+  }
+});
+
+test ("a package in a folder with a space shows its page", async () =>
+{
+  const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
+  const dir  = join ("out", "e2e", "Xi with space");
+
+  await rm (dir, {recursive: true, force: true});
+  await mkdir (join ("out", "e2e"), {recursive: true});
+  execFileSync ("cp", ["-al", join ("out", "Xi-linux-x64"), dir]);
+
+  try
+  {
+    const xi = await electron.launch ({
+      executablePath: join (dir, "xi"),
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share")},
+    });
+
+    const page = await xi.firstWindow ();
+
+    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+      .toBeVisible ();
+
+    await xi.close ();
+  }
+  finally
+  {
+    await rm (home, {recursive: true, force: true});
+    await rm (dir, {recursive: true, force: true});
   }
 });
 

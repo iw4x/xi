@@ -106,6 +106,11 @@ import {
 } from "./main/platform/process";
 
 import {
+  to_url,
+  same_page,
+} from "./main/platform/page-url";
+
+import {
   runtime,
 } from "./main/runtime/runtime";
 
@@ -1989,6 +1994,18 @@ main (): Promise<void>
     send: (m): void => {w.webContents.send (channels.view, m);},
   });
 
+  // We use this URL both to load the page and to recognize messages
+  // coming from it later on.
+  //
+  // Note that in a packaged application the entry we get from Forge
+  // is a filesystem path with "file://" prepended to it (see
+  // page-url.ts). If we were to use it as is, Chromium could load
+  // the page but report its URL in a different form, which would
+  // result in us ignoring messages from our own page. This is what
+  // used to happen on Windows.
+  //
+  const page = to_url (MAIN_WINDOW_WEBPACK_ENTRY, p === "win32");
+
   // Establish whether an incoming IPC message came from the page
   // that we are using to present Xi.
   //
@@ -2003,13 +2020,13 @@ main (): Promise<void>
   // somewhere within the window.
   //
   // Note that the URL is the same one that we supply to loadURL()
-  // below. The message is only accepted from the document that we
-  // intended to make the interface available to.
+  // below, compared as a URL. The message is only accepted from the
+  // document that we intended to make the interface available to.
   //
   const ours = (e: IpcMainEvent): boolean =>
     e.sender === w.webContents                &&
     e.senderFrame === w.webContents.mainFrame &&
-    e.senderFrame.url === MAIN_WINDOW_WEBPACK_ENTRY;
+    same_page (e.senderFrame.url, page);
 
   // The origin check above establishes which page sent the message.
   // We still have to establish whether the contents of the message
@@ -2335,7 +2352,7 @@ main (): Promise<void>
   // tells us that the renderer is ready to be shown (see
   // open_window()).
   //
-  await w.loadURL (MAIN_WINDOW_WEBPACK_ENTRY);
+  await w.loadURL (page.href);
 }
 
 // Failures that make it out of main() are failures for which we
