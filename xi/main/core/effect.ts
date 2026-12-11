@@ -22,7 +22,7 @@ import type {
   sign_in_input,
 } from "./contract";
 
-// What the machine asks the runtime to do (see section 3.7 of the design).
+// What the machine asks the runtime to do.
 //
 // The machine itself does no work outside of computing its next state. If,
 // for example, entering that state involves reading something from disk,
@@ -249,7 +249,7 @@ export type request =
 //
 export type operation_name = request["operation"];
 
-// The class of each operation (see section 3.7 of the design).
+// The class of each operation.
 //
 // The distinction we make here has to do with what the machine is allowed
 // to do with an outstanding operation. In particular, can we stop caring

@@ -37,7 +37,7 @@ import type {
   verify_result,
 } from "./contract";
 
-// Everything that can happen to the machine (see section 3.7 of the design).
+// Everything that can happen to the machine.
 //
 // The idea here is that whatever happens outside the machine eventually
 // gets represented as an event and handed to it for processing. For

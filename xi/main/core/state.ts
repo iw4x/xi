@@ -30,7 +30,7 @@ import type {
   survey_value,
 } from "./contract";
 
-// The state of the machine (see section 6 of the design).
+// The state of the machine.
 //
 // The idea here is that by the time we get to a particular phase, we know
 // certain things about the installation (or the installation we are about
@@ -181,8 +181,7 @@ export type steam_access =
   | {readonly kind: "token"; readonly account: string}
   | {readonly kind: "none"};
 
-// What we need in order to retry an operation that has failed (see section
-// 6.2 of the design).
+// What we need in order to retry an operation that has failed.
 //
 // Consider, for example, what happens if we fail to resolve the contents
 // of an installation. At this point we have already signed in to Steam

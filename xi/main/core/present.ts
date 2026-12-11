@@ -25,10 +25,9 @@ import type {
   state,
 } from "./state";
 
-// Return the view corresponding to the current state of the machine (see
-// section 9.4 of the design). The only state for which we have no view is
-// starting, at which point the machine has yet to establish what we should
-// be showing to the user.
+// Return the view corresponding to the current state of the machine. The
+// only state for which we have no view is starting, at which point the
+// machine has yet to establish what we should be showing to the user.
 //
 // There is a somewhat subtle reason why we go through the trouble of
 // constructing all the objects that make up a view here, including those

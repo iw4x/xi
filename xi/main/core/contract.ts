@@ -177,7 +177,7 @@ export type operation<input, value, progress, failure> = (
 ) => Promise<outcome<value, failure>>;
 
 // The IW4x part of the installation as resolved at a particular point in
-// time (see section 5 of the design).
+// time.
 //
 // We resolve the channel to a set of builds before presenting the
 // installation to the user. From that point on we work with these builds

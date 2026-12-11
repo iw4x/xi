@@ -111,7 +111,7 @@ export interface policy
   readonly zones: readonly zone[];
 }
 
-// The dependency rules for Xi (see design 2).
+// The dependency rules for Xi.
 //
 // Note that what we describe here are the dependencies that the code
 // in each part of the application may establish directly. For example,
