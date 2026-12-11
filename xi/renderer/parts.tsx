@@ -740,20 +740,20 @@ Bar ({p,
   // (which would otherwise be rounded to 100%) can take a fair amount
   // of time to download.
   //
-  // Note that there is no reason to round the percentage when calculating
-  // the width of the bar. Consider, for example, what happens when we
-  // are downloading the game: a single percentage point corresponds to
-  // well over 100 MB of data. If we were to use the rounded value for
-  // the width as well, the bar could remain stationary for quite some
-  // time in spite of us receiving progress reports at regular intervals.
+  // Note that we use the rounded value for the width of the bar as well.
+  // Consider, for example, what happens when we are downloading the game:
+  // a single percentage point corresponds to well over 100 MB of data, and
+  // a progress report to a small fraction of that. If we were to follow
+  // the bytes, the fill would creep by amounts too small to see and the
+  // bar would look stuck in spite of us receiving progress reports at
+  // regular intervals.
   //
-  // So we calculate the width from the actual number of bytes accounted
-  // for so far and leave the movement from one width to the next to
-  // useGlide().
+  // So we move the fill a whole percentage point at a time, which is a
+  // step the user can see, and leave the movement from one width to the
+  // next to useGlide().
   //
   const percent = known ? Math.floor (p.done * 100 / p.total) : 0;
-  const width   = known ? p.done * 100 / p.total : 0;
-  const fill    = useGlide (width);
+  const fill    = useGlide (percent);
 
   // The sizes underneath the bar serve to put the percentage into context.
   // Knowing that we have downloaded 90% is considerably more useful if we

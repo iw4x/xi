@@ -884,14 +884,14 @@ test.each ([
   expect (r.find (".fill").classList.contains ("moving")).toBe (c.moving);
 });
 
-test ("the bar's fill follows the bytes, its percentage rounds down", () =>
+test ("the bar's fill and percentage move in whole points, rounded down", () =>
 {
   const r = render ({kind:     "updating",
                      progress: {done: 2, total: 3},
                      ...fields});
 
   expect (r.find (".percent").textContent).toBe ("66%");
-  expect (r.find (".fill").style.width).toMatch (/^66\.66+\d*%$/);
+  expect (r.find (".fill").style.width).toBe ("66%");
 });
 
 test ("the download estimates the time left once it has seen enough", () =>
