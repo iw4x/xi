@@ -7,10 +7,11 @@ import {
 // run one at a time, since Xi holds a single-instance lock.
 //
 export default defineConfig ({
-  testDir:    "tests/e2e",
-  testMatch:  "*.test.ts",
-  workers:    1,
-  timeout:    60_000,
-  reporter:   "list",
-  outputDir:  "test-results",
+  testDir:       "tests/e2e",
+  testMatch:     "*.test.ts",
+  workers:       "100%",
+  fullyParallel: true,
+  timeout:       60_000,
+  reporter:      "list",
+  outputDir:     "test-results",
 });

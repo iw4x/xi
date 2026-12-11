@@ -1,4 +1,12 @@
 import {
+  spawn,
+} from "node:child_process";
+
+import {
+  once,
+} from "node:events";
+
+import {
   chmod,
   mkdir,
   mkdtemp,
@@ -103,8 +111,9 @@ test ("an AppImage hands over to an installed Xi", async () =>
   await write_appimage (installed, started);
   await write_appimage (appimage, join (home, "wrong"));
 
-  const xi = await launch (appimage);
+  const env = {...environment (home), APPIMAGE: appimage};
+  const xi  = spawn (executable, [], {env, stdio: "ignore"});
 
-  await xi.waitForEvent ("close");
+  await once (xi, "exit");
   expect (await wait_for (started)).toBe ("none\n");
 });
