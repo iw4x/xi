@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the development image
+        run: |
+          docker build -f Containerfile -t localhost/xi-review .
+          docker save localhost/xi-review | podman load
+
+      - name: Install dependencies
+        run: |
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 \
+            -v "$PWD:/project:Z" localhost/xi-review npm ci
+
+      - name: Typecheck, lint and unit tests
+        run: |
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 \
+            -v "$PWD:/project:Z" localhost/xi-review npm run check
+
+      - name: End-to-end tests
+        run: |
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 \
+            -v "$PWD:/project:Z" localhost/xi-review npm run e2e

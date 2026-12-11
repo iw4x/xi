@@ -1,0 +1,88 @@
+name: Windows
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+      NPM_CONFIG_SCRIPT_SHELL: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.405
+
+      - name: Install vpk
+        shell: bash
+        run: |
+          dotnet tool install --tool-path "$RUNNER_TEMP/vpk" vpk --version 1.2.161
+          echo "$RUNNER_TEMP/vpk" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, lint and unit tests
+        run: npm run check
+
+      - name: End-to-end tests
+        run: npm run e2e
+
+      - name: Keep the end-to-end results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: test-results/
+
+      - name: Make the release
+        run: npm run release -- --no-previous
+
+      - name: Install the release
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem out/releases/win -Filter *Setup.exe |
+            Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "--silent" -Wait
+          $xi = Join-Path $env:LOCALAPPDATA "xi\current\xi.exe"
+          if (-not (Test-Path $xi)) { throw "Xi isn't installed at $xi" }
+
+      - name: Start the installed Xi
+        shell: pwsh
+        run: |
+          $xi  = Join-Path $env:LOCALAPPDATA "xi\current\xi.exe"
+          $log = Join-Path $env:APPDATA "Xi\logs\xi.log"
+          Start-Process $xi
+          $started = $false
+          for ($i = 0; $i -lt 60 -and -not $started; $i++) {
+            Start-Sleep -Seconds 1
+            $started = (Test-Path $log) -and
+              (Select-String -Path $log -Pattern '"starting xi"' -Quiet)
+          }
+          Get-Process xi -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $started) { throw "Xi didn't start" }

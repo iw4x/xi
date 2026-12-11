@@ -1,0 +1,186 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: cdn-xi
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="v$(jq -r .version package.json)"
+          if [ "$TAG" != "$v" ]; then
+            echo "error: tag $TAG doesn't match package.json's $v" >&2
+            exit 1
+          fi
+
+  linux:
+    name: Linux release
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the development image
+        run: |
+          docker build -f Containerfile -t localhost/xi-review .
+          docker save localhost/xi-review | podman load
+
+      - name: Install dependencies
+        run: |
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 \
+            -v "$PWD:/project:Z" localhost/xi-review npm ci
+
+      - name: Make the release
+        run: |
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 \
+            -v "$PWD:/project:Z" localhost/xi-review npm run release
+
+      - name: Keep the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/releases/linux/
+          if-no-files-found: error
+
+  windows:
+    name: Windows release
+    needs: version
+    runs-on: windows-2025
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+      NPM_CONFIG_SCRIPT_SHELL: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.405
+
+      - name: Install vpk
+        shell: bash
+        run: |
+          dotnet tool install --tool-path "$RUNNER_TEMP/vpk" vpk --version 1.2.161
+          echo "$RUNNER_TEMP/vpk" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Make the release
+        run: npm run release
+
+      - name: Keep the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: win
+          path: out/releases/win/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to the CDN
+    needs:
+      - linux
+      - windows
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Get the releases
+        uses: actions/download-artifact@v4
+        with:
+          path: cdn/xi/
+
+      - name: Upload the releases
+        env:
+          CDN_HOST: ${{ vars.CDN_HOST }}
+          CDN_PORT: ${{ vars.CDN_PORT }}
+          CDN_USER: ${{ vars.CDN_USER }}
+          CDN_ROOT: ${{ vars.CDN_ROOT }}
+          CDN_KNOWN_HOSTS: ${{ vars.CDN_KNOWN_HOSTS }}
+          CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$CDN_SSH_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$CDN_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+
+          ssh="ssh -p $CDN_PORT -i $RUNNER_TEMP/key -o IdentitiesOnly=yes"
+          ssh="$ssh -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          ssh="$ssh -o StrictHostKeyChecking=yes"
+          dest="$CDN_USER@$CDN_HOST:$CDN_ROOT/"
+
+          feed=(--include='releases.*.json'
+                --include='assets.*.json'
+                --include='RELEASES-*')
+
+          rsync -rt --omit-dir-times --chmod=D755,F644 -e "$ssh" \
+            --exclude='releases.*.json' \
+            --exclude='assets.*.json' \
+            --exclude='RELEASES-*' \
+            cdn/ "$dest"
+
+          rsync -rt --omit-dir-times --chmod=D755,F644 -e "$ssh" \
+            --include='*/' "${feed[@]}" --exclude='*' \
+            cdn/ "$dest"
+
+          rm -f "$RUNNER_TEMP/key"
+
+  github:
+    name: Make the GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Get the releases
+        uses: actions/download-artifact@v4
+        with:
+          path: releases/
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="${TAG#v}"
+          pre=()
+          case "$v" in
+            *-*) pre=(--prerelease) ;;
+          esac
+
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Xi $v" \
+            --generate-notes \
+            "${pre[@]}" \
+            releases/win/xi-win-Setup.exe \
+            releases/linux/xi.AppImage
