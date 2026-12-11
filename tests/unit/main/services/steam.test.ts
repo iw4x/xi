@@ -105,6 +105,7 @@ make_fake (): fake
     },
     logs,
     sessions: new steam_sessions ({
+      directory:   "/data/steam",
       clock:       c,
       log,
       events:      {
@@ -177,7 +178,7 @@ describe ("signing in", () =>
     const s = start (f);
     const c = client_of (f);
 
-    expect (c.options).toEqual ({data_directory:       null,
+    expect (c.options).toEqual ({data_directory:       "/data/steam",
                                  enable_pics_cache:    true,
                                  auto_relogin:         false,
                                  renew_refresh_tokens: false});

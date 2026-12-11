@@ -24,12 +24,12 @@ declare module "steam-user"
   export default class SteamUser
   {
     constructor (options: {
-      // We deliberately restrict this to null. Otherwise steam-user will
+      // We always pass a directory of Xi's. Otherwise steam-user will
       // use a platform-dependent directory in which it can keep information
       // from previous sessions, independently of anything Xi does with
       // its own persistent state.
       //
-      readonly dataDirectory: null;
+      readonly dataDirectory: string;
 
       // The somewhat unfortunate part about checking ownership of an app
       // or depot is that having successfully logged on to Steam is not

@@ -109,10 +109,12 @@ const no_client: steam_client = {
 // The options of the SteamUser we create, in our names (dataDirectory,
 // enablePicsCache, autoRelogin, renewRefreshTokens).
 //
-// Note that with the default dataDirectory steam-user can save the Steam
-// Guard machine token to a file without involving us. This token is a
-// credential and we don't want it stored unencrypted on the user's system.
-// So we disable steam-user's persistent storage altogether.
+// Note that steam-user keeps the depot keys in its dataDirectory, and
+// without one it asks Steam for the key before every chunk it downloads.
+// Steam answers enough of these requests late (steam-user gives each 10
+// seconds) that the download keeps stalling and eventually fails. So we
+// give it a directory of Xi's, where it also keeps the Steam Guard machine
+// token, unencrypted.
 //
 // We disable automatic relogin since it is the runtime that decides when
 // to establish another session. In particular, we don't want a client that
@@ -121,7 +123,7 @@ const no_client: steam_client = {
 //
 export interface steam_client_options
 {
-  readonly data_directory:       null;
+  readonly data_directory:       string;
   readonly enable_pics_cache:    true;
   readonly auto_relogin:         false;
   readonly renew_refresh_tokens: boolean;
@@ -135,6 +137,7 @@ export interface steam_deps
   ) => steam_client;
 
   readonly events:      steam_events;
+  readonly directory:   string;
   readonly clock:       clock;
   readonly log:         logger;
 }
@@ -444,7 +447,7 @@ export class steam_sessions implements steam
       //    disconnect it.
       //
       s.client = this.#deps.make_client ({
-        data_directory:       null,
+        data_directory:       this.#deps.directory,
         enable_pics_cache:    true,
         auto_relogin:         false,
         renew_refresh_tokens: x.kind === "token",

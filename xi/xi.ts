@@ -1594,6 +1594,7 @@ main (): Promise<void>
   //
   const steam = new steam_sessions ({
     make_client,
+    directory:   join (user_data, "steam"),
     clock,
     log,
     events:      {
