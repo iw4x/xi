@@ -1110,7 +1110,7 @@ input.invalid
 .dialog
 {
   width: 480px;
-  max-height: calc(100% - 16px);
+  max-height: calc(100% - 24px);
   overflow: auto;
   padding: 28px 24px 24px;
   border: 1px solid var(--border);
@@ -1131,7 +1131,7 @@ input.invalid
 
 .dialog .lead
 {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   font-size: 14px;
   text-align: center;
 }
@@ -1150,7 +1150,7 @@ input.invalid
 .dialog .note
 {
   align-items: flex-start;
-  margin: 16px 0 0;
+  margin: 12px 0 0;
   padding: 12px 16px 12px 14px;
   border-radius: 12px;
   background: var(--inner);
@@ -1175,7 +1175,7 @@ input.invalid
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .dialog-actions .pill
@@ -1190,7 +1190,7 @@ input.invalid
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 16px;
+  margin-top: 12px;
   font-size: 15px;
   font-weight: 600;
 }

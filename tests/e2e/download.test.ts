@@ -398,3 +398,32 @@ test ("the release's list is the page's own", async () =>
     await page.screenshot ({path: join (base, "select.png")});
   });
 });
+
+test ("the Updates dialog fits the window", async () =>
+{
+  await with_xi ("dialog", async (_xi, page) =>
+  {
+    await onboard (page);
+    await ready (page);
+
+    await page.getByRole ("button", {name: /^Updates/}).click ();
+    await page.getByText ("Devel", {exact: true}).click ();
+    await page.getByRole ("button", {name: "Switch"}).click ();
+    await expect (page.getByText ("Updating IW4x")).toBeHidden ({
+      timeout: 30_000});
+
+    await page.getByRole ("button", {name: /^Updates/}).click ();
+
+    const dialog = page.locator (".dialog");
+    const sizes: [number, number][] = [];
+
+    for (const c of ["Devel", "Nightly", "Stable"])
+    {
+      await page.getByText (c, {exact: true}).click ();
+      sizes.push (await dialog.evaluate ((e): [number, number] =>
+        [e.scrollHeight, e.clientHeight]));
+    }
+
+    expect (sizes.filter (([s, c]) => s > c)).toEqual ([]);
+  });
+});
