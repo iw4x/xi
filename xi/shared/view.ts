@@ -849,7 +849,8 @@ export type main_view =
   | {readonly kind:          "location";
      readonly drives:        readonly drive[];
      readonly required_size: number;
-     readonly selected:      drive_id | null}
+     readonly selected:      drive_id | null;
+     readonly recommended:   drive_id | null}
 
   // The choice of shortcuts to create for the installation.
   //

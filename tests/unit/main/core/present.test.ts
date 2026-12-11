@@ -158,6 +158,7 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
                                           enough:    true}],
                        required_size:   150,
                        selected:        make_drive_id (4),
+                       recommended:     make_drive_id (4),
                        ...planned},
   shortcuts:          {kind:            "shortcuts",
                        channel:         "stable",

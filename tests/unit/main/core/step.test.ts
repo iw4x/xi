@@ -607,11 +607,13 @@ describe ("onboarding", () =>
   }
 
   function
-  surveyed_by (s: state, steam_installed: boolean): transition
+  surveyed_by (s: state,
+               steam_installed: boolean,
+               drives: readonly found_drive[] = found): transition
   {
     return step (s, outcome (make_op_id<"disposable"> (5), {
       operation: "survey",
-      outcome:   {kind: "done", value: {drives: found, steam_installed}},
+      outcome:   {kind: "done", value: {drives, steam_installed}},
     }));
   }
 
@@ -804,7 +806,24 @@ describe ("onboarding", () =>
       ["d1", "E:\\IW4x", false],
     ]);
     expect (p.selected).toBeNull ();
+    expect (p.recommended).toBe ("d0");
     expect (locate (true).counters.next_choice).toBe (2);
+  });
+
+  test.each ([
+    {free: [3, 5],    recommended: "d0"},
+    {free: [1, 3, 4], recommended: "d2"},
+    {free: [1, 4, 3], recommended: "d1"},
+    {free: [1, 1],    recommended: null},
+  ]) ("free $free recommends $recommended", ({free, recommended}) =>
+  {
+    const drives = free.map ((f, i) => ({label:     "",
+                                         mount:     `${String (i)}:\\`,
+                                         root:      `${String (i)}:\\IW4x`,
+                                         free_size: f * gib}));
+    const s      = surveyed_by (resolved_by (resolving).state, true, drives);
+
+    expect (location_of (s.state).recommended).toBe (recommended);
   });
 
   test ("a failure abandons the other operation", () =>

@@ -616,7 +616,8 @@ export type phase =
       readonly steam_installed: boolean;
       readonly drives:          readonly offered_drive[];
       readonly required_size:   number;
-      readonly selected:        drive_id | null} & planned)
+      readonly selected:        drive_id | null;
+      readonly recommended:     drive_id | null} & planned)
 
   // We now know where the installation is going to go.
   //

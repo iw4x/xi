@@ -223,6 +223,7 @@ present (s: state): view | null
         drives:        p.drives.map (present_drive),
         required_size: p.required_size,
         selected:      p.selected,
+        recommended:   p.recommended,
       };
     }
 

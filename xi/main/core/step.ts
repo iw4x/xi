@@ -1872,16 +1872,38 @@ offer_drives (s: state, p: Extract<phase, {kind: "resolving"}>): transition
     enough:    d.free_size >= required,
   }));
 
-  // The ids allocated above belong to this offer and are never
-  // reused. If we came here from the shortcut selection, try to
-  // find the drive the user previously chose by its mount and
-  // use its newly allocated id.
+  // Note that the drive ids we have just allocated are only meaningful
+  // for the duration of this offer. In particular, if we got here by
+  // going back from the shortcut selection, the id of the drive the user
+  // picked the first time around is no longer of any use to us. We can,
+  // however, try to find the same drive by its mount point and use the
+  // id we have allocated for it this time around.
   //
-  // Note that we may find the drive even if it no longer has
-  // sufficient free space. The enough field will describe this
-  // situation and step_intent() will refuse an attempt to choose
-  // it.
+  // We may well find the drive with less free space than it had the first
+  // time around and with no longer enough space to install the game. We
+  // would still like the user to see their previous choice in this case.
+  // The renderer will show that there is insufficient space on the drive
+  // and step_intent() will refuse an attempt to select it.
   //
+  // As for the recommendation, normally we would like to install the game
+  // on the drive where the user keeps their files, which is the first
+  // drive in the list. On Windows this is normally the system drive and
+  // where Steam would have installed the game had the user installed it
+  // through Steam without changing the library location.
+  //
+  // If there isn't enough space on this drive, then we don't have much
+  // to go on in deciding which of the other drives the user would prefer.
+  // For now recommend the one that would have the most free space left
+  // after installing the game.
+  //
+  const [first] = drives;
+  const fitting = drives.filter ((d) => d.enough);
+  const recommended = first !== undefined && first.enough
+    ? first
+    : fitting.reduce<offered_drive | undefined> (
+      (r, d) => r === undefined || d.free_size > r.free_size ? d : r,
+      undefined);
+
   return go (s, {...s.counters, next_choice: n}, {
     kind:            "location",
     channel:         p.channel,
@@ -1890,6 +1912,7 @@ offer_drives (s: state, p: Extract<phase, {kind: "resolving"}>): transition
     drives,
     required_size:   required,
     selected:        drives.find ((d) => d.mount === p.mount)?.id ?? null,
+    recommended:     recommended?.id ?? null,
     ...to_planned (p),
   }, []);
 }
