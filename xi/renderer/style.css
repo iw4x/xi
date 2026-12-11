@@ -144,6 +144,7 @@ button, input, select, a, label, [role="listbox"], [role="option"]
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1120,6 +1121,7 @@ input.invalid
   width: 480px;
   max-height: calc(100% - 24px);
   overflow: auto;
+  scrollbar-width: none;
   padding: 28px 24px 24px;
   border: 1px solid var(--border);
   border-radius: 16px;

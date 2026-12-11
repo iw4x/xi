@@ -451,14 +451,21 @@ test ("the release's list is the page's own", async () =>
 
 test ("Play hands over to play mode in the same window", async () =>
 {
-  await with_xi ("play", async (_xi, page) =>
+  await with_xi ("play", async (xi, page) =>
   {
     await onboard (page);
     await ready (page);
 
+    expect (await page.locator (".page").evaluate ((e) =>
+      getComputedStyle (e).scrollbarWidth)).toBe ("none");
+
     await page.getByRole ("button", {name: "Play"}).click ();
 
     await expect (page.locator (".splash")).toBeVisible ();
+    await expect.poll (() => xi.evaluate ((e) =>
+      e.BrowserWindow.getAllWindows ().map ((w) =>
+        [...w.getSize (), w.isResizable ()])))
+      .toEqual ([[480, 300, false]]);
     await expect (page.getByRole ("button", {name: "Try again"}))
       .toBeVisible ({timeout: 30_000});
   });

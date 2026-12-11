@@ -40,8 +40,11 @@ import {
   Menu,
   net,
   safeStorage,
+  screen,
   shell,
 } from "electron";
+
+import gsap from "gsap";
 
 import SteamUser from "steam-user";
 
@@ -1152,10 +1155,15 @@ const window_sizes: Readonly<Record<window_size, readonly [number, number]>> = {
 // provided we arrange for its dimensions to agree with those
 // assumed by the views (see window_sizes above).
 //
+const moves = new WeakMap<BrowserWindow, gsap.core.Tween> ();
+
 function
 size_window (w: BrowserWindow, s: window_size): void
 {
   const [x, y] = window_sizes[s];
+  const from   = w.getBounds ();
+
+  moves.get (w)?.kill ();
 
   // We normally keep the window non-resizable, so we need to
   // temporarily lift this restriction to change its size.
@@ -1170,9 +1178,7 @@ size_window (w: BrowserWindow, s: window_size): void
   // the restriction.
   //
   w.setResizable (true);
-  w.setMinimumSize (x, y);
-  w.setSize (x, y);
-  w.setResizable (false);
+  w.setMinimumSize (Math.min (from.width, x), Math.min (from.height, y));
 
   // There is also the question of where the window ends up on the
   // screen after the resize.
@@ -1188,8 +1194,45 @@ size_window (w: BrowserWindow, s: window_size): void
   //    had the main window before switching to the play machine
   //    and restore that position here?
   //
-  if (s === "main")
-    w.center ();
+  const area = screen.getDisplayMatching (from).workArea;
+  const to   = s === "main"
+    ? {x:      Math.round (area.x + (area.width - x) / 2),
+       y:      Math.round (area.y + (area.height - y) / 2),
+       width:  x,
+       height: y}
+    : {x:      Math.round (from.x + (from.width - x) / 2),
+       y:      Math.round (from.y + (from.height - y) / 2),
+       width:  x,
+       height: y};
+
+  const b = {...from};
+
+  moves.set (w, gsap.to (b, {
+    ...to,
+    duration: 0.3,
+    ease:     "power2.inOut",
+
+    onUpdate: (): void =>
+    {
+      if (!w.isDestroyed ())
+        w.setBounds ({x:      Math.round (b.x),
+                      y:      Math.round (b.y),
+                      width:  Math.round (b.width),
+                      height: Math.round (b.height)});
+    },
+
+    onComplete: (): void =>
+    {
+      moves.delete (w);
+
+      if (!w.isDestroyed ())
+      {
+        w.setBounds (to);
+        w.setMinimumSize (x, y);
+        w.setResizable (false);
+      }
+    },
+  }));
 }
 
 // Create the window in which Xi presents itself. The preload is the

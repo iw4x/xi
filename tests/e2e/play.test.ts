@@ -41,10 +41,10 @@ test (handover, async () =>
     await expect (page.getByRole ("button", {name: "Continue"}))
       .toBeVisible ();
 
-    expect (await xi.evaluate ((e) =>
+    await expect.poll (() => xi.evaluate ((e) =>
       e.BrowserWindow.getAllWindows ().map ((w) => w.getSize ())))
       .toEqual ([[960, 600]]);
-    expect (await xi.evaluate ((e) =>
+    await expect.poll (() => xi.evaluate ((e) =>
       e.BrowserWindow.getAllWindows ().map ((w) =>
         [w.isResizable (), w.isFullScreenable ()])))
       .toEqual ([[false, false]]);
