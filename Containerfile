@@ -168,7 +168,8 @@ apt-get install -y --no-install-recommends \
   ca-certificates \
   curl \
   libicu76 \
-  squashfs-tools
+  squashfs-tools \
+  zstd
 
 # We no longer need the package indexes once we have installed the
 # packages. Note that we remove them as part of the same RUN instruction
