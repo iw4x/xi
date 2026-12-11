@@ -38,7 +38,7 @@ test (handover, async () =>
 
     const page = await xi.firstWindow ();
 
-    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+    await expect (page.getByRole ("button", {name: "Continue"}))
       .toBeVisible ();
 
     expect (await xi.evaluate ((e) =>

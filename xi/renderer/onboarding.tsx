@@ -98,7 +98,7 @@ Welcome ({send}: props<"welcome">): ReactNode
         <button type="button"
           className="pill primary"
           onClick={() => {send ({kind: "begin"});}}>
-          Sign in to Steam
+          Continue
         </button>
       </div>
     </Page>

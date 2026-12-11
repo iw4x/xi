@@ -200,7 +200,7 @@ onboard (page: Page): Promise<void>
 {
   const next = page.getByRole ("button", {name: "Next"});
 
-  await page.getByRole ("button", {name: "Sign in to Steam"}).click ();
+  await page.getByRole ("button", {name: "Continue"}).click ();
   await page.getByLabel ("Account name").fill ("test");
   await page.getByLabel ("Password", {exact: true}).fill ("test");
   await next.click ();

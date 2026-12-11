@@ -42,7 +42,7 @@ test ("a first start welcomes, and Not now quits", async () =>
 
     const page = await xi.firstWindow ();
 
-    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+    await expect (page.getByRole ("button", {name: "Continue"}))
       .toBeVisible ();
 
     expect (await xi.evaluate ((e) =>
@@ -87,7 +87,7 @@ test ("a package in a folder with a space shows its page", async () =>
 
     const page = await xi.firstWindow ();
 
-    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+    await expect (page.getByRole ("button", {name: "Continue"}))
       .toBeVisible ();
 
     await xi.close ();
@@ -115,7 +115,7 @@ test ("the welcome's buttons answer hover", async () =>
 
     const page = await xi.firstWindow ();
 
-    for (const name of ["Sign in to Steam", "Not now", "Close"])
+    for (const name of ["Continue", "Not now", "Close"])
     {
       const b = page.getByRole ("button", {name, exact: true});
 
@@ -160,7 +160,7 @@ test ("a damaged record starts over", async () =>
     const page = await xi.firstWindow ();
 
     await page.getByRole ("button", {name: "Start over"}).click ();
-    await expect (page.getByRole ("button", {name: "Sign in to Steam"}))
+    await expect (page.getByRole ("button", {name: "Continue"}))
       .toBeVisible ();
     await access (join (data, "state.json.damaged"));
 

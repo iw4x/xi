@@ -280,7 +280,7 @@ test ("the welcome begins", () =>
 {
   const r = render (samples.welcome);
 
-  r.click (r.button ("Sign in to Steam"));
+  r.click (r.button ("Continue"));
   expect (r.sent).toEqual ([{kind: "begin"}]);
 });
 
