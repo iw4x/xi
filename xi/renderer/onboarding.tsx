@@ -9,7 +9,6 @@ import {
 } from "./icons";
 
 import {
-  Code,
   Head,
   Note,
   Page,
@@ -162,15 +161,23 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
   //
   const filled = account !== "" && password !== "";
 
+  // If Steam rejected the credentials, mark the password field as
+  // invalid. Note that we clear the password on a failed sign-in
+  // attempt, so we can use the fact that the field is still empty
+  // to tell whether the user has started entering a new password.
+  //
+  const f       = v.previous_failure;
+  const invalid = f !== null && f.reason === "credentials" && password === "";
+
   // The Next button belongs to Page and is associated with the form by
   // its id. This arrangement gives us the usual form submission
   // semantics, including submission with Enter, with the actual sending
   // of the intent confined to the form's submit handler.
   //
   // If we got here following a failed attempt, leave the form available
-  // and show the reason above it. For the catch-all failure we show the
-  // code too, since this may be the only useful information the user can
-  // give us if they report the problem.
+  // and show the reason under the password field. For the catch-all
+  // failure we show the code too, since this may be the only useful
+  // information the user can give us if they report the problem.
   //
   return (
     <Page send={send}
@@ -181,13 +188,6 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
       <Head icon="person"
         title="Sign in to Steam"
         lead="Use the Steam account that has Modern Warfare 2." />
-
-      {v.previous_failure !== null &&
-        <div className="alert" role="alert">
-          <Note kind="warning">{sign_in_text (v.previous_failure)}</Note>
-          {v.previous_failure.reason === "other" &&
-            <Code f={v.previous_failure.failure} />}
-        </div>}
 
       <form id="sign-in"
         className="fields"
@@ -223,7 +223,10 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
           <div className="with-button">
             <input id="xi-password"
               type={shown ? "text" : "password"}
+              className={invalid ? "invalid" : undefined}
               autoComplete="current-password"
+              aria-invalid={invalid}
+              aria-describedby={f === null ? undefined : "xi-sign-in-failure"}
               value={password}
               onChange={(e) => {set_password (e.target.value);}} />
 
@@ -234,6 +237,21 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
               <SmallIcon icon={shown ? "eye_off" : "eye"} />
             </button>
           </div>
+
+          {f !== null &&
+            <p id="xi-sign-in-failure" className="field-error" role="alert">
+              <SmallIcon icon="error" />
+              <span>
+                {sign_in_text (f)}
+                {f.reason === "other" &&
+                  <>
+                    {" "}
+                    <span className="code">
+                      Error code <b className="selectable">{f.failure.code}</b>
+                    </span>
+                  </>}
+              </span>
+            </p>}
         </div>
       </form>
     </Page>

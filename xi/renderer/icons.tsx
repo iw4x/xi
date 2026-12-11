@@ -317,7 +317,7 @@ ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
 // the update row's icon, which reuses the drawing from the board's head.
 //
 export type small_icon =
-  | "info" | "warning" | "close" | "back" | "next" | "chevron"
+  | "info" | "warning" | "error" | "close" | "back" | "next" | "chevron"
   | "eye" | "eye_off" | "row_updates" | "row_shortcuts";
 
 export function
@@ -354,6 +354,20 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           <path d="M8 2.2L14.3 13.2H1.7z" />
           <path d="M8 6.4v3.2" />
           <circle className="fill" cx="8" cy="11.4" r="0.85" />
+        </svg>
+      );
+
+    case "error":
+      // Use the same outline as for the information icon but with the
+      // exclamation mark we use in the heading of the failure pages.
+      // The icon takes its colour from the accompanying text so that
+      // the two can be styled together.
+      //
+      return (
+        <svg className="small-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 4.8v3.6" />
+          <circle className="fill" cx="8" cy="11" r="0.9" />
         </svg>
       );
 

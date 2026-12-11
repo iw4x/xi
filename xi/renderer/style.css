@@ -41,6 +41,7 @@
   --error-text:   #f2b8b5;
   --error-ground: #2a1717;
   --error-border: #4a2626;
+  --error-field:  #d9605a;
   --danger:       #ff7b63;
   --on-danger:    #0b0c0b;
   --scrim:        rgb(0 0 0 / 0.6);
@@ -79,6 +80,7 @@
     --error-text:   #a1302a;
     --error-ground: #fdf0ef;
     --error-border: #f2d0cd;
+    --error-field:  #a1302a;
     --danger:       #c01c28;
     --on-danger:    #ffffff;
     --scrim:        rgb(0 0 0 / 0.35);
@@ -509,6 +511,37 @@ input[type="text"], input[type="password"], input:not([type])
   border: 0;
   background: transparent;
   color: var(--muted);
+}
+
+/* Why the last attempt failed, under the field it concerns. */
+
+.field-error
+{
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--error-text);
+  text-align: left;
+}
+
+.field-error .small-icon
+{
+  flex: none;
+  margin-top: 2px;
+}
+
+.field-error .code
+{
+  white-space: nowrap;
+}
+
+input.invalid
+{
+  border-color: var(--error-field);
 }
 
 .code-boxes

@@ -311,6 +311,39 @@ describe ("signing in", () =>
     expect (r.text ()).toContain ("XI-3002");
   });
 
+  test ("a refused password marks its field until another is typed", () =>
+  {
+    const r = render ({kind:             "sign_in",
+                       account:          "soap",
+                       previous_failure: {reason: "credentials"}});
+    const p = r.find ("#xi-password");
+
+    expect (r.find (".field #xi-sign-in-failure").textContent).toContain (
+      "Steam didn't accept that account name and password.");
+    expect ([p.className, p.getAttribute ("aria-invalid")])
+      .toEqual (["invalid", "true"]);
+
+    r.type ("Password", "hunter3");
+    expect ([p.className, p.getAttribute ("aria-invalid")])
+      .toEqual (["", "false"]);
+    expect (r.text ()).toContain ("Steam didn't accept");
+  });
+
+  test.each ([
+    {reason: "attempts"},
+    {reason: "network"},
+    {reason: "other", failure},
+  ] as const) ("$reason leaves the fields alone", (f) =>
+  {
+    const r = render ({kind:             "sign_in",
+                       account:          "soap",
+                       previous_failure: f});
+
+    expect (r.find ("#xi-password").className).toBe ("");
+    expect (r.find (".field #xi-sign-in-failure").getAttribute ("role"))
+      .toBe ("alert");
+  });
+
   test ("goes back", () =>
   {
     const r = render (samples.sign_in);
