@@ -209,6 +209,8 @@ onboard (page: Page): Promise<void>
   await page.keyboard.type ("test");
   await password.fill ("test");
 
+  expect (await password.evaluate ((e) => getComputedStyle (e).fontSize))
+    .toBe ("19px");
 
   await page.getByRole ("button", {name: "Back"}).click ();
   await continue_.click ();

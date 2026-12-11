@@ -487,6 +487,15 @@ input[type="text"], input[type="password"], input:not([type])
   user-select: text;
 }
 
+/* A masked password's dots at the text's size read as specks, so draw
+   them a little larger. The field's height is fixed, so this only changes
+   the dots. */
+
+input[type="password"]
+{
+  font-size: 19px;
+}
+
 .with-button
 {
   position: relative;
