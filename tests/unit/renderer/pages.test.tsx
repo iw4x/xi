@@ -22,6 +22,10 @@ import {
 } from "../../../xi/renderer/app";
 
 import {
+  SignInFields,
+} from "../../../xi/renderer/onboarding";
+
+import {
   make_drive_id,
   make_release_id,
 } from "../../../xi/shared/intent";
@@ -31,6 +35,7 @@ import type {
 } from "react-dom/client";
 
 import type {
+  sign_in_fields,
   view_of,
 } from "../../../xi/renderer/onboarding";
 
@@ -73,7 +78,7 @@ afterEach (() =>
 });
 
 function
-render (v: view): rendered
+render (v: view, fields: sign_in_fields | null = null): rendered
 {
   const sent: intent[] = [];
   const host = document.createElement ("div");
@@ -87,7 +92,11 @@ render (v: view): rendered
   {
     act (() =>
     {
-      r.render (<App v={w} send={(i) => {sent.push (i);}} />);
+      const a = <App v={w} send={(i) => {sent.push (i);}} />;
+
+      r.render (fields === null
+        ? a
+        : <SignInFields value={fields}>{a}</SignInFields>);
     });
   };
 
@@ -300,6 +309,43 @@ describe ("signing in", () =>
     r.click (r.button ("Next"));
     expect (r.sent).toEqual (
       [{kind: "sign_in", account: "soap", password: "hunter2"}]);
+  });
+
+  test ("keeps its fields through the welcome page", () =>
+  {
+    const fields = {account: "", password: ""};
+    const r      = render (samples.sign_in, fields);
+
+    r.type ("Account name", "soap");
+    r.type ("Password", "hunter2");
+
+    r.update (samples.welcome);
+    r.update (samples.sign_in);
+
+    expect (r.find ("input[type=text]")).toHaveProperty ("value", "soap");
+    expect (r.find ("#xi-password")).toHaveProperty ("value", "hunter2");
+  });
+
+  test ("forgets the password once sent", () =>
+  {
+    const fields = {account: "", password: ""};
+    const r      = render (samples.sign_in, fields);
+
+    r.type ("Account name", "soap");
+    r.type ("Password", "hunter2");
+    r.click (r.button ("Next"));
+
+    expect (fields).toEqual ({account: "soap", password: ""});
+  });
+
+  test ("takes a failed attempt's account over the one it kept", () =>
+  {
+    const r = render ({kind:             "sign_in",
+                       account:          "price",
+                       previous_failure: {reason: "credentials"}},
+                      {account: "soap", password: ""});
+
+    expect (r.find ("input[type=text]")).toHaveProperty ("value", "price");
   });
 
   test ("says why the last one failed, with the code of another", () =>

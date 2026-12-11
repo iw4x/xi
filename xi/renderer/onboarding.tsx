@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -60,6 +62,34 @@ import type {
 // where the responsibility of the form ends.
 //
 export type view_of<k extends view["kind"]> = Extract<view, {kind: k}>;
+
+// The state of the sign-in form that we want to retain independently
+// of the form itself.
+//
+// Consider the user filling in the sign-in form, going back to the
+// welcome page to read something there, and then proceeding to the
+// sign-in page again. By that point the original instance of the
+// form will have been destroyed and we would lose whatever the user
+// had entered if we kept the fields as part of the form's state.
+//
+// So we keep an instance of this in the renderer's root (see index.tsx),
+// where it lives for as long as the window does, and let each instance
+// of the form pick up where the previous one left off.
+//
+// Note that we retain the password here as well. For the purposes of
+// going back and forth between pages, the password remains in the
+// renderer's memory and is never saved to disk. Once the user actually
+// submits the form, we clear the retained password. If the sign-in
+// fails and we present the form again, the user will have to enter
+// the password afresh.
+//
+export interface sign_in_fields
+{
+  account:  string;
+  password: string;
+}
+
+export const SignInFields = createContext<sign_in_fields | null> (null);
 
 interface props<k extends view["kind"]>
 {
@@ -137,20 +167,31 @@ sign_in_text (f: sign_in_failure): string
 export function
 SignIn ({v, send}: props<"sign_in">): ReactNode
 {
-  // We may be coming back here after an unsuccessful attempt to sign in,
-  // in which case it would be a nuisance to have to enter the account
-  // name again. The main process can supply it in the view.
+  // We may be coming back here from the welcome page, in which case
+  // pick up whatever the user had entered before going back (see
+  // sign_in_fields).
   //
-  // The password starts out empty every time we get a new instance of
-  // this page (see the note on presentation generations above). In
-  // particular, there is no provision for supplying a password in the
-  // view.
+  // The other way we can get a new instance of this page is following
+  // an unsuccessful attempt to sign in. In this case the main process
+  // supplies the account name in the view. Use that in preference to
+  // whatever we have retained locally since it is the account for
+  // which we are reporting the failure.
   //
-  // For much the same reason, start with the password concealed, even if
-  // the user had chosen to reveal it during the previous attempt.
+  // Note that there is no provision for supplying a password in the
+  // view. We clear the retained password when submitting the form,
+  // so in the case of a failed attempt the password field will start
+  // out empty.
   //
-  const [account, set_account]   = useState (v.account ?? "");
-  const [password, set_password] = useState ("");
+  // In either case, start with the password concealed. The user may
+  // have chosen to reveal it before leaving the page, but we shouldn't
+  // assume they expect it to be visible when we present the form again.
+  //
+  const kept = useContext (SignInFields);
+
+  const [account, set_account]   = useState (v.account ??
+                                             kept?.account ??
+                                             "");
+  const [password, set_password] = useState (kept?.password ?? "");
   const [shown, set_shown]       = useState (false);
 
   // Put the focus in the account name field when we present the page so
@@ -217,16 +258,28 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
           //
           e.preventDefault ();
 
-          // Check the fields here as well since the disabled state of
-          // the Next button is a property of that particular way of
-          // submitting the form.
+          // Check that both fields have been filled in here as well. The
+          // disabled state of the Next button only governs submission via
+          // that button, whereas we want this to hold regardless of how
+          // we ended up in the submit handler.
           //
-          // After sending, leave the fields alone. The main process
-          // will present the next view, at which point this instance of
-          // the form goes away.
+          // Note that we clear the password in the retained fields but
+          // leave the form itself alone. The main process will present
+          // another view in response to the intent, at which point this
+          // instance of the form will go away. There is little point in
+          // having the user see the password field go empty in the meantime.
+          //
+          // Clearing the retained password here means that if we come back
+          // to this page following an unsuccessful attempt, the new instance
+          // of the form will have an empty password field.
           //
           if (filled)
+          {
+            if (kept !== null)
+              kept.password = "";
+
             send ({kind: "sign_in", account, password});
+          }
         }}>
 
         <label className="field">
@@ -235,7 +288,18 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
             ref={name}
             autoComplete="username"
             value={account}
-            onChange={(e) => {set_account (e.target.value);}} />
+            onChange={(e) =>
+            {
+              // Keep the account name as the user types it. If the user
+              // goes back to the welcome page without submitting the form,
+              // we should still be able to restore what they had entered
+              // when they come forward again.
+              //
+              set_account (e.target.value);
+
+              if (kept !== null)
+                kept.account = e.target.value;
+            }} />
         </label>
 
         <div className="field">
@@ -248,7 +312,19 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
               aria-invalid={invalid}
               aria-describedby={f === null ? undefined : "xi-sign-in-failure"}
               value={password}
-              onChange={(e) => {set_password (e.target.value);}} />
+              onChange={(e) =>
+              {
+                // As with the account name, keep the password as the user types
+                // it so that going back to the welcome page doesn't lose what
+                // they have entered. Note that we clear the retained password
+                // when submitting the form (see above), so it won't carry over
+                // to the next sign-in attempt.
+                //
+                set_password (e.target.value);
+
+                if (kept !== null)
+                  kept.password = e.target.value;
+              }} />
 
             <button type="button"
               className="eye"

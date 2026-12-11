@@ -11,6 +11,10 @@ import {
 } from "./app";
 
 import {
+  SignInFields,
+} from "./onboarding";
+
+import {
   presentations,
   usePresentation,
 } from "./bridge";
@@ -32,6 +36,11 @@ import type {
 // unmount and mount it again in strict mode).
 //
 const ps = new presentations (window.xi);
+
+// What the user typed in the sign-in form, kept for as long as the page
+// lives (see sign_in_fields in onboarding.tsx).
+//
+const fields = {account: "", password: ""};
 
 // The root of the renderer. There is very little of the application itself
 // here since what we are supposed to show at any given time is decided by
@@ -84,9 +93,11 @@ Root (): ReactNode
   // from one to the next.
   //
   return (
-    <Stage p={p} m={motion_of_system ()}>
-      {(q) => <App key={q.generation} v={q.view} send={ps.sender (q)} />}
-    </Stage>
+    <SignInFields value={fields}>
+      <Stage p={p} m={motion_of_system ()}>
+        {(q) => <App key={q.generation} v={q.view} send={ps.sender (q)} />}
+      </Stage>
+    </SignInFields>
   );
 }
 

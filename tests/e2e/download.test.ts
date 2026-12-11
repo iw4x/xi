@@ -200,10 +200,21 @@ onboard (page: Page): Promise<void>
 {
   const next = page.getByRole ("button", {name: "Next"});
 
-  await page.getByRole ("button", {name: "Continue"}).click ();
-  await expect (page.getByLabel ("Account name")).toBeFocused ();
+  const continue_ = page.getByRole ("button", {name: "Continue"});
+  const account   = page.getByLabel ("Account name");
+  const password  = page.getByLabel ("Password", {exact: true});
+
+  await continue_.click ();
+  await expect (account).toBeFocused ();
   await page.keyboard.type ("test");
-  await page.getByLabel ("Password", {exact: true}).fill ("test");
+  await password.fill ("test");
+
+
+  await page.getByRole ("button", {name: "Back"}).click ();
+  await continue_.click ();
+  await expect (account).toHaveValue ("test");
+  await expect (password).toHaveValue ("test");
+
   await next.click ();
 
   await expect (page.getByText ("Choose your updates")).toBeVisible ();
