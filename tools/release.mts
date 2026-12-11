@@ -194,6 +194,13 @@ main (): void
   if (p === undefined)
     throw new Error (`no release for ${process.platform}`);
 
+  const args = process.argv.slice (2);
+
+  if (args.some ((a) => a !== "--no-previous"))
+    throw new Error (`invalid arguments: ${args.join (" ")}`);
+
+  const previous = !args.includes ("--no-previous");
+
   // There are two places where the version of Xi ends up being
   // recorded. Electron gets it from the package.json that Forge
   // includes in the application and Velopack gets it from the
@@ -266,11 +273,12 @@ main (): void
   // here. Publishing the resulting release to the CDN is a separate
   // step and is outside the remit of this script.
   //
-  vpk (["download", "http",
-        "--url",       `${feed_root}${p.channel}/`,
-        "--channel",   p.channel,
-        "--outputDir", out,
-        "--allowEmptyChannel"]);
+  if (previous)
+    vpk (["download", "http",
+          "--url",       `${feed_root}${p.channel}/`,
+          "--channel",   p.channel,
+          "--outputDir", out,
+          "--allowEmptyChannel"]);
 
   // We now have everything we need to make the release.
   //
