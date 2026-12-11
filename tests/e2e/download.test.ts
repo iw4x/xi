@@ -211,6 +211,13 @@ onboard (page: Page): Promise<void>
 
   expect (await password.evaluate ((e) => getComputedStyle (e).fontSize))
     .toBe ("19px");
+  expect (await password.evaluate ((e) =>
+    [matchMedia ("(prefers-color-scheme: dark)").matches,
+     getComputedStyle (e, "::selection").backgroundColor]))
+    .toEqual (await page.evaluate (() =>
+      matchMedia ("(prefers-color-scheme: dark)").matches
+        ? [true, "rgba(143, 214, 41, 0.35)"]
+        : [false, "rgba(77, 138, 0, 0.25)"]));
 
   await page.getByRole ("button", {name: "Back"}).click ();
   await continue_.click ();

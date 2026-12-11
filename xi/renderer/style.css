@@ -31,6 +31,7 @@
                   0 1px 3px 1px rgb(0 0 6 / 0.20);
   --accent:       #8fd629;
   --select:       #8fd629;
+  --selection:    rgb(143 214 41 / 0.35);
   --on-accent:    #0b0c0b;
   --off-arrow:    #5d625c;
   --toggle-off:   rgb(242 242 240 / 0.22);
@@ -71,6 +72,7 @@
                     0 1px 3px 1px rgb(0 0 6 / 0.07),
                     0 2px 6px 2px rgb(0 0 6 / 0.03);
     --select:       #4d8a00;
+    --selection:    rgb(77 138 0 / 0.25);
     --off-arrow:    #9a9f99;
     --toggle-off:   rgb(22 23 22 / 0.15);
     --badge:        #575c56;
@@ -381,6 +383,15 @@ button
   font: 600 15px var(--font);
   color: var(--text);
   cursor: pointer;
+}
+
+/* Selected text takes the accent, as the focus ring around its field does,
+   and keeps its own colour. */
+
+::selection
+{
+  background: var(--selection);
+  color: inherit;
 }
 
 button:focus-visible, input:focus-visible, select:focus-visible,
