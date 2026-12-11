@@ -910,7 +910,6 @@ input.invalid
 .toggle
 {
   display: flex;
-  justify-content: flex-start;
   width: 46px;
   height: 26px;
   padding: 3px;
@@ -921,7 +920,6 @@ input.invalid
 
 .toggle.on
 {
-  justify-content: flex-end;
   background: var(--select);
 }
 
@@ -932,6 +930,15 @@ input.invalid
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 2px 4px rgb(0 0 6 / 0.2);
+  transition: transform 200ms;
+}
+
+/* Slide the knob with a transform: moving it by how the track aligns it
+   can't be animated, so it would jump. */
+
+.toggle.on .knob
+{
+  transform: translateX(20px);
 }
 
 /* The ready page's rows, which open dialogs. */
@@ -1351,7 +1358,8 @@ option::checkmark
     visibility: hidden;
   }
 
-  .toggle
+  .toggle,
+  .knob
   {
     transition: none;
   }

@@ -258,6 +258,11 @@ onboard (page: Page): Promise<void>
   await expect (page.getByText ("Add shortcuts")).toBeVisible ();
   expect (await page.locator (".switches").evaluate ((e) =>
     Math.round (e.getBoundingClientRect ().width))).toBe (400);
+  expect (await page.locator (".toggle.on .knob").first ().evaluate ((e) =>
+  {
+    const s = getComputedStyle (e);
+    return [s.transform, s.transitionProperty];
+  })).toEqual (["matrix(1, 0, 0, 1, 20, 0)", "transform"]);
   await next.click ();
 }
 
