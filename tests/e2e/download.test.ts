@@ -367,7 +367,7 @@ test ("the download's bar never goes back, through a pause", async () =>
       const dark = matchMedia ("(prefers-color-scheme: dark)").matches;
 
       return [n.fontWeight, t.backgroundColor === (dark
-        ? "rgb(42, 44, 42)"
+        ? "rgb(33, 35, 39)"
         : "rgb(220, 221, 217)")];
     })).toEqual (["400", true]);
 

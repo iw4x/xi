@@ -139,6 +139,41 @@ test ("the welcome's buttons answer hover", async () =>
   }
 });
 
+test ("the window's ground is the theme's", async () =>
+{
+  const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
+
+  try
+  {
+    const xi = await electron.launch ({
+      executablePath: executable,
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share")},
+    });
+
+    const page = await xi.firstWindow ();
+
+    await expect (page.getByRole ("button", {name: "Continue"})).toBeVisible ();
+
+    expect (await page.locator ("#xi").evaluate ((e) =>
+    {
+      const dark = matchMedia ("(prefers-color-scheme: dark)").matches;
+
+      return getComputedStyle (e).backgroundColor === (dark
+        ? "rgb(10, 11, 13)"
+        : "rgb(247, 247, 245)");
+    })).toBe (true);
+
+    await xi.close ();
+  }
+  finally
+  {
+    await rm (home, {recursive: true, force: true});
+  }
+});
+
 test ("a waiting page's spinner keeps its distance from the text", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));

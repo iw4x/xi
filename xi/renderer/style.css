@@ -14,33 +14,33 @@
 {
   color-scheme: dark light;
 
-  --ground:       #121312;
+  --ground:       #0a0b0d;
   --text:         #f2f2f0;
   --muted:        #a6aba5;
   --faint:        #8a8f89;
   --dim:          #6f746e;
-  --surface:      #1b1c1b;
-  --raised:       #2a2c2a;
-  --border:       #2a2c2a;
-  --input:        #1b1c1b;
-  --input-border: #2a2c2a;
-  --card:         #1b1c1b;
-  --inner:        #121312;
+  --surface:      #141518;
+  --raised:       #212327;
+  --border:       #212327;
+  --input:        #141518;
+  --input-border: #212327;
+  --card:         #141518;
+  --inner:        #0a0b0d;
   --line:         rgb(242 242 240 / 0.10);
   --card-shadow:  0 0 0 1px rgb(242 242 240 / 0.06),
                   0 1px 3px 1px rgb(0 0 6 / 0.20);
   --accent:       #8fd629;
   --select:       #8fd629;
   --selection:    rgb(143 214 41 / 0.35);
-  --track:        #2a2c2a;
-  --option:       #232523;
-  --scrollbar:    #3a3d3a;
+  --track:        #212327;
+  --option:       #1a1c1f;
+  --scrollbar:    #303338;
   --popup-shadow: rgb(0 0 0 / 0.5);
   --on-accent:    #0b0c0b;
   --off-arrow:    #5d625c;
   --toggle-off:   rgb(242 242 240 / 0.22);
   --badge:        #a6aba5;
-  --badge-ground: #2a2c2a;
+  --badge-ground: #212327;
   --amber:        #e8b34a;
   --amber-ground: rgb(232 179 74 / 0.14);
   --error-text:   #f2b8b5;
