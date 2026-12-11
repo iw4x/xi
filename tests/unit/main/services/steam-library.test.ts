@@ -13,6 +13,7 @@ import {
 
 import {
   join,
+  sep,
 } from "node:path";
 
 import {
@@ -191,7 +192,7 @@ describe ("adding", () =>
     expect (es.map ((o) => o.string ("AppName"))).toEqual (
       ["IW4x", "IW4x (mm)"]);
     expect (es[1]?.string ("Exe")).toBe (`"${xi}"`);
-    expect (es[1]?.string ("StartDir")).toBe (`${root}/`);
+    expect (es[1]?.string ("StartDir")).toBe (`${root}${sep}`);
     expect (es[1]?.string ("LaunchOptions")).toBe ("--play iw4x-mm");
     expect (es[1]?.string ("icon")).toBe (join (base, "icons", "iw4x-mm.png"));
     expect (es[1]?.number ("appid")).toBe (app_id (xi, "IW4x (mm)"));

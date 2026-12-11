@@ -104,7 +104,7 @@ test ("Windows: steam.exe in the root starts", async () =>
 {
   const f = make_io ("win32");
 
-  await make_steam_process (f.io).start ("/steam");
+  await make_steam_process (f.io).start ("C:\\Steam");
 
-  expect (f.detached).toEqual (["/steam/steam.exe"]);
+  expect (f.detached).toEqual (["C:\\Steam\\steam.exe"]);
 });

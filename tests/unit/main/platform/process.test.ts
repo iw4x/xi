@@ -41,13 +41,18 @@ afterEach (async () =>
 });
 
 function
-sh (script: string): {file: string;
-                      args: string[];
-                      cwd: string;
-                      env: NodeJS.ProcessEnv}
+node (script: string): {file: string;
+                        args: string[];
+                        cwd: string;
+                        env: NodeJS.ProcessEnv}
 {
-  return {file: "/bin/sh", args: ["-c", script], cwd: dir, env: {X: "x"}};
+  return {file: process.execPath,
+          args: ["-e", script],
+          cwd:  dir,
+          env:  {...process.env, X: "x"}};
 }
+
+const linux = process.platform === "linux";
 
 test.each ([
   ["ID=steamos\n",             true],
@@ -59,7 +64,7 @@ test.each ([
   expect (steamos (text)).toBe (deck);
 });
 
-test ("which finds an executable on the PATH", async () =>
+test.runIf (linux) ("which finds an executable on the PATH", async () =>
 {
   await writeFile (join (dir, "wine"), "#!/bin/sh\n");
   await chmod (join (dir, "wine"), 0o755);
@@ -73,21 +78,24 @@ test ("which finds an executable on the PATH", async () =>
 
 test ("run_to_end returns the exit code", async () =>
 {
-  expect (await run_to_end (sh ("exit 0"), 10_000)).toBe (0);
-  expect (await run_to_end (sh ("exit 3"), 10_000)).toBe (3);
-  expect (await run_to_end ({...sh (""), file: join (dir, "none")}, 10_000))
+  expect (await run_to_end (node ("process.exit (0)"), 10_000)).toBe (0);
+  expect (await run_to_end (node ("process.exit (3)"), 10_000)).toBe (3);
+  expect (await run_to_end ({...node (""), file: join (dir, "none")}, 10_000))
     .toBe (-1);
 });
 
 test ("run_to_end gives up on a command that takes too long", async () =>
 {
-  expect (await run_to_end (sh ("sleep 10"), 100)).toBe (-1);
+  expect (await run_to_end (node ("setTimeout (() => {}, 10_000)"), 100))
+    .toBe (-1);
 });
 
 test ("start_detached starts in the directory, with the environment",
       async () =>
       {
-        await start_detached (sh ('echo "$X $(pwd)" > out'));
+        await start_detached (node (
+          "require ('node:fs').writeFileSync ('out', " +
+          "`${process.env.X} ${process.cwd ()}\\n`)"));
 
         await expect.poll (() => readFile (join (dir, "out"), "utf8")
           .catch (() => "")).toBe (`x ${dir}\n`);
@@ -95,6 +103,6 @@ test ("start_detached starts in the directory, with the environment",
 
 test ("start_detached rejects what can't start", async () =>
 {
-  await expect (start_detached ({...sh (""), file: join (dir, "none")}))
+  await expect (start_detached ({...node (""), file: join (dir, "none")}))
     .rejects.toThrow ("ENOENT");
 });

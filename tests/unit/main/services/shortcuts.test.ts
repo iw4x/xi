@@ -4,7 +4,6 @@ import {
   readdir,
   readFile,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 
@@ -32,6 +31,11 @@ import type {
   shortcuts_io,
   windows_link,
 } from "../../../../xi/main/services/shortcuts";
+
+import {
+  file_mode,
+  mode_of,
+} from "../../file-mode";
 
 let dir = "";
 
@@ -97,8 +101,8 @@ describe ("desktop entries", () =>
     const d = join (dir, "desktop", "iw4x-x64.desktop");
     const m = join (dir, "menu", "iw4x-x64.desktop");
 
-    expect ((await stat (d)).mode & 0o777).toBe (0o755);
-    expect ((await stat (m)).mode & 0o777).toBe (0o644);
+    expect (await mode_of (d)).toBe (file_mode (0o755));
+    expect (await mode_of (m)).toBe (file_mode (0o644));
     expect (await readFile (join (dir, "icons", "iw4x-mm.png"), "utf8"))
       .toBe ("png of iw4x-mm");
 
@@ -160,7 +164,7 @@ describe ("Windows links", () =>
       cwd:         "/games/iw4x",
       description: "IW4x (mm) is built around matchmaking, with friends " +
                    "and parties available directly in the client.",
-      icon:        "/games/iw4x/iw4x (mm).exe",
+      icon:        join ("/games/iw4x", "iw4x (mm).exe"),
       icon_index:  0,
     });
   });

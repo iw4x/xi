@@ -13,6 +13,7 @@ import {
 export default defineConfig ({
   test: {
     include:     ["tests/unit/**/*.test.ts", "tests/unit/**/*.test.tsx"],
+    exclude:     process.platform === "linux" ? [] : ["tests/unit/appimage/**"],
     environment: "node",
 
     // The idea is that we should be able to run any of the tests

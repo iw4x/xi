@@ -45,10 +45,12 @@ interface fake
   readonly log:  string[];
 }
 
-const root  = "/games/iw4x";
-const steam = "/home/u/.steam/steam";
-const exe   = `${root}/iw4x.exe`;
-const proton = `${steam}/steamapps/common/Proton 9.0/proton`;
+const root        = "/games/iw4x";
+const steam       = "/home/u/.steam/steam";
+const exe         = `${root}/iw4x.exe`;
+const windows     = {...installed, root: "C:\\Games\\IW4x"};
+const windows_exe = "C:\\Games\\IW4x\\iw4x.exe";
+const proton      = `${steam}/steamapps/common/Proton 9.0/proton`;
 
 function
 ignore (): void
@@ -69,6 +71,7 @@ make_fake (y: system): fake
   const running = [...(y.running ?? [])];
   const files   = new Set ([
     exe,
+    windows_exe,
     ...(y.files ?? []),
     ...(y.protons ?? ["Proton 9.0"]).map (
       (n) => `${steam}/steamapps/common/${n}/proton`),
@@ -135,8 +138,9 @@ const sig = new AbortController ().signal;
 async function
 launch (f: fake, c: client = "iw4x"): Promise<unknown>
 {
-  return make_launch (f.deps) ({installation: installed, client: c}, sig,
-                               () => {});
+  const i = f.deps.platform === "win32" ? windows : installed;
+
+  return make_launch (f.deps) ({installation: i, client: c}, sig, () => {});
 }
 
 const done = {kind: "done", value: null};
@@ -155,7 +159,7 @@ test ("Windows starts the executable itself", async () =>
   const f = make_fake ({platform: "win32"});
 
   expect (await launch (f)).toEqual (done);
-  expect (f.log).toEqual ([`start ${exe}`]);
+  expect (f.log).toEqual ([`start ${windows_exe}`]);
 });
 
 test ("a client that isn't there is XI-5001", async () =>
@@ -168,7 +172,7 @@ test ("a client that isn't there is XI-5001", async () =>
 
 test ("a client that won't start is XI-5002", async () =>
 {
-  const f = make_fake ({platform: "win32", refused: [exe]});
+  const f = make_fake ({platform: "win32", refused: [windows_exe]});
 
   expect (await launch (f)).toEqual (
     {kind: "failed", failure: {code: "XI-5002", class: "other"}});

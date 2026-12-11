@@ -9,7 +9,6 @@ import {
   readdir,
   readFile,
   rm,
-  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -50,6 +49,11 @@ import type {
 import type {
   tree_result,
 } from "../../../../xi/main/core/contract";
+
+import {
+  file_mode,
+  mode_of,
+} from "../../file-mode";
 
 let base    = "";
 let root    = "";
@@ -286,8 +290,7 @@ describe ("placing files", () =>
     value_of (await t.place (d, fp ("bin/iw4x"), true));
 
     expect (await readFile (join (root, "bin/iw4x"), "utf8")).toBe ("x");
-    expect ((await stat (join (root, "bin/iw4x"))).mode & 0o777).toBe (
-      0o755);
+    expect (await mode_of (join (root, "bin/iw4x"))).toBe (file_mode (0o755));
     expect (await readdir (join (root, ".xi/staging"))).toEqual ([]);
   });
 

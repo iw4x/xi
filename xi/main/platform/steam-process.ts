@@ -16,8 +16,8 @@ import {
 } from "node:os";
 
 import {
-  delimiter,
-  join,
+  posix,
+  win32,
 } from "node:path";
 
 import {
@@ -76,6 +76,8 @@ export function
 make_steam_process (io: steam_process_io = node_steam_process_io)
   : steam_process
 {
+  const path = io.platform === "win32" ? win32 : posix;
+
   // Figure out how to invoke the Steam installation in root. The wrinkle
   // here is that on Linux the program we need to invoke isn't necessarily
   // in the directory where Steam keeps its files.
@@ -95,7 +97,7 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // start it anyway.
     //
     if (io.platform === "win32")
-      return {file: join (root, "steam.exe"), args: []};
+      return {file: path.join (root, "steam.exe"), args: []};
 
     // If we found Steam under the Flatpak application's data directory,
     // then presumably this is the Flatpak installation of Steam and we
@@ -130,9 +132,9 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     //    installation in root. What if the user has several non-Flatpak
     //    installations of Steam?
     //
-    for (const d of io.path.split (delimiter))
+    for (const d of io.path.split (path.delimiter))
     {
-      const f = join (d, "steam");
+      const f = path.join (d, "steam");
 
       if (d !== "" && await io.executable (f))
         return {file: f, args: []};
@@ -147,7 +149,7 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // the caller to deal with the fact that we couldn't come up with a
     // command line.
     //
-    const sh = join (root, "steam.sh");
+    const sh = path.join (root, "steam.sh");
     return await io.executable (sh) ? {file: sh, args: []} : null;
   };
 
@@ -225,8 +227,8 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
       //    for a particular installation to exit.
       //
       for (const f of [
-        join (io.home, ".steam", "steam.pid"),
-        join (io.home, ".var", "app", flatpak, ".steam", "steam.pid"),
+        path.join (io.home, ".steam", "steam.pid"),
+        path.join (io.home, ".var", "app", flatpak, ".steam", "steam.pid"),
       ])
       {
         // The presence of the file doesn't tell us much by itself since

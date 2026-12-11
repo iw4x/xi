@@ -1,5 +1,6 @@
 import {
-  join,
+  posix,
+  win32,
 } from "node:path";
 
 import {
@@ -257,6 +258,8 @@ make_launch (
   deps: launch_deps
 ): operation<launch_input, null, never, failure>
 {
+  const path = deps.platform === "win32" ? win32 : posix;
+
   // There are several places below where an inability to start a
   // process is something we can recover from. In particular, we can
   // still try Wine if starting Proton fails and we can still try to
@@ -354,7 +357,7 @@ make_launch (
     //    running Proton GE may have no Valve-provided Proton installed
     //    at all.
     //
-    const common = join (steam, "steamapps", "common");
+    const common = path.join (steam, "steamapps", "common");
     const names  = (await deps.list (common))
       .filter ((n) => n.startsWith ("Proton"));
 
@@ -368,7 +371,7 @@ make_launch (
     //
     for (const n of rank_protons (names))
     {
-      const p = join (common, n, "proton");
+      const p = path.join (common, n, "proton");
 
       if (await deps.exists (p))
         return p;
@@ -392,7 +395,7 @@ make_launch (
     // we use to get the client running as well.
     //
     const root = x.installation.root;
-    const exe  = join (root, executables[x.client]);
+    const exe  = path.join (root, executables[x.client]);
 
     try
     {
@@ -464,7 +467,7 @@ make_launch (
       // under it. There may already be a prefix here from running MW2
       // through Steam, which Proton can reuse.
       //
-      const prefix = join (steam, "steamapps", "compatdata", app_id);
+      const prefix = path.join (steam, "steamapps", "compatdata", app_id);
 
       await deps.make_dir (prefix);
 
@@ -476,7 +479,7 @@ make_launch (
       // be and have no reason to preserve whatever may have been left
       // there by a previous installation.
       //
-      await deps.write_text (join (root, "steam_appid.txt"), app_id);
+      await deps.write_text (path.join (root, "steam_appid.txt"), app_id);
 
       // Construct what is in effect the subset of the environment that
       // Steam would have supplied had it started the game itself.
@@ -559,7 +562,7 @@ make_launch (
           // testing something reasonably close to what will happen
           // when IW4x calls SteamAPI_Init().
           //
-          const p = join (root, probe);
+          const p = path.join (root, probe);
 
           const check = (): Promise<number> =>
             deps.run ({file: proton,
@@ -631,11 +634,12 @@ make_launch (
       //    supporting custom Proton installations.
       //
       const c: command = deck
-        ? {file: join (steam, "ubuntu12_32", "reaper"),
+        ? {file: path.join (steam, "ubuntu12_32", "reaper"),
            args: ["SteamLaunch", `AppId=${app_id}`, "--",
-                  join (steam, "ubuntu12_32", "steam-launch-wrapper"), "--",
-                  join (steam, "steamapps", "common",
-                        "SteamLinuxRuntime_sniper", "_v2-entry-point"),
+                  path.join (steam, "ubuntu12_32", "steam-launch-wrapper"),
+                  "--",
+                  path.join (steam, "steamapps", "common",
+                             "SteamLinuxRuntime_sniper", "_v2-entry-point"),
                   "--verb=waitforexitandrun", "--",
                   proton, "waitforexitandrun", exe],
            cwd:  root,

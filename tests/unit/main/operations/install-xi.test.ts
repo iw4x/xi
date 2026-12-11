@@ -88,9 +88,11 @@ make_deps (gate: () => Promise<undefined>,
   };
 }
 
+const linux = process.platform === "linux";
+
 describe ("install_xi", () =>
 {
-  test ("installs, then starts the installed copy", async () =>
+  test.runIf (linux) ("installs, then starts the installed copy", async () =>
   {
     const gate = Promise.withResolvers<undefined> ();
     const seen: string[][] = [];

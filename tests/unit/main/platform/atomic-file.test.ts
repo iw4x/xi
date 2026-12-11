@@ -2,7 +2,6 @@ import {
   mkdtemp,
   readFile,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 
@@ -25,6 +24,11 @@ import {
   replace_file,
 } from "../../../../xi/main/platform/atomic-file";
 
+import {
+  file_mode,
+  mode_of,
+} from "../../file-mode";
+
 let dir = "";
 
 beforeEach (async () =>
@@ -45,5 +49,5 @@ test ("bytes are written with the mode, over a leftover file", async () =>
   await replace_file (path, Buffer.from ([1, 2, 3]), undefined, 0o755);
 
   expect (await readFile (path)).toEqual (Buffer.from ([1, 2, 3]));
-  expect ((await stat (path)).mode & 0o777).toBe (0o755);
+  expect (await mode_of (path)).toBe (file_mode (0o755));
 });
