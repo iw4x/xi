@@ -816,16 +816,18 @@ Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
             on_open={() => {set_open ("shortcuts");}} />
         </div>}
 
-      {/* Keep Done available during an update. Note that pressing it
-          requests that the main process close Xi. The renderer itself
+      {/* Keep Play visible during an update, disabled until it has
+          finished. Note that pressing it requests that the main process
+          close Xi and start IW4x. The renderer itself
           makes no decision about what closing entails for the operation
           currently in progress.
       */}
       <div className="actions">
         <button type="button"
           className="pill primary"
-          onClick={() => {send ({kind: "request_close"});}}>
-          Done
+          disabled={updating}
+          onClick={() => {send ({kind: "play"});}}>
+          Play
         </button>
       </div>
 

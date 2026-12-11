@@ -159,7 +159,7 @@ const accepted: {readonly [k in phase["kind"]]?: readonly string[]} = {
   no_space:        ["retry", "change_location"],
   damaged:         ["start_over"],
   ready:           ["switch_channel", "hold_release", "change_shortcuts",
-                    "remove_xi", "retry"],
+                    "remove_xi", "retry", "play"],
 };
 
 const password = "hunter2";
@@ -346,6 +346,7 @@ make_intent (p: phase,
     {kind: "change_shortcuts", desktop: bit (0), menu: bit (1), steam: bit (2)},
     {kind: "remove_xi", settings: bit (3)},
     {kind: "play_anyway"},
+    {kind: "play"},
   ];
 
   const ks = useful ? accepted[p.kind] ?? [] : [];

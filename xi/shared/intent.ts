@@ -159,7 +159,8 @@ export type intent =
      readonly menu:    boolean;
      readonly steam:   boolean}
   | {readonly kind: "remove_xi"; readonly settings: boolean}
-  | {readonly kind: "play_anyway"};
+  | {readonly kind: "play_anyway"}
+  | {readonly kind: "play"};
 
 // Try to make a channel out of the specified value. Return null if
 // it doesn't name one of the channels we know about.
@@ -277,6 +278,7 @@ try_parse_intent (v: unknown): intent | null
     case "change_location":
     case "start_over":
     case "play_anyway":
+    case "play":
     {
       // These are the intents for which knowing the requested action
       // is sufficient to describe what the user wants to do.

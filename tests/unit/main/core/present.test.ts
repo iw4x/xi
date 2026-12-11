@@ -236,7 +236,7 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
                        op:       make_op_id<"mutating"> (2),
                        settings: true,
                        ...ready},
-  closing:            {kind: "closing", live: [], disconnect: null},
+  closing:            {kind: "closing", live: [], disconnect: null, play: null},
 };
 
 function

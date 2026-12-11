@@ -13,6 +13,7 @@ import type {
 } from "../../shared/message";
 
 import type {
+  client,
   failure,
   shortcut_choice,
   sign_in_failure,
@@ -890,4 +891,5 @@ export type phase =
   //
   | {readonly kind:       "closing";
      readonly live:       readonly op_id[];
-     readonly disconnect: session_id | null};
+     readonly disconnect: session_id | null;
+     readonly play:       client | null};

@@ -1989,7 +1989,9 @@ main (): Promise<void>
     ? play_client_of (process.argv)
     : null;
 
-  const w = open_window (play === null ? "main" : "play");
+  let shown: window_size = play === null ? "main" : "play";
+
+  const w = open_window (shown);
 
   // Make the channel through which the runtime presents itself to
   // the user.
@@ -2199,13 +2201,16 @@ main (): Promise<void>
   //
   const start_main = (): void =>
   {
-    // The latter case is distinguished by having initially
-    // created the smaller play window. Put it into the
+    // The latter case is distinguished by the window having
+    // the smaller play size. Put it into the
     // configuration of the main window before starting to
     // present the main machine in it.
     //
-    if (play !== null)
-      size_window (w, "main");
+    if (shown === "play")
+    {
+      shown = "main";
+      size_window (w, shown);
+    }
 
     // Publish the new runtime through rt so that subsequent
     // events from the services and the page go to this machine.
@@ -2215,8 +2220,26 @@ main (): Promise<void>
     // installed Xi can lead to a different procedure from
     // starting it from a downloaded AppImage.
     //
-    rt = new runtime ({...deps, machine: main_machine, exit: quit},
-                      boot (mode));
+    const mr = new runtime ({
+      ...deps,
+      machine: main_machine,
+
+      exit:    (): void =>
+      {
+        const p = mr.state ().phase;
+
+        if (p.kind === "closing" && p.play !== null)
+        {
+          const c = p.play;
+          setImmediate (() => {start_play (c);});
+        }
+        else
+          quit ();
+      },
+
+    }, boot (mode));
+
+    rt = mr;
   };
 
   // Decide which machine to start.
@@ -2231,10 +2254,14 @@ main (): Promise<void>
   // the normal outcome of starting Xi in this capacity is that
   // the user never sees the main window.
   //
-  if (play === null)
-    start_main ();
-  else
+  const start_play = (c: client): void =>
   {
+    if (shown === "main")
+    {
+      shown = "play";
+      size_window (w, shown);
+    }
+
     const pr = new runtime ({
       ...deps,
       machine: play_machine,
@@ -2270,7 +2297,7 @@ main (): Promise<void>
           quit ();
       },
 
-    }, play_boot (play));
+    }, play_boot (c));
 
     // The play runtime is now the recipient of the events
     // originating outside the machine.
@@ -2286,7 +2313,12 @@ main (): Promise<void>
     //    how the runtime starts processing its initial state.
     //
     rt = pr;
-  }
+  };
+
+  if (play === null)
+    start_main ();
+  else
+    start_play (play);
 
   // At this point we have taken care of any update downloaded during
   // a previous run of Xi. See if there is a newer version available

@@ -38,6 +38,7 @@ const fixtures = {
                      steam:   false},
   remove_xi:        {kind: "remove_xi", settings: false},
   play_anyway:      {kind: "play_anyway"},
+  play:             {kind: "play"},
 } satisfies {
   [k in intent["kind"]]: {readonly kind: k} & Readonly<Record<string, unknown>>
 };

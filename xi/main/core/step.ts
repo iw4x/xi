@@ -26,6 +26,7 @@ import type {
 } from "../../shared/intent";
 
 import type {
+  client,
   failure,
   shortcut_choice,
   sign_in_failure,
@@ -217,7 +218,7 @@ step (s: state, e: event): transition
     // currently showing in the window. In particular, we may receive
     // one before there is a view from which the user could request it.
     //
-    case "close":           return close (s);
+    case "close":           return close (s, null);
 
     // We are the instance that is already running. Bring its window up
     // and carry on with whatever we were doing.
@@ -440,7 +441,7 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
   // phase owns (see close()).
   //
   if (it.kind === "request_close")
-    return close (s);
+    return close (s, null);
 
   // The generation check above establishes which view the intent
   // refers to. We still need to establish whether the requested action
@@ -988,6 +989,9 @@ step_ready (s: state,
       //
       return remove (s, s.counters, f, [], it.settings);
 
+    case "play":
+      return close (s, "iw4x");
+
     case "retry":
     {
       // A failure to fetch the release history doesn't prevent the
@@ -1268,7 +1272,7 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
           // further for this instance to do. Go through the normal
           // closing machinery to let the runtime finish up.
           //
-          return wait (s, s.counters, [], null, []);
+          return wait (s, s.counters, [], null, null, []);
 
         case "failed":
           // Something prevented us from getting the installed copy
@@ -1314,6 +1318,7 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
                    s.counters,
                    p.live.filter ((op) => op !== e.op),
                    p.disconnect,
+                   p.play,
                    []);
     }
     default:
@@ -2727,7 +2732,7 @@ settle_ready (s: state,
           // apart from finishing up any outstanding work and
           // leaving the process.
           //
-          return wait (s, s.counters, [], null, abandon_ready (p));
+          return wait (s, s.counters, [], null, null, abandon_ready (p));
 
         case "failed":
           // We couldn't finish the removal. Give the user an
@@ -3462,7 +3467,7 @@ step_tick (s: state, e: Extract<event, {kind: "tick"}>): transition
 // process.
 //
 function
-close (s: state): transition
+close (s: state, play: client | null): transition
 {
   const p = s.phase;
 
@@ -3532,6 +3537,7 @@ close (s: state): transition
                s.counters,
                own.mutating === null ? [] : [own.mutating],
                ss,
+               play,
                fx);
 }
 
@@ -3549,6 +3555,7 @@ wait (s: state,
       cs: counters,
       live: readonly op_id[],
       ss: session_id | null,
+      play: client | null,
       fx: readonly effect[]): transition
 {
   // There is still an operation that needs to settle. Retain the
@@ -3561,7 +3568,7 @@ wait (s: state,
   // will be dealt with by closing.
   //
   if (live.length !== 0)
-    return go (s, cs, {kind: "closing", live, disconnect: ss}, fx);
+    return go (s, cs, {kind: "closing", live, disconnect: ss, play}, fx);
 
   // At this point there are no mutating operations still owned
   // by the machine and we can safely start disconnecting the
@@ -3582,7 +3589,8 @@ wait (s: state,
     //
     return go (s, started.counters, {kind:       "closing",
                                      live:       [started.op],
-                                     disconnect: null},
+                                     disconnect: null,
+                                     play},
                [...fx, started.effect]);
   }
 
@@ -3595,7 +3603,7 @@ wait (s: state,
   // responsible for waiting for them before actually leaving
   // the process.
   //
-  return go (s, cs, {kind: "closing", live: [], disconnect: null},
+  return go (s, cs, {kind: "closing", live: [], disconnect: null, play},
              [...fx, {kind: "quit"}]);
 }
 

@@ -449,6 +449,21 @@ test ("the release's list is the page's own", async () =>
   });
 });
 
+test ("Play hands over to play mode in the same window", async () =>
+{
+  await with_xi ("play", async (_xi, page) =>
+  {
+    await onboard (page);
+    await ready (page);
+
+    await page.getByRole ("button", {name: "Play"}).click ();
+
+    await expect (page.locator (".splash")).toBeVisible ();
+    await expect (page.getByRole ("button", {name: "Try again"}))
+      .toBeVisible ({timeout: 30_000});
+  });
+});
+
 test ("the Updates dialog fits the window", async () =>
 {
   await with_xi ("dialog", async (_xi, page) =>

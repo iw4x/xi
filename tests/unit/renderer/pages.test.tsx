@@ -762,12 +762,12 @@ describe ("ready", () =>
     expect (r.text ()).not.toContain ("Missing");
   });
 
-  test ("Done closes Xi", () =>
+  test ("Play starts IW4x", () =>
   {
     const r = render (samples.ready);
 
-    r.click (r.button ("Done"));
-    expect (r.sent).toEqual ([{kind: "request_close"}]);
+    r.click (r.button ("Play"));
+    expect (r.sent).toEqual ([{kind: "play"}]);
   });
 
   test ("switches channels once another is chosen", () =>
@@ -913,6 +913,7 @@ describe ("ready", () =>
     expect (r.text ()).toContain ("50%");
     expect (r.text ()).not.toContain ("Remove Xi from this computer");
     expect (() => r.find ("[aria-haspopup=dialog]")).toThrow ();
+    expect (r.button ("Play").disabled).toBe (true);
   });
 });
 

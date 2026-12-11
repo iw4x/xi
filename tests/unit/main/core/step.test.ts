@@ -1076,7 +1076,7 @@ describe ("closing", () =>
   function
   closing (live: readonly op_id[]): phase
   {
-    return {kind: "closing", live, disconnect: null};
+    return {kind: "closing", live, disconnect: null, play: null};
   }
 
   test ("abandons a disposable operation and quits", () =>

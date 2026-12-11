@@ -179,7 +179,7 @@ describe ("installing Xi", () =>
     const tr = step (make_state (p), outcome (mutating, r));
 
     expect (tr.state.phase).toEqual (
-      {kind: "closing", live: [], disconnect: null});
+      {kind: "closing", live: [], disconnect: null, play: null});
     expect (tr.effects).toEqual ([{kind: "quit"}]);
   });
 
@@ -345,7 +345,7 @@ describe ("downloading", () =>
     const op = make_op_id<"mutating"> (next);
 
     expect (tr.state.phase).toEqual (
-      {kind: "closing", live: [op], disconnect: null});
+      {kind: "closing", live: [op], disconnect: null, play: null});
     expect (tr.effects).toEqual (
       [{kind: "start", op, request: {operation: "disconnect", session: ss}}]);
 
@@ -362,7 +362,7 @@ describe ("downloading", () =>
     const tr = step (make_state (downloading), {kind: "close"});
 
     expect (tr.state.phase).toEqual (
-      {kind: "closing", live: [download], disconnect: ss});
+      {kind: "closing", live: [download], disconnect: ss, play: null});
     expect (tr.effects).toEqual ([{kind: "cancel", op: download}]);
 
     const tr2 = step (tr.state, outcome (download, {
@@ -374,6 +374,7 @@ describe ("downloading", () =>
       kind:       "closing",
       live:       [make_op_id<"mutating"> (next)],
       disconnect: null,
+      play:       null,
     });
     expect (tr2.effects).toEqual ([{
       kind:    "start",
@@ -786,12 +787,43 @@ describe ("ready", () =>
     }));
 
     expect (tr2.state.phase).toEqual (
-      {kind: "closing", live: [], disconnect: null});
+      {kind: "closing", live: [], disconnect: null, play: null});
     expect (tr2.effects).toEqual ([
       {kind: "abandon", op: history_op},
       {kind: "abandon", op: missing_op},
       {kind: "quit"},
     ]);
+  });
+
+  test ("play closes Xi to start the iw4x client", () =>
+  {
+    const tr = ask (in_ready (ready), {kind: "play"});
+
+    expect (tr.state.phase).toEqual (
+      {kind: "closing", live: [], disconnect: null, play: "iw4x"});
+    expect (tr.effects).toEqual ([
+      {kind: "abandon", op: history_op},
+      {kind: "abandon", op: missing_op},
+      {kind: "quit"},
+    ]);
+  });
+
+  test ("a close after play still plays", () =>
+  {
+    const tr = ask (in_ready (ready), {kind: "play"});
+
+    expect (ask (tr.state, {kind: "request_close"}).state).toBe (tr.state);
+  });
+
+  test ("play is refused during an update", () =>
+  {
+    const s = in_ready ({kind:     "updating",
+                         op:       mutating,
+                         to:       {channel: "nightly", hold: null},
+                         progress: null,
+                         ...fields});
+
+    expect (ask (s, {kind: "play"}).state).toBe (s);
   });
 
   test ("the history goes on while an operation runs", () =>
@@ -911,7 +943,7 @@ describe ("ready", () =>
     const tr = step (s, {kind: "close"});
 
     expect (tr.state.phase).toEqual (
-      {kind: "closing", live: [mutating], disconnect: null});
+      {kind: "closing", live: [mutating], disconnect: null, play: null});
     expect (tr.effects).toEqual ([
       {kind: "abandon", op: history_op},
       {kind: "abandon", op: missing_op},
