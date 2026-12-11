@@ -426,6 +426,36 @@ export type phase =
      readonly op:           op_id<"mutating">;
      readonly installation: installation}
 
+  // Once the verify operation has found something to download and started
+  // reporting progress, we move from verifying to repairing. The operation
+  // itself carries on as before (note that we carry its op id over). What
+  // changes from the user's point of view is that there is now progress to
+  // show and a download that they can pause, much like when installing the
+  // game for the first time.
+  //
+  // When the user asks to pause, we need to give the operation a chance to
+  // leave the installation in a state from which another verify operation
+  // can carry on. So we retain the operation in repair_pausing until it
+  // reports completion. By the time we get to repair_paused there is no
+  // operation running, and resuming amounts to starting another verify
+  // operation on this installation.
+  //
+  // We keep the last progress report around in repair_paused since we want
+  // the user to see how far the repair got before it was paused (see also
+  // downloading).
+  //
+  | {readonly kind:         "repairing";
+     readonly op:           op_id<"mutating">;
+     readonly installation: installation;
+     readonly progress:     download_progress}
+  | {readonly kind:         "repair_pausing";
+     readonly op:           op_id<"mutating">;
+     readonly installation: installation;
+     readonly progress:     download_progress}
+  | {readonly kind:         "repair_paused";
+     readonly installation: installation;
+     readonly progress:     download_progress}
+
   // Installing Xi itself.
   //
   // This is the case where we were started from an AppImage on Linux.

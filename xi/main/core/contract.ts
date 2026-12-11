@@ -534,25 +534,55 @@ export interface download_input
   readonly session:      session_id;
 }
 
-// Progress through the current part of the download.
+// Progress of a download operation in terms of its current phase.
 //
-// The amounts are in bytes and relate to the phase in which they are
-// reported. In particular, the transition from depots to iw4x may give
-// us a new total and take us back to the beginning of the progress for
-// that phase.
+// Both amounts are in bytes and are relative to the phase. So, for
+// example, once we are done downloading the Steam depots and move on to
+// downloading IW4x, we start reporting progress against a different total.
+// It is up to the recipient to account for the progress of the preceding
+// phase if it wants to present the two as a single download.
 //
-// @@ We should settle whether done includes the bytes we found already
-//    present and usable when resuming a download. Presumably we want the
-//    progress to describe how much of the phase we have accomplished,
-//    irrespective of how much of it was accomplished in this invocation
-//    of the operation.
+// @@ We should probably count the bytes that we find already in place
+//    and usable as part of done. Consider resuming a download that was
+//    almost complete: presumably we want to show the user that there is
+//    very little left to download, with the progress picking up roughly
+//    where we left off.
+//
+// Note that we distinguish between downloading IW4x as part of putting
+// together an installation of a particular release (iw4x) and bringing
+// an existing installation up to a newer release of its channel (update).
+// Much of the work involved is the same, but we want to tell the user
+// which of the two we are doing (see verify_result below).
 //
 export interface download_progress
 {
-  readonly phase: "depots" | "iw4x";
+  readonly phase: "depots" | "iw4x" | "update";
   readonly done:  number;
   readonly total: number;
 }
+
+// The result of checking an installation at startup.
+//
+// We can usually deal with an incomplete installation as part of the check
+// itself. In particular, if some of the IW4x files are missing, we can fetch
+// them without involving the user and return an installation that is ready
+// to use (verified).
+//
+// Note that we do the check before signing in to Steam. So if we find that
+// we are missing some of the game's files, there is only so much we can do
+// here. We commit the installation back to the installing state and return
+// it to the state machine (steam), which can then go through the motions
+// of signing in to Steam and completing the installation.
+//
+// In this case we return the name of the account for which we have a saved
+// token, if any. This is how the state machine knows whether it can attempt
+// to sign in on its own or needs to ask the user to do so.
+//
+export type verify_result =
+  | {readonly kind: "verified"; readonly installation: installation}
+  | {readonly kind:         "steam";
+     readonly installation: installation;
+     readonly account:      string | null};
 
 // The situations in which the download operation can return normally to
 // the machine.

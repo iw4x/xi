@@ -102,6 +102,7 @@ test.each ([
   {from: "ready",         to: "updating"},
   {from: "removing",      to: "ready"},
   {from: "play_checking", to: "launching"},
+  {from: "repairing",     to: "repair_paused"},
   {from: "failed",        to: "failed"},
 ] as const) ("$from to $to changes in place", (c) =>
 {

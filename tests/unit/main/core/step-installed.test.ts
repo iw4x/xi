@@ -452,8 +452,149 @@ describe ("finishing and checking", () =>
 
     expect (() => step (s, outcome (mutating, {
       operation: "verify",
-      outcome:   {kind: "done", value: installed},
+      outcome:   {kind:  "done",
+                  value: {kind: "verified", installation: installed}},
     }))).toThrow (contract_error);
+  });
+});
+
+describe ("repairing", () =>
+{
+  const verifying: Extract<phase, {kind: "verifying"}> =
+    {kind: "verifying", op: mutating, installation: installed};
+
+  const progress: download_progress = {phase: "iw4x", done: 1, total: 4};
+
+  const repairing: Extract<phase, {kind: "repairing"}> =
+    {...verifying, kind: "repairing", progress};
+
+  function
+  verified (p: phase): transition
+  {
+    return step (make_state (p), outcome (mutating, {
+      operation: "verify",
+      outcome:   {kind:  "done",
+                  value: {kind: "verified", installation: installed}},
+    }));
+  }
+
+  test ("a check with nothing to download stays on the checking page", () =>
+  {
+    const s  = make_state (verifying);
+    const tr = step (s, {kind:     "progress",
+                         op:       mutating,
+                         progress: {phase: "iw4x", done: 0, total: 0}});
+
+    expect (tr.state).toBe (s);
+  });
+
+  test ("a check with something to download is a repair", () =>
+  {
+    const tr = step (make_state (verifying),
+                     {kind: "progress", op: mutating, progress});
+
+    expect (tr.state.phase).toEqual (repairing);
+    expect (tr.effects).toEqual ([]);
+  });
+
+  test ("a repair's progress moves its bar", () =>
+  {
+    const more: download_progress = {phase: "iw4x", done: 3, total: 4};
+    const tr   = step (make_state (repairing),
+                       {kind: "progress", op: mutating, progress: more});
+
+    expect (tr.state.phase).toEqual ({...repairing, progress: more});
+  });
+
+  test.each ([
+    "verifying", "repairing", "repair_pausing",
+  ] as const) ("a check done in %s is ready", (k) =>
+  {
+    const p: phase = k === "verifying" ? verifying : {...repairing, kind: k};
+
+    expect (verified (p).state.phase.kind).toBe ("ready");
+  });
+
+  test ("pausing a repair cancels the check", () =>
+  {
+    const tr = ask (make_state (repairing), {kind: "pause"});
+
+    expect (tr.state.phase).toEqual ({...repairing, kind: "repair_pausing"});
+    expect (tr.effects).toEqual ([{kind: "cancel", op: mutating}]);
+  });
+
+  test ("a cancelled check pauses the repair, resuming checks again", () =>
+  {
+    const tr = step (make_state ({...repairing, kind: "repair_pausing"}),
+                     outcome (mutating, {operation: "verify",
+                                         outcome:   {kind: "cancelled"}}));
+
+    expect (tr.state.phase).toEqual (
+      {kind: "repair_paused", installation: installed, progress});
+
+    const r = ask (tr.state, {kind: "resume"});
+
+    expect (r.state.phase).toEqual ({...repairing, op: next});
+    expect (r.effects).toEqual ([{
+      kind:    "start",
+      op:      next,
+      request: {operation: "verify", installation: installed},
+    }]);
+  });
+
+  test ("a check cancelled without a pause is a contract violation", () =>
+  {
+    expect (() => step (make_state (repairing), outcome (mutating, {
+      operation: "verify",
+      outcome:   {kind: "cancelled"},
+    }))).toThrow (contract_error);
+  });
+
+  test ("a failed repair can be retried", () =>
+  {
+    const tr = step (make_state (repairing), outcome (mutating, {
+      operation: "verify",
+      outcome:   {kind: "failed", failure},
+    }));
+
+    expect (tr.state.phase).toEqual ({
+      kind:  "failed",
+      failure,
+      retry: {kind: "verify", installation: installed},
+    });
+  });
+
+  test ("a missing game signs in with the saved token to download", () =>
+  {
+    const back = {...installed, phase: "installing" as const};
+    const tr   = step (make_state (verifying), outcome (mutating, {
+      operation: "verify",
+      outcome:   {kind:  "done",
+                  value: {kind: "steam", installation: back, account: "user"}},
+    }));
+
+    expect (tr.state.phase).toEqual (
+      {kind: "restoring", op: next, account: "user", installation: back});
+    expect (tr.effects).toEqual ([{
+      kind:    "start",
+      op:      next,
+      request: {operation: "sign_in", input: {kind: "token"}},
+    }]);
+  });
+
+  test ("a missing game without a saved token asks to sign in", () =>
+  {
+    const back = {...installed, phase: "installing" as const};
+    const tr   = step (make_state (verifying), outcome (mutating, {
+      operation: "verify",
+      outcome:   {kind:  "done",
+                  value: {kind: "steam", installation: back, account: null}},
+    }));
+
+    expect (tr.state.phase).toEqual ({kind:             "sign_in",
+                                      account:          null,
+                                      previous_failure: null,
+                                      resume:           back});
   });
 });
 

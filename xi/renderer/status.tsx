@@ -142,6 +142,84 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
   );
 }
 
+// The page we show once checking the installation at startup has found
+// something to download. Depending on what is missing, we may end up
+// downloading pretty much the whole of IW4x again. So we give the user
+// much the same facilities as during the initial download (see Download()).
+//
+// Note that we can end up here with a perfectly intact installation if
+// the check found a newer release of the channel we are following. In
+// this case we tell the user that we are updating the installation
+// (see repair_fields).
+//
+export function
+Repair ({v, send}: props<"repairing" | "repair_pausing" | "repair_paused">)
+  : ReactNode
+{
+  // Only estimate how long the download is going to take for as long
+  // as we are actually downloading. In particular, once the user has
+  // asked to pause, the estimate is no longer of much use even though
+  // we may still be receiving progress reports from the operation.
+  //
+  // Passing null to the hooks also makes sure we start estimating
+  // afresh on resume (see Download()).
+  //
+  const left  = useEstimate (v.kind === "repairing" ? v : null, Date.now);
+  const speed = useSpeed (v.kind === "repairing" ? v : null, Date.now);
+
+  // Keep the title for the duration of the operation, including when
+  // paused, so that it remains apparent what we are going to carry on
+  // doing if the user resumes.
+  //
+  // There may be nothing to say about the time remaining for a little
+  // while after we start (or resume) the download. In this case leave
+  // the lead empty until we have a meaningful estimate.
+  //
+  const title = v.update ? "Updating IW4x" : "Restoring missing files";
+  const lead  = v.kind === "repair_paused"
+    ? "Paused"
+    : left !== null ? format_left (left) : "";
+
+  return (
+    <Page send={send}>
+      <Head icon="wordmark" title={title} lead={lead} />
+
+      <Bar p={v}
+        paused={v.kind === "repair_paused"}
+        label={title}
+        {...(speed === null ? {} : {extra: format_speed (speed)})} />
+
+      <Note kind="info">
+        It's safe to close Xi. It will finish when you open it again.
+      </Note>
+
+      {/*
+        Note that asking to pause the repair is asynchronous. We may
+        have to wait a bit for the operation to get to a point where
+        it can stop. Keep the Pause button in place during this time
+        but disable it.
+
+        Once we get to repair_paused we know that the previous verify
+        operation is no longer running and can offer to resume.
+      */}
+      <div className="actions">
+        {v.kind === "repair_paused"
+          ? <button type="button"
+            className="pill primary"
+            onClick={() => {send ({kind: "resume"});}}>
+            Resume
+          </button>
+          : <button type="button"
+            className="pill"
+            disabled={v.kind === "repair_pausing"}
+            onClick={() => {send ({kind: "pause"});}}>
+            {v.kind === "repair_pausing" ? "Pausing…" : "Pause"}
+          </button>}
+      </div>
+    </Page>
+  );
+}
+
 // A way out of a failure page.
 //
 // What constitutes recovery from a failure depends on what we were trying
@@ -835,11 +913,12 @@ Waiting ({v, send}: props<
       // time depending on how much of the installation it needs to
       // look at.
       //
-      // @@ It may be useful to show some notion of progress here,
-      //    especially if we end up having to go through the entire
-      //    game. For now there is no such information in the view.
+      // Once the check finds something to download, we get one of the
+      // repair views (see Repair()).
       //
-      return <Busy send={send} title="Checking your files" />;
+      return <Busy send={send}
+        title="Checking your files"
+        lead="Making sure nothing is missing since last time." />;
     }
     case "closing":
     {

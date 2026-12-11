@@ -26,10 +26,16 @@ import {
 } from "vitest";
 
 import {
+  try_parse_file_path,
   try_parse_history,
   try_parse_index,
   try_parse_manifest,
 } from "../../../../xi/shared/content";
+
+import {
+  format_kept_manifest,
+  manifest_state,
+} from "../../../../xi/main/operations/depot-state";
 
 import {
   components_of,
@@ -49,8 +55,16 @@ import {
   installed,
 } from "../core/fixtures";
 
+import {
+  secret,
+} from "../../../../xi/shared/secret";
+
 import type {
-  update_deps,
+  file_path,
+} from "../../../../xi/shared/content";
+
+import type {
+  verify_deps,
 } from "../../../../xi/main/operations/update";
 
 import type {
@@ -62,6 +76,7 @@ import type {
   outcome,
   record,
   target,
+  verify_result,
 } from "../../../../xi/main/core/contract";
 
 import type {
@@ -169,12 +184,14 @@ const quiet: logger = {
 
 interface fake
 {
-  readonly deps:    update_deps;
+  readonly deps:    verify_deps;
   readonly commits: record[];
 }
 
 function
-make_deps (w: world, commit: commit_result = {kind: "done"}): fake
+make_deps (w: world,
+           commit: commit_result = {kind: "done"},
+           account: string | null = "user"): fake
 {
   const commits: record[] = [];
 
@@ -192,6 +209,13 @@ make_deps (w: world, commit: commit_result = {kind: "done"}): fake
           commits.push (r);
           return Promise.resolve (commit);
         },
+      },
+      credentials: {
+        load:  () => Promise.resolve (account === null
+          ? {kind: "none"}
+          : {kind: "saved", account, token: new secret ("t")}),
+        save:   () => Promise.reject (new Error ("no save")),
+        remove: () => Promise.reject (new Error ("no remove")),
       },
     },
   };
@@ -211,6 +235,27 @@ settled (o: outcome<installation, failure>)
   }
 }
 
+function
+checked (o: outcome<verify_result, failure>)
+  : installation | failure | "cancelled" | verify_result
+{
+  if (o.kind !== "done")
+    return settled (o);
+
+  return o.value.kind === "verified" ? o.value.installation : o.value;
+}
+
+function
+fp (s: string): file_path
+{
+  const p = try_parse_file_path (s);
+
+  if (p === null)
+    throw new Error (`invalid path ${s}`);
+
+  return p;
+}
+
 const sig = new AbortController ().signal;
 
 async function
@@ -223,6 +268,21 @@ at (build: string): Promise<installation>
 
   if (typeof v !== "object" || !("root" in v))
     throw new Error ("unable to install");
+
+  await writeFile (join (root, "game.bin"), "game");
+
+  const k = await new file_tree (root, join (base, "home")).write_state (
+    manifest_state (10190, "1"),
+    format_kept_manifest ({depot:       10190,
+                           gid:         "1",
+                           files:       [{path: fp ("game.bin"), size: 4,
+                                          chunks: []},
+                                         {path: fp ("Client.bin"), size: 9,
+                                          chunks: []}],
+                           directories: []}));
+
+  if (k.kind !== "done")
+    throw new Error ("unable to keep the manifest");
 
   return v;
 }
@@ -249,9 +309,60 @@ test ("a verify of an unmoved channel repairs the files", async () =>
 
   await writeFile (join (root, "client.bin"), "tampered");
 
-  expect (settled (await make_verify (f.deps) (i, sig, () => {}))).toBe (i);
+  expect (checked (await make_verify (f.deps) (i, sig, () => {}))).toBe (i);
   expect (await readFile (join (root, "client.bin"), "utf8")).toBe ("c1");
   expect (f.commits).toEqual ([]);
+});
+
+test ("a verify with a game file missing goes back to Steam", async () =>
+{
+  const i = await at ("c1");
+  const f = make_deps ({stable: ["c1"]});
+
+  await rm (join (root, "game.bin"));
+  await writeFile (join (root, "client.bin"), "tampered");
+
+  const next = {...i, phase: "installing" as const};
+
+  expect (checked (await make_verify (f.deps) (i, sig, () => {}))).toEqual (
+    {kind: "steam", installation: next, account: "user"});
+  expect (f.commits).toEqual ([{version: 2, installation: next}]);
+  expect (await readFile (join (root, "client.bin"), "utf8")).toBe ("tampered");
+});
+
+test ("a verify with a game file of another size needs Steam", async () =>
+{
+  const i = await at ("c1");
+  const f = make_deps ({stable: ["c1"]}, {kind: "done"}, null);
+
+  await writeFile (join (root, "game.bin"), "short");
+
+  expect (checked (await make_verify (f.deps) (i, sig, () => {}))).toEqual (
+    {kind: "steam", installation: {...i, phase: "installing"}, account: null});
+});
+
+test ("a verify without the kept depot manifest needs Steam", async () =>
+{
+  const i = await at ("c1");
+  const f = make_deps ({stable: ["c1"]});
+
+  await rm (join (root, ".xi", "manifests"), {recursive: true, force: true});
+
+  const v = checked (await make_verify (f.deps) (i, sig, () => {}));
+
+  expect (typeof v === "object" && "kind" in v ? v.kind : "").toBe ("steam");
+});
+
+test ("a verify that can't record the missing game fails", async () =>
+{
+  const i = await at ("c1");
+  const e = Object.assign (new Error ("x"), {code: "ENOSPC"});
+  const f = make_deps ({stable: ["c1"]}, {kind: "failed", error: e});
+
+  await rm (join (root, "game.bin"));
+
+  expect (checked (await make_verify (f.deps) (i, sig, () => {}))).toEqual (
+    {code: "XI-3000", class: "no_space"});
 });
 
 test ("a verify follows the channel when it moved", async () =>
@@ -260,7 +371,7 @@ test ("a verify follows the channel when it moved", async () =>
   const f = make_deps ({stable: ["c1", "c2"]});
   const reports: number[] = [];
 
-  const v = settled (await make_verify (f.deps) (
+  const v = checked (await make_verify (f.deps) (
     i, sig, (p) => {reports.push (p.done);}));
 
   expect (typeof v === "object" && "root" in v
@@ -302,7 +413,7 @@ test ("a commit that fails is classified, the files in place", async () =>
   const e = Object.assign (new Error ("x"), {code: "ENOSPC"});
   const f = make_deps ({stable: ["c2"]}, {kind: "failed", error: e});
 
-  expect (settled (await make_verify (f.deps) (i, sig, () => {}))).toEqual (
+  expect (checked (await make_verify (f.deps) (i, sig, () => {}))).toEqual (
     {code: "XI-3000", class: "no_space"});
   expect (await readFile (join (root, "client.bin"), "utf8")).toBe ("c2");
 });
@@ -314,7 +425,7 @@ test ("an abort is a cancellation", async () =>
 
   const i = {...installed, root};
 
-  expect (settled (await make_verify (make_deps ({stable: ["c1"]}).deps) (
+  expect (checked (await make_verify (make_deps ({stable: ["c1"]}).deps) (
     i, c.signal, () => {}))).toBe ("cancelled");
 });
 

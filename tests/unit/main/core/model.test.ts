@@ -152,6 +152,8 @@ const accepted: {readonly [k in phase["kind"]]?: readonly string[]} = {
   shortcuts:       ["choose_shortcuts", "go_back"],
   downloading:     ["pause"],
   paused:          ["resume"],
+  repairing:       ["pause"],
+  repair_paused:   ["resume"],
   failed:          ["retry"],
   rate_limited:    ["retry"],
   no_space:        ["retry", "change_location"],
@@ -272,9 +274,15 @@ make_result (operation: operation_name, stopping: boolean, c: number): result
     case "download":
       return {operation, outcome: outcome_for (k, f, download_value_for (v))};
 
+    case "verify":
+      return {operation, outcome: outcome_for (k, f, v % 3 === 0
+        ? {kind:         "steam",
+           installation: {...installed, phase: "installing"},
+           account:      v % 2 === 0 ? "user" : null}
+        : {kind: "verified", installation: installed})};
+
     case "finish":
     case "recover":
-    case "verify":
     case "update":
     case "change_shortcuts":
       return {operation, outcome: outcome_for (k, f, installed)};
@@ -603,6 +611,7 @@ test ("random interleavings reach every state", () =>
                    "changing_shortcuts", "rate_limited", "no_space",
                    "failed", "closing", "unreadable", "unsupported",
                    "damaged", "install_xi", "installing_xi", "handing_over",
-                   "handover_failed", "removing", "starting"])
+                   "handover_failed", "removing", "starting", "repairing",
+                   "repair_pausing", "repair_paused"])
     expect (reached).toContain (k);
 });

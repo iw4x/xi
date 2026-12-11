@@ -247,6 +247,10 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
   downloading:        {kind: "downloading", phase: "depots", done: 1, total: 4},
   pausing:            {kind: "pausing", phase: "depots", done: 1, total: 4},
   paused:             {kind: "paused", phase: "iw4x", done: 1, total: 4},
+  repairing:          {kind: "repairing", update: false, done: 1, total: 4},
+  repair_pausing:     {kind: "repair_pausing", update: false, done: 1,
+                       total: 4},
+  repair_paused:      {kind: "repair_paused", update: true, done: 1, total: 4},
   finishing:          {kind: "finishing"},
   failed:             {kind: "failed", failure},
   rate_limited:       {kind:            "rate_limited",
@@ -637,6 +641,51 @@ describe ("the download", () =>
     const r = render (samples.pausing);
 
     expect (r.button ("Pausing…").disabled).toBe (true);
+  });
+});
+
+test ("the check says what it is doing", () =>
+{
+  const r = render ({kind: "verifying"});
+
+  expect (r.text ()).toContain ("Checking your files");
+  expect (r.text ()).toContain (
+    "Making sure nothing is missing since last time.");
+});
+
+describe ("the repair", () =>
+{
+  test ("pauses, and resumes", () =>
+  {
+    const d = render (samples.repairing);
+
+    expect (d.find ("h1").textContent).toBe ("Restoring missing files");
+    expect (d.text ()).toContain ("It's safe to close Xi.");
+    d.click (d.button ("Pause"));
+    expect (d.sent).toEqual ([{kind: "pause"}]);
+
+    act (() => {root?.unmount ();});
+
+    const p = render (samples.repair_paused);
+
+    expect (p.text ()).toContain ("Paused");
+    expect (p.find (".fill").classList.contains ("moving")).toBe (false);
+    p.click (p.button ("Resume"));
+    expect (p.sent).toEqual ([{kind: "resume"}]);
+  });
+
+  test ("pausing can't pause again", () =>
+  {
+    const r = render (samples.repair_pausing);
+
+    expect (r.button ("Pausing…").disabled).toBe (true);
+  });
+
+  test ("of a newer release is an update", () =>
+  {
+    const r = render ({...samples.repairing, update: true});
+
+    expect (r.find ("h1").textContent).toBe ("Updating IW4x");
   });
 });
 

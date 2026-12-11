@@ -34,6 +34,7 @@ import type {
   session_id,
   sign_in_value,
   survey_value,
+  verify_result,
 } from "./contract";
 
 // Everything that can happen to the machine (see section 3.7 of the design).
@@ -167,9 +168,12 @@ export interface outcome_map
 
   // The installation resulting from verification. We use the returned
   // installation as the authoritative description of what we have once
-  // the operation has completed.
+  // the operation has completed. See verify_result for what happens if
+  // we find that some of the game's files need to be downloaded from
+  // Steam again.
   //
-  readonly verify:               outcome<installation, failure>;
+  //
+  readonly verify:               outcome<verify_result, failure>;
 
   // The installation resulting from an update. In particular, the machine
   // should get its information about what is now installed from the

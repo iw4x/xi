@@ -790,6 +790,50 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
       //
       return download (s, p.installation, p.session, p.progress);
     }
+    case "repairing":
+    {
+      if (it.kind !== "pause")
+        return stay (s);
+
+      // As with pausing the initial download, we need to give the operation
+      // a chance to finish what it is doing and leave things in a state from
+      // which we can carry on. So we move to repair_pausing and retain the
+      // operation there, where we can still account for any progress it
+      // reports before it stops.
+      //
+      return go (s, s.counters, {kind:         "repair_pausing",
+                                 op:           p.op,
+                                 installation: p.installation,
+                                 progress:     p.progress},
+                 [{kind: "cancel", op: p.op}]);
+    }
+    case "repair_paused":
+    {
+      if (it.kind !== "resume")
+        return stay (s);
+
+      // Start another verify operation on the installation. The operation
+      // will establish anew what needs to be downloaded, taking into account
+      // what the previous operation managed to download into the staging
+      // area before we stopped it.
+      //
+      // From the user's point of view, though, we are carrying on with the
+      // repair that they paused. So keep showing the progress we had when
+      // we paused until the new operation starts reporting its own. It would
+      // be rather odd to go back to showing that we are checking the
+      // installation every time the user resumes the download.
+      //
+      const started = launch (s.counters, "mutating", {
+        operation:    "verify",
+        installation: p.installation,
+      });
+
+      return go (s, started.counters, {kind:         "repairing",
+                                       op:           started.op,
+                                       installation: p.installation,
+                                       progress:     p.progress},
+                 [started.effect]);
+    }
     case "failed":
     case "no_space":
     {
@@ -1136,9 +1180,19 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
         ? settle_download (s, p, outcome_of (e.result, "download"))
         : stay (s);
     }
+    case "verifying":
+    case "repairing":
+    case "repair_pausing":
+    {
+      // The check started in verifying settles in whichever of these
+      // phases its progress and the user have taken us to.
+      //
+      return e.op === p.op
+        ? settle_verify (s, p, outcome_of (e.result, "verify"))
+        : stay (s);
+    }
     case "finishing":
     case "recovering":
-    case "verifying":
     {
       // These phases have much the same arrangement as far as the
       // machine is concerned. Each owns one operation on an existing
@@ -1156,8 +1210,8 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
           // Having recovered an interrupted commit, we can now go
           // ahead and verify the resulting installation.
           //
-          // Finishing and verifying have already done the work
-          // necessary for us to consider the installation ready.
+          // Finishing has already done the work necessary for us to
+          // consider the installation ready.
           // Note that we use the installation returned by the
           // operation since the one with which we started it may
           // no longer describe the installation as it is on disk.
@@ -2059,6 +2113,69 @@ run (s: state, k: run_kind, i: installation): transition
   return go (s, started.counters, {kind:         k,
                                    op:           started.op,
                                    installation: i}, [started.effect]);
+}
+
+// Deal with the outcome of the check at start.
+//
+// The check may have settled in verifying (it found nothing to download),
+// in repairing (it got everything), or in repair_pausing, where the user
+// asked it to stop but it may have finished first.
+//
+function
+settle_verify (s: state,
+               p: Extract<phase, {kind: "verifying" | "repairing" |
+                                        "repair_pausing"}>,
+               o: outcome_map["verify"]): transition
+{
+  switch (o.kind)
+  {
+    case "done":
+    {
+      const v = o.value;
+
+      // Normally the check leaves us with an installation ready for use.
+      //
+      // If the game's own files are missing, the check has committed the
+      // installation back to installing, and we carry on as we would on
+      // starting with such a record: sign in and download what's missing
+      // (the download skips what is still there). Note that the access we
+      // have is the saved token, if any: the check has no session.
+      //
+      if (v.kind === "verified")
+        return ready (s, v.installation);
+
+      return resume (s, v.installation, v.account === null
+        ? {kind: "none"}
+        : {kind: "token", account: v.account});
+    }
+
+    case "failed":
+      // Retrying runs the check again with the installation we started
+      // it with. Whatever it had already put in place is something the
+      // next check will find.
+      //
+      return go (s, s.counters, {
+        kind:    "failed",
+        failure: to_failure (o.failure),
+        retry:   {kind: "verify", installation: p.installation},
+      }, []);
+
+    case "cancelled":
+    {
+      // We only ask the check to cancel when the user pauses the repair.
+      // A cancellation requested by closing is received by closing.
+      //
+      if (p.kind !== "repair_pausing")
+        throw new contract_error ("verify cancelled");
+
+      return go (s, s.counters, {kind:         "repair_paused",
+                                 installation: p.installation,
+                                 progress:     p.progress}, []);
+    }
+
+    default:
+      return unreachable (o);
+  }
 }
 
 // Deal with the outcome of a download.
@@ -3199,9 +3316,28 @@ step_progress (s: state, e: Extract<event, {kind: "progress"}>): transition
 
   switch (p.kind)
   {
+    case "verifying":
+    {
+      // The check reports the total as soon as it knows what it has
+      // to download, which is nothing at all in the usual case. Once
+      // there is something, show it as a repair the user can pause.
+      //
+      // Note that verifying accepts no intents, so advancing the
+      // generation here loses nothing.
+      //
+      if (p.op !== e.op || e.progress.total === 0)
+        return stay (s);
+
+      return go (s, s.counters, {kind:         "repairing",
+                                 op:           p.op,
+                                 installation: p.installation,
+                                 progress:     e.progress}, []);
+    }
     case "downloading":
     case "pausing":
     case "updating":
+    case "repairing":
+    case "repair_pausing":
     {
       // Bail out if this is not the operation whose progress we
       // are currently presenting. Note that by the time we get
@@ -3541,6 +3677,8 @@ ownership_of (p: phase): ownership
 
     case "recovering":
     case "verifying":
+    case "repairing":
+    case "repair_pausing":
     case "installing_xi":
     case "handing_over":
     case "committing":
@@ -3604,6 +3742,7 @@ ownership_of (p: phase): ownership
     case "location":
     case "shortcuts":
     case "paused":
+    case "repair_paused":
     case "rate_limited":
     case "no_space":
     case "failed":

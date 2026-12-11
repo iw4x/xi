@@ -25,6 +25,7 @@ import {
   InstallXi,
   NoSpace,
   RateLimited,
+  Repair,
   Unreadable,
   Unsupported,
   Waiting,
@@ -92,6 +93,12 @@ App ({v, send}: {readonly v: view; readonly send: send}): ReactNode
     case "downloading":
     case "pausing":
     case "paused":             return <Download v={v} send={send} />;
+
+    // The same arrangement for the check at start putting files back.
+    //
+    case "repairing":
+    case "repair_pausing":
+    case "repair_paused":      return <Repair v={v} send={send} />;
 
     // We have arrived at a point where continuing along the normal path
     // may require some intervention on the part of the user. What can

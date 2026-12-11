@@ -613,6 +613,16 @@ export interface download_fields extends progress
   readonly phase: "depots" | "iw4x";
 }
 
+// The progress of the download that we ended up having to do as part
+// of checking the installation at startup. The update field tells the
+// page whether we are putting back the files of the installed release
+// or installing a newer one (see repairing below).
+//
+export interface repair_fields extends progress
+{
+  readonly update: boolean;
+}
+
 // The views of the main machine.
 //
 // For every state of the machine that we present to the user, we have a
@@ -1153,6 +1163,20 @@ export type main_view =
   //    before deciding how to represent it.
   //
   | {readonly kind: "verifying"}
+
+  // Once the check finds that it has something to download, we give the
+  // user much the same facilities as during the initial download (see
+  // downloading). After all, if the user has deleted a good portion of
+  // IW4x, we may be downloading for quite some time.
+  //
+  // Note that we can get here without anything being wrong with the
+  // installation: the channel we are following may have moved on to
+  // another release since we last started Xi. We use the update field
+  // to tell the page which of the two we are doing.
+  //
+  | ({readonly kind: "repairing"} & repair_fields)
+  | ({readonly kind: "repair_pausing"} & repair_fields)
+  | ({readonly kind: "repair_paused"} & repair_fields)
 
   // The views of a committed installation for which we have the
   // information described by ready_fields.

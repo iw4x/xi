@@ -80,6 +80,7 @@ const steps: readonly (readonly view["kind"][])[] = [
 // updating the page in place.
 //
 const pages: readonly (readonly view["kind"][])[] = [
+  ["repairing", "repair_pausing", "repair_paused"],
   ["play_checking", "play_updating", "launching", "play_closing"],
 ];
 

@@ -96,6 +96,22 @@ present (s: state): view | null
     case "recovering":         return {kind: p.kind};
     case "verifying":          return {kind: p.kind};
 
+    // We get here if checking the installation found that there was something
+    // to download, which may be a newer release of IW4x.
+    //
+    // Note that by the time we leave verifying for repairing we already have
+    // a progress report: it is the receipt of the first report indicating
+    // that there is something to download that causes this transition. So
+    // there is no need to cater for the case where we don't yet know how
+    // much there is to download.
+    //
+    case "repairing":
+    case "repair_pausing":
+    case "repair_paused":      return {kind:   p.kind,
+                                       done:   p.progress.done,
+                                       total:  p.progress.total,
+                                       update: p.progress.phase === "update"};
+
     // The destination here is where Xi itself will be installed. The
     // location of the game is a separate matter which we will get to
     // once we are running an installed Xi.
@@ -262,28 +278,36 @@ present (s: state): view | null
     case "pausing":
     case "paused":
     {
-      // We show essentially the same information throughout these
-      // three phases. The distinction between them is in what the
-      // download is currently doing and, consequently, what the user
-      // can ask it to do next.
+      // As far as what we show the user is concerned, downloading, pausing,
+      // and paused are much the same. We carry the kind through to the view
+      // so that the page can offer the appropriate action for the state the
+      // download is in.
       //
-      // In particular, going into pausing should not cause the
-      // progress indicator to disappear. There may still be progress
-      // reports to account for before the operation finishes pausing.
-      // Once paused, we want to keep showing how far we have got.
+      // Note that asking the download to pause does not mean it has stopped
+      // yet. We may still be receiving progress reports as the operation
+      // winds down, and we want the progress indicator to reflect this.
+      // Once the operation has paused, we simply continue to show the last
+      // progress we had.
       //
-      // There is a small complication here in that we may have entered
-      // downloading but have yet to receive the first progress report.
-      // We know enough about the installation to come up with a
-      // reasonable initial progress value ourselves (see progress_of()).
+      // We may get here before the download operation has reported any
+      // progress (immediately after starting the download, for example).
+      // In this case we use what we already know about the installation
+      // to come up with something to show until the first report comes in
+      // (see progress_of()).
       //
-      // Note that progress_of() may return an object belonging to the
-      // state. It is here that we select the fields that actually go
-      // into the view.
+      // Note that progress_of() may give us back the progress object from
+      // the state. We pick out what the page needs from it when constructing
+      // the view below. In particular, the only phases we expect to see here
+      // are depots and iw4x. Downloading a newer release of an existing
+      // installation is part of checking the installation at startup and
+      // is dealt with separately (see repairing).
       //
       const r = progress_of (p.installation, p.progress);
 
-      return {kind: p.kind, phase: r.phase, done: r.done, total: r.total};
+      return {kind:  p.kind,
+              phase: r.phase === "depots" ? "depots" : "iw4x",
+              done:  r.done,
+              total: r.total};
     }
 
     // The download has completed but there is still some work to do

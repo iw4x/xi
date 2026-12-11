@@ -5,6 +5,7 @@ import {
 import {
   mkdir,
   readFile,
+  readdir,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -95,6 +96,8 @@ make_cdn (root: string): Promise<void>
   }
 }
 
+let stall_ms = 0;
+
 function
 serve (root: string): Promise<Server>
 {
@@ -105,6 +108,9 @@ serve (root: string): Promise<Server>
 
     readFile (path).then (async (b) =>
     {
+      if (stall_ms !== 0 && path.includes ("objects"))
+        await new Promise ((r) => {setTimeout (r, stall_ms);});
+
       rs.writeHead (200, {"Content-Length": b.length});
 
       for (let o = 0; o < b.length; o += piece)
@@ -155,10 +161,15 @@ series_of (page: Page, name: string): Promise<number[]>
 
 const base = resolve ("out", "e2e");
 
+type restart = (between: (home: string) => Promise<void>) => Promise<Page>;
+type body    = (
+  xi:    ElectronApplication,
+  page:  Page,
+  again: restart
+) => Promise<void>;
+
 async function
-with_xi (name: string,
-         f: (xi: ElectronApplication, page: Page) => Promise<void>)
-  : Promise<void>
+with_xi (name: string, f: body): Promise<void>
 {
   const dir = join (base, `${name}-${String (process.pid)}`);
   const cdn = join (dir, "cdn");
@@ -170,8 +181,8 @@ with_xi (name: string,
 
   try
   {
-    const home = join (dir, "home");
-    const xi   = await electron.launch ({
+    const home   = join (dir, "home");
+    const launch = (): Promise<ElectronApplication> => electron.launch ({
       executablePath: executable,
       env:            {...process.env,
                        HOME:            home,
@@ -185,9 +196,27 @@ with_xi (name: string,
                                                          delay_ms: 200})},
     });
 
-    await f (xi, await xi.firstWindow ());
-    await xi.close ();
+    let xi = await launch ();
+
+    const again: restart = async (between) =>
+    {
+      await xi.close ();
+      await between (home);
+      xi = await launch ();
+      return xi.firstWindow ();
+    };
+
+    try
+    {
+      await f (xi, await xi.firstWindow (), again);
+    }
+    finally
+    {
+      stall_ms = 0;
+      await xi.close ();
+    }
   }
+
   finally
   {
     server.close ();
@@ -264,6 +293,26 @@ onboard (page: Page): Promise<void>
     return [s.transform, s.transitionProperty];
   })).toEqual (["matrix(1, 0, 0, 1, 20, 0)", "transform"]);
   await next.click ();
+}
+
+async function
+root_of (home: string): Promise<string>
+{
+  const config = join (home, ".config");
+  const files  = await readdir (config, {recursive: true});
+  const state  = files.find ((f) => f.endsWith ("state.json"));
+
+  if (state === undefined)
+    throw new Error ("no state.json");
+
+  const r: unknown = JSON.parse (await readFile (join (config, state), "utf8"));
+  const i: unknown = Reflect.get (Object (r), "installation");
+  const root: unknown = Reflect.get (Object (i), "root");
+
+  if (typeof root !== "string")
+    throw new Error ("no installation root");
+
+  return root;
 }
 
 function
@@ -425,5 +474,79 @@ test ("the Updates dialog fits the window", async () =>
     }
 
     expect (sizes.filter (([s, c]) => s > c)).toEqual ([]);
+  });
+});
+
+test ("a start puts deleted IW4x files back, through a pause", async () =>
+{
+  await with_xi ("repair", async (_xi, first, again) =>
+  {
+    await onboard (first);
+    await ready (first);
+
+    let root = "";
+
+    const page = await again (async (home) =>
+    {
+      root = await root_of (home);
+      await rm (join (root, "iw4x"), {recursive: true, force: true});
+      stall_ms = 2_000;
+    });
+
+    await expect (page.getByText ("Restoring missing files")).toBeVisible ({
+      timeout: 30_000});
+
+    await page.getByRole ("button", {name: "Pause"}).click ();
+    await expect (page.getByRole ("button", {name: "Resume"})).toBeVisible ({
+      timeout: 30_000});
+    await expect (page.getByText ("Paused")).toBeVisible ();
+
+    stall_ms = 0;
+
+    await page.getByRole ("button", {name: "Resume"}).click ();
+    await ready (page);
+
+    expect ((await readFile (join (root, "iw4x", "client.bin"))).length)
+      .toBe (64 * 1024);
+  });
+});
+
+test ("a start fetches deleted game files from Steam again", async () =>
+{
+  await with_xi ("steam-repair", async (_xi, first, again) =>
+  {
+    await onboard (first);
+    await ready (first);
+
+    let game = "";
+
+    const page = await again (async (home) =>
+    {
+      const root  = await root_of (home);
+      const files = await readdir (root, {recursive: true});
+      const f     = files.find ((x) => x.endsWith (join ("10183", "0.bin")));
+
+      if (f === undefined)
+        throw new Error ("no game file");
+
+      game = join (root, f);
+      await rm (game);
+    });
+
+    const account = page.getByLabel ("Account name");
+
+    await expect (account.or (page.getByText ("Downloading"))).toBeVisible ({
+      timeout: 30_000});
+
+    if (await account.isVisible ())
+    {
+      await account.fill ("test");
+      await page.getByLabel ("Password", {exact: true}).fill ("test");
+      await page.getByRole ("button", {name: "Next"}).click ();
+    }
+
+    await ready (page);
+
+    expect ((await readFile (game)).length).toBe (512 * 1024);
   });
 });

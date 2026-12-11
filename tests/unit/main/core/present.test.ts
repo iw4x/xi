@@ -111,6 +111,17 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
   verifying:          {kind:         "verifying",
                        op:           make_op_id<"mutating"> (2),
                        installation},
+  repairing:          {kind:         "repairing",
+                       op:           make_op_id<"mutating"> (2),
+                       installation,
+                       progress:     {phase: "iw4x", done: 1, total: 4}},
+  repair_pausing:     {kind:         "repair_pausing",
+                       op:           make_op_id<"mutating"> (2),
+                       installation,
+                       progress:     {phase: "update", done: 1, total: 4}},
+  repair_paused:      {kind:         "repair_paused",
+                       installation,
+                       progress:     {phase: "update", done: 1, total: 4}},
   install_xi:         {kind: "install_xi", destination: "/home/u/.local"},
   installing_xi:      {kind: "installing_xi", op: make_op_id<"mutating"> (2)},
   handing_over:       {kind: "handing_over", op: make_op_id<"mutating"> (2)},
@@ -253,6 +264,18 @@ test ("a download before its first report shows the planned depots", () =>
 {
   expect (present (make_state (phases.pausing))).toEqual (
     {kind: "pausing", phase: "depots", done: 0, total: 123});
+});
+
+test.each ([
+  {phase: "iw4x",   update: false},
+  {phase: "update", update: true},
+] as const) ("a repair of $phase is an update: $update", (c) =>
+{
+  expect (present (make_state ({...phases.repairing,
+                                progress: {phase: c.phase,
+                                           done:  1,
+                                           total: 4}}))).toEqual (
+    {kind: "repairing", done: 1, total: 4, update: c.update});
 });
 
 test ("the ready view shows the installation and its history", () =>
