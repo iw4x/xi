@@ -39,10 +39,10 @@ import {
 // to arrive at something similar from the mounted file systems.
 //
 // There is the question of where on each drive to install the game. On
-// Windows we use %LOCALAPPDATA%\IW4x for the system drive so that a normal
-// user can install the game without having to run Xi as administrator.
-// For the other drives we propose a directory immediately under the drive
-// root (D:\IW4x, for example).
+// Windows we use %USERPROFILE%\Games\IW4x for the system drive so that a
+// normal user can install the game without having to run Xi as
+// administrator. For the other drives we propose a Games directory
+// immediately under the drive root (D:\Games\IW4x, for example).
 //
 // On Linux we do something similar for the file system holding the user's
 // home directory, proposing ~/Games/IW4x. Lutris uses ~/Games, which is
@@ -109,7 +109,7 @@ list_drives (io: drives_io = node_drives_io): Promise<drive[]>
   const vs = io.platform === "win32"
     ? parse_logical_disks (await io.powershell (cim_query),
                            io.env["SystemDrive"] ?? "C:",
-                           io.env["LOCALAPPDATA"] ?? null)
+                           io.env["USERPROFILE"] ?? null)
     : await linux_volumes (io);
 
   const r: drive[] = [];
@@ -169,7 +169,7 @@ export const cim_query =
 export function
 parse_logical_disks (json: string,
                      system: string,
-                     local_app_data: string | null): volume[]
+                     profile: string | null): volume[]
 {
   // There is a peculiarity of ConvertTo-Json in that the representation
   // of the result depends on how many objects came down the pipeline.
@@ -240,29 +240,29 @@ parse_logical_disks (json: string,
     const label = typeof name === "string" && name !== "" ? name : id;
 
     // There is a good chance that a normal user can't create a directory
-    // in the root of the system drive. We should have a per-user location
-    // available in LOCALAPPDATA which avoids this problem and is where
-    // the user would expect a per-user application to reside.
+    // in the root of the system drive. We should have the user's profile
+    // directory available in USERPROFILE which avoids this problem, and
+    // a Games directory there is where Linux puts the game too (~/Games).
     //
-    // For other drives, proposing a directory directly under the drive
-    // root seems reasonable. There is little we can infer about how the
+    // For other drives, proposing a Games directory directly under the
+    // drive root seems reasonable. There is little we can infer about how the
     // user organizes their files on these drives.
     //
     // Note that we use win32.join() explicitly since this function can
     // be exercised by a test running on Linux.
     //
-    // @@ If LOCALAPPDATA has been relocated to another drive, the free
+    // @@ If USERPROFILE has been relocated to another drive, the free
     //    space we eventually report for the system drive won't
     //    necessarily be that of the proposed installation directory.
     //    We may need to account for this separately.
     //
-    // @@ We fall back to the drive root if LOCALAPPDATA is unavailable.
+    // @@ We fall back to the drive root if USERPROFILE is unavailable.
     //    It is questionable how useful this is in a normal per-user
     //    installation.
     //
-    const root = sys && local_app_data !== null
-      ? win32.join (local_app_data, "IW4x")
-      : win32.join (mount, "IW4x");
+    const root = sys && profile !== null
+      ? win32.join (profile, "Games", "IW4x")
+      : win32.join (mount, "Games", "IW4x");
 
     const e: volume = {label, mount, root};
 

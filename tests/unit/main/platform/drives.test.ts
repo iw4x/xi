@@ -27,13 +27,11 @@ describe ("Windows", () =>
 
   test ("local and removable disks, the system drive first", () =>
   {
-    expect (parse_logical_disks (disks, "c:", "C:\\Users\\u\\AppData\\Local"))
-      .toEqual ([
-        {label: "C:",    mount: "C:\\",
-         root:  "C:\\Users\\u\\AppData\\Local\\IW4x"},
-        {label: "Games", mount: "D:\\", root: "D:\\IW4x"},
-        {label: "USB",   mount: "E:\\", root: "E:\\IW4x"},
-      ]);
+    expect (parse_logical_disks (disks, "c:", "C:\\Users\\u")).toEqual ([
+      {label: "C:",    mount: "C:\\", root: "C:\\Users\\u\\Games\\IW4x"},
+      {label: "Games", mount: "D:\\", root: "D:\\Games\\IW4x"},
+      {label: "USB",   mount: "E:\\", root: "E:\\Games\\IW4x"},
+    ]);
   });
 
   test ("the system drive comes first wherever it is listed", () =>
@@ -57,7 +55,7 @@ describe ("Windows", () =>
     const io: drives_io = {
       platform:   "win32",
       home:       "C:\\Users\\u",
-      env:        {SystemDrive: "C:", LOCALAPPDATA: "C:\\L"},
+      env:        {SystemDrive: "C:", USERPROFILE: "C:\\Users\\u"},
       powershell: (c) => c === cim_query
         ? Promise.resolve (disks)
         : Promise.reject (new Error ("unexpected")),
@@ -69,8 +67,9 @@ describe ("Windows", () =>
       writable:   () => Promise.resolve (true),
     };
 
-    expect ((await list_drives (io)).map ((d) => [d.mount, d.free_size]))
-      .toEqual ([["C:\\", 100], ["D:\\", 100]]);
+    expect ((await list_drives (io)).map ((d) => [d.root, d.free_size]))
+      .toEqual ([["C:\\Users\\u\\Games\\IW4x", 100],
+                 ["D:\\Games\\IW4x", 100]]);
   });
 });
 
