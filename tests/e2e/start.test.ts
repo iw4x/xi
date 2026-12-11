@@ -139,6 +139,54 @@ test ("the welcome's buttons answer hover", async () =>
   }
 });
 
+test ("a waiting page's spinner keeps its distance from the text", async () =>
+{
+  const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));
+
+  try
+  {
+    const xi = await electron.launch ({
+      executablePath: executable,
+      env:            {...process.env,
+                       HOME:            home,
+                       XDG_CONFIG_HOME: join (home, ".config"),
+                       XDG_DATA_HOME:   join (home, ".local", "share")},
+    });
+
+    const page = await xi.firstWindow ();
+
+    await expect (page.getByRole ("button", {name: "Continue"}))
+      .toBeVisible ();
+
+    const gaps = await page.evaluate (() =>
+      ["Signing in to Steam.", ""].map ((lead) =>
+      {
+        const box = document.createElement ("div");
+
+        box.innerHTML =
+          `<h1>Title</h1><p class="lead busy">${lead}</p>` +
+          "<svg class=\"spinner normal\"></svg>";
+        document.body.append (box);
+
+        const s = box.querySelector ("svg")?.getBoundingClientRect ();
+        const t = (lead === ""
+          ? box.querySelector ("h1")
+          : box.querySelector ("p"))?.getBoundingClientRect ();
+
+        box.remove ();
+        return Math.round ((s?.top ?? 0) - (t?.bottom ?? 0));
+      }));
+
+    expect (gaps).toEqual ([40, 40]);
+
+    await xi.close ();
+  }
+  finally
+  {
+    await rm (home, {recursive: true, force: true});
+  }
+});
+
 test ("a damaged record starts over", async () =>
 {
   const home = await mkdtemp (join (tmpdir (), "xi-e2e-"));

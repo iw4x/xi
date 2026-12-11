@@ -330,7 +330,7 @@ h1
 
 .lead.busy
 {
-  margin-bottom: 24px;
+  margin-bottom: 32px;
 }
 
 .lead:empty
@@ -1074,7 +1074,15 @@ input.invalid
 }
 
 .spinner.small  { width: 22px; height: 22px; }
-.spinner.normal { width: 28px; height: 28px; }
+.spinner.normal { width: 28px; height: 28px; margin-top: 8px; }
+
+/* Keep the spinner as far below the title as it is below the explanation
+   when there is none yet: the title's 12 pixels and 28 more. */
+
+.lead.busy:empty + .spinner
+{
+  margin-top: 28px;
+}
 
 .spinner .spin-track
 {
