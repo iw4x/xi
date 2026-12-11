@@ -201,7 +201,8 @@ onboard (page: Page): Promise<void>
   const next = page.getByRole ("button", {name: "Next"});
 
   await page.getByRole ("button", {name: "Continue"}).click ();
-  await page.getByLabel ("Account name").fill ("test");
+  await expect (page.getByLabel ("Account name")).toBeFocused ();
+  await page.keyboard.type ("test");
   await page.getByLabel ("Password", {exact: true}).fill ("test");
   await next.click ();
 

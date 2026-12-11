@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -152,6 +153,24 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
   const [password, set_password] = useState ("");
   const [shown, set_shown]       = useState (false);
 
+  // Put the focus in the account name field when we present the page so
+  // that the user can start typing without having to select the field
+  // first.
+  //
+  // Note that we can't achieve this with autoFocus. React would attempt
+  // to focus the field as part of mounting it, at which point the page
+  // is still inert (see stage.tsx). The attempt to focus the field would
+  // have no effect and React wouldn't try again once the page is no
+  // longer inert.
+  //
+  // So arrange to focus the field in an effect. By the time this effect
+  // runs, the stage's layout effect will have made the page interactive
+  // and the field can receive the focus.
+  //
+  const name = useRef<HTMLInputElement> (null);
+
+  useEffect (() => {name.current?.focus ();}, []);
+
   // All we can reasonably check here is that the user has entered
   // something in both fields. Steam will tell us if the credentials are
   // acceptable.
@@ -213,6 +232,7 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
         <label className="field">
           Account name
           <input type="text"
+            ref={name}
             autoComplete="username"
             value={account}
             onChange={(e) => {set_account (e.target.value);}} />

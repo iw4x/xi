@@ -345,6 +345,13 @@ describe ("signing in", () =>
       .toBe ("alert");
   });
 
+  test ("puts the user in the account name", () =>
+  {
+    const r = render (samples.sign_in);
+
+    expect (document.activeElement).toBe (r.find ("input[type=text]"));
+  });
+
   test ("goes back", () =>
   {
     const r = render (samples.sign_in);
