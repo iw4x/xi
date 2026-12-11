@@ -30,6 +30,11 @@ import MiniCssExtractPlugin from "mini-css-extract-plugin";
 
 import webpack from "webpack";
 
+import {
+  record_target,
+  velopack_module,
+} from "./tools/velopack.mts";
+
 import type {
   ForgeConfig,
 } from "@electron-forge/shared-types";
@@ -121,44 +126,24 @@ class steam_key_plugin implements WebpackPluginInstance
   }
 }
 
-// Velopack comes with a native module for each of the platforms it supports
-// (see lib/native/ in the installed package). Which of these modules gets
-// loaded is decided at runtime by lib/load.js.
+// Velopack ships its native modules under lib/native/ with lib/load.js
+// deciding which of them to load based on the platform it is running on.
 //
-// This presents a bit of a problem for us since webpack cannot incorporate
-// the native module into the bundle the way it does with JavaScript modules.
-// What we are going to do is arrange for the native module to be placed next
-// to the resulting bundle and have the corresponding require() in load.js
-// resolve to this location at runtime (see externalize_velopack() below).
+// Since the native module has to be loaded from a file by the operating
+// system, we need to arrange for it to be available outside the webpack
+// bundle. And seeing that we know at packaging time which of these
+// modules we are going to need, there is little point in shipping all
+// of them with Xi.
 //
-// Note that we only need to consider the platform on which we are running
-// webpack since we currently build the application on the platform on which
-// it is going to run.
+// So we copy the one we need next to the resulting bundle and arrange
+// for the corresponding require() in load.js to resolve to this copy
+// at runtime (see externalize_velopack() below).
 //
-// @@ If we ever start cross-packaging, we will need to get the platform and
-//    architecture from the packaging configuration.
+// Note that we have to select the module based on the target of the
+// package being built. We could, for example, be running webpack on
+// Linux as part of packaging Xi for Windows (see tools/velopack.mts
+// for how we obtain the target from Forge).
 //
-const velopack_modules: Readonly<Record<string, string>> = {
-  "linux-x64": "velopack_nodeffi_linux_x64_gnu.node",
-  "win32-x64": "velopack_nodeffi_win_x64_msvc.node",
-};
-
-function
-velopack_module (): string
-{
-  const n = velopack_modules[`${process.platform}-${process.arch}`];
-
-  // If we get here on a platform for which we don't know the name of the
-  // native module, then there is little point in proceeding with the build.
-  // We would end up with an application which cannot load Velopack.
-  //
-  if (n === undefined)
-    throw new Error (`no velopack module for ${process.platform}-` +
-                     process.arch);
-
-  return n;
-}
-
 class velopack_plugin implements WebpackPluginInstance
 {
   apply (c: Compiler): void
@@ -349,6 +334,7 @@ const csp = [
   "form-action 'none'",
 ].join ("; ");
 const config: ForgeConfig = {
+  hooks: {prePackage: record_target},
   packagerConfig: {
     // The fact that we package the application as an ASAR archive is part
     // of the arrangement with the Electron executable (see the fuses we
