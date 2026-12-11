@@ -137,7 +137,7 @@ export function
 Wordmark ({size}: {readonly size?: "small"}): ReactNode
 {
   // Spell out the wordmark here and leave its appearance to the stylesheet
-  // (the span allows us to colour the 4 independently of the rest of the
+  // (the span allows us to colour the x independently of the rest of the
   // text). This way we can use the same wordmark at the head of a page and
   // in places where there is considerably less space for it.
   //
@@ -148,7 +148,7 @@ Wordmark ({size}: {readonly size?: "small"}): ReactNode
   return (
     <div className={size === "small" ? "wordmark small" : "wordmark"}
       aria-hidden="true">
-      IW<span>4</span>x
+      IW4<span>x</span>
     </div>
   );
 }

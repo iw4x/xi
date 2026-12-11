@@ -295,6 +295,14 @@ test ("the welcome begins", () =>
   expect (r.sent).toEqual ([{kind: "begin"}]);
 });
 
+test ("the wordmark colours its x", () =>
+{
+  const r = render (samples.welcome);
+
+  expect (r.find (".wordmark").textContent).toBe ("IW4x");
+  expect (r.find (".wordmark span").textContent).toBe ("x");
+});
+
 describe ("signing in", () =>
 {
   test ("needs both fields, then sends them", () =>
