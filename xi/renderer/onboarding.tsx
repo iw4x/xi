@@ -1,12 +1,18 @@
+import gsap from "gsap";
+
 import {
   createContext,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import {
+  CheckIcon,
+  ChevronDownIcon,
   ChoiceIcon,
   SmallIcon,
 } from "./icons";
@@ -19,8 +25,14 @@ import {
   menu_name,
 } from "./parts";
 
+import {
+  motion_of_system,
+  reduced_motion,
+} from "./stage";
+
 import type {
   ClipboardEvent,
+  FocusEvent,
   KeyboardEvent,
   ReactNode,
 } from "react";
@@ -39,6 +51,7 @@ import type {
 } from "../shared/intent";
 
 import type {
+  drive,
   shortcut_choice,
   sign_in_failure,
   view,
@@ -845,62 +858,367 @@ Channel ({v, send}: props<"channel">): ReactNode
 export function
 Location ({v, send}: props<"location">): ReactNode
 {
-  // Keep the identity of the drive the user has selected. The drive
-  // information itself comes from the main process and we can always
-  // obtain the corresponding entry from the view.
+  // If we got here by going back from one of the subsequent pages, then
+  // presumably the user is still interested in the drive they picked the
+  // first time around. Otherwise, start with the drive recommended by the
+  // main process so that in the common case the user can simply click Next.
   //
-  // Note that there need not be a selection when we first get here.
-  // We may, for example, have several drives with sufficient space
-  // and be waiting for the user to decide which one to use.
+  // Note that what we keep here is the identity of the drive. We will look
+  // up the corresponding drive in the current presentation below since what
+  // we know about a drive can change during the lifetime of this page.
   //
-  const [selected, set_selected] = useState<drive_id | null> (v.selected);
+  const [chosen, set_chosen] = useState<drive_id | null> (v.selected ??
+                                                         v.recommended);
 
-  // Resolve the selection against the current set of drives. There
-  // are two conditions for proceeding: we must still have an entry
-  // for the selected drive and that entry must say we have enough
-  // space to perform the installation.
+  // There are two somewhat different points at which we could consider the
+  // list closed. From the user's point of view it is closed as soon as we
+  // start closing it (and any further interaction should be with the field).
+  // From the rendering point of view we still need the list for the duration
+  // of the closing animation.
   //
-  // Keeping this check separate from the selection is useful in case
-  // we get updated drive information with the same presentation
-  // generation. A previously usable drive may cease to be so without
-  // the user having changed their selection.
+  // So keep it in the DOM for as long as listed is true and use open to
+  // decide whether the user can interact with it. The animation's completion
+  // handler will take care of setting listed to false.
   //
-  // The free space information is a snapshot from the main process.
-  // The actual installation procedure will still have to contend
-  // with the possibility of the available space changing.
-  //
-  const chosen = v.drives.find ((d) => d.id === selected);
-  const ok     = chosen?.enough === true;
+  const [open, set_open]     = useState (false);
+  const [listed, set_listed] = useState (false);
 
-  // Adapt the drive information to the common card representation.
+  // The active drive is the one the user is currently looking at in the
+  // open list. Think of opening the list and moving down a couple of entries
+  // with the arrow keys before deciding to go back to the original choice
+  // by pressing Escape. During all this chosen should remain unchanged.
   //
-  // A drive may have no human-readable label, in which case the mount
-  // location is the name by which we can identify it to the user.
-  // Internally we continue to use the drive id throughout.
+  const [active, set_active] = useState (0);
+
+  const list_id = useId ();
+  const field   = useRef<HTMLButtonElement> (null);
+  const list    = useRef<HTMLUListElement> (null);
+
+  // Resolve the selected drive against the current presentation. It is
+  // conceivable that a drive we were able to install on the first time
+  // around no longer has enough space by the time we get back here.
+  // In this case we would like to show the user what they picked and let
+  // them see why they can no longer proceed with it.
   //
-  // Leave drives with insufficient space in the list. If the user
-  // came here expecting to install on a particular drive, they should
-  // be able to see the drive and the reason they cannot select it.
+  // Note that the main process has already established whether there is
+  // enough space on each drive. We should use its answer here since any
+  // change to what constitutes enough space would otherwise have to be
+  // reflected in the renderer as well.
   //
-  // The main process has already decided whether there is sufficient
-  // space. There is no need for us to reproduce the calculation using
-  // the sizes supplied for display.
+  const current = v.drives.find ((d) => d.id === chosen) ?? null;
+  const ok      = current !== null && current.enough;
+
+  // Once the list is in the DOM, move the focus from the field to the list.
+  // The list itself remains focused for the duration of the interaction,
+  // with the active entry communicated via aria-activedescendant (see below).
+  // This way we can handle all the keyboard interaction in one place.
   //
-  const cards: card[] = v.drives.map ((d) => ({
-    id:       d.id,
-    icon:     "drive",
-    name:     d.label === "" ? d.mount : d.label,
-    sub:      d.enough
-      ? `${format_size (d.free_size)} free`
-      : `${format_size (d.free_size)} free · Not enough space`,
-    badge:    null,
-    disabled: !d.enough,
-  }));
+  useEffect (() =>
+  {
+    if (open)
+      list.current?.focus ();
+  }, [open]);
+
+  // Normally there will be sufficiently few drives that the entire list
+  // fits in the available space. If it doesn't, we need to make sure the
+  // entry the user has moved to with the keyboard is actually visible.
+  //
+  // We need to do this on opening the list as well since the entry we
+  // start on may be somewhere near the end of the list.
+  //
+  useEffect (() =>
+  {
+    if (open)
+      list.current?.children[active]?.scrollIntoView ({block: "nearest"});
+  }, [open, active]);
+
+  // Set up the animation in a layout effect so that we have a chance to
+  // establish the initial appearance of the list before the browser
+  // paints it. Otherwise we could briefly see the list in its fully open
+  // state before the opening animation starts.
+  //
+  useLayoutEffect (() =>
+  {
+    const l = list.current;
+
+    if (l === null)
+      return;
+
+    // If the user has asked the system for reduced motion, then keep the
+    // list in its final position throughout the animation. We can still
+    // give some indication of it appearing/disappearing by changing its
+    // opacity.
+    //
+    const still = motion_of_system () === reduced_motion;
+
+    if (!open)
+    {
+      // At this point the list is already considered closed as far as
+      // interaction with it is concerned (see inert below). All that is
+      // left to do here is get it off the screen and then arrange for
+      // React to remove it from the DOM.
+      //
+      // Note that closing the list is often followed immediately by
+      // another action (for example, clicking Next after picking a
+      // drive), so make this animation somewhat shorter than the opening
+      // one.
+      //
+      gsap.to (l, {
+        opacity:         0,
+        y:               still ? 0 : -8,
+        scaleY:          still ? 1 : 0.96,
+        transformOrigin: "top center",
+        duration:        0.12,
+        ease:            "power1.in",
+        overwrite:       true,
+        onComplete:      () => {set_listed (false);},
+      });
+    }
+    else
+    {
+      // Have the list appear from just above its final position with
+      // its upper edge serving as the origin of the transformation.
+      // The idea here is to make it appear as if the list extends out
+      // of the field that opened it.
+      //
+      // Once we are done, give the stylesheet control over the
+      // properties we have been animating. GSAP would otherwise leave
+      // them specified inline on the element for the rest of its
+      // lifetime.
+      //
+      // @@ If the user opens the list again before it has finished
+      //    closing, we start over from the initial appearance specified
+      //    here. Would probably look better if we continued from where
+      //    the closing animation got to.
+      //
+      gsap.fromTo (l,
+                   {opacity: 0, y: still ? 0 : -8, scaleY: still ? 1 : 0.96},
+                   {opacity:         1,
+                    y:               0,
+                    scaleY:          1,
+                    transformOrigin: "top center",
+                    duration:        0.2,
+                    ease:            "power2.out",
+                    overwrite:       true,
+                    clearProps:      "opacity,transform"});
+
+      // Start bringing in the entries a little after we have started
+      // opening the list itself. With the entries appearing in quick
+      // succession there should already be some indication of what is
+      // in the list by the time the list has reached its final size.
+      //
+      // @@ Should we get rid of the delay between the entries in the
+      //    reduced motion case as well? For now they still appear one
+      //    after the other, albeit without changing position.
+      //
+      gsap.fromTo (l.children,
+                   {opacity: 0, y: still ? 0 : -4},
+                   {opacity:    1,
+                    y:          0,
+                    duration:   0.2,
+                    delay:      0.04,
+                    stagger:    0.03,
+                    ease:       "power2.out",
+                    clearProps: "opacity,transform"});
+    }
+
+    // We may get here with the previous animation still in progress.
+    // Consider the user closing the list and then opening it again
+    // before the closing animation has completed. We certainly don't
+    // want the completion handler of that animation to remove the list
+    // just as we are opening it.
+    //
+    // So stop everything we started here before setting up another
+    // animation. This will take care of the page going away altogether
+    // as well.
+    //
+    return (): void =>
+    {
+      gsap.killTweensOf ([l, ...l.children]);
+    };
+  }, [open, listed]);
+
+  const show = (): void =>
+  {
+    // Each time we open the list, start on the drive currently shown in
+    // the field. The active entry from the previous time the list was
+    // open is of no particular interest here (the user may have closed
+    // the list without picking it).
+    //
+    const i = v.drives.findIndex ((d) => d.id === chosen);
+
+    set_active (i === -1 ? 0 : i);
+    set_open (true);
+    set_listed (true);
+  };
+
+  const hide = (): void =>
+  {
+    set_open (false);
+
+    // The focus is presumably still on the list at this point. Since
+    // the list is about to become inert and eventually disappear, we
+    // need to put the focus somewhere sensible. In particular, after
+    // picking a drive with Enter, the user should be able to continue
+    // from the field using the keyboard.
+    //
+    field.current?.focus ();
+  };
+
+  const pick = (i: number): void =>
+  {
+    const d = v.drives[i];
+
+    // We allow the user to move over drives that don't have enough
+    // space so that they can see how much space is available on them.
+    // Such a drive can therefore quite legitimately be the active
+    // entry when we get here.
+    //
+    // Since both clicking on an entry and pressing Enter end up here,
+    // this seems like a good place to enforce that only a suitable
+    // drive can become the selected one.
+    //
+    if (d === undefined || !d.enough)
+      return;
+
+    set_chosen (d.id);
+    hide ();
+  };
+
+  // Handle the keyboard interaction with the open list. Moving around
+  // the list only changes the active entry. We commit to a drive when
+  // the user presses Enter or Space, which is equivalent to clicking
+  // on the corresponding entry.
+  //
+  // For now we don't support looking up an entry by typing the first
+  // few characters of its name. With the number of drives we expect
+  // to be dealing with here this is probably of little use.
+  //
+  const list_key = (e: KeyboardEvent<HTMLUListElement>): void =>
+  {
+    const last = v.drives.length - 1;
+
+    // Note that we stop at either end of the list. In particular, the
+    // user can keep pressing Down without accidentally ending up back
+    // at the first drive.
+    //
+    // @@ Handling Tab here amounts to dismissing the list and putting
+    //    the focus back on the field. Would it make more sense to let
+    //    Tab (and Shift-Tab) continue through the page as they normally
+    //    would after dismissing the list?
+    //
+    switch (e.key)
+    {
+      case "ArrowDown": set_active (Math.min (active + 1, last)); break;
+      case "ArrowUp":   set_active (Math.max (active - 1, 0)); break;
+      case "Home":      set_active (0); break;
+      case "End":       set_active (last); break;
+      case "Enter":
+      case " ":         pick (active); break;
+      case "Escape":
+      case "Tab":       hide (); break;
+      default:          return;
+    }
+
+    // We have already acted on the key, so suppress whatever the
+    // browser would normally do with it (for example, scrolling the
+    // page on Space).
+    //
+    e.preventDefault ();
+  };
+
+  const field_key = (e: KeyboardEvent<HTMLButtonElement>): void =>
+  {
+    // The field is a button so opening the list with Enter or Space
+    // is already taken care of by its click handler. Here we just
+    // provide the additional means of opening it that one would
+    // expect from a field of this kind.
+    //
+    if (e.key === "ArrowDown" || e.key === "ArrowUp")
+    {
+      e.preventDefault ();
+      show ();
+    }
+  };
+
+  const list_blur = (e: FocusEvent<HTMLUListElement>): void =>
+  {
+    const to = e.relatedTarget;
+
+    // A click elsewhere on the page should dismiss the list without
+    // interfering with whatever the user clicked on. This is why we
+    // don't go through hide() here, which would move the focus back
+    // to the field.
+    //
+    // The somewhat tricky case is clicking on the field itself while
+    // the list is open. We can receive the blur before the field's
+    // click handler runs. If we closed the list here, then by the time
+    // we handled the click we could conclude that the list was closed
+    // and proceed to open it again.
+    //
+    // So leave this particular case to the field's click handler.
+    //
+    if (to !== field.current && !e.currentTarget.contains (to))
+      set_open (false);
+  };
+
+  // We need an id for each entry so that the list can refer to the
+  // active one via aria-activedescendant. Since these references are
+  // confined to this list, its id together with the entry's position
+  // should suffice.
+  //
+  const option_id = (i: number): string => `${list_id}-${String (i)}`;
+
+  // If the main process couldn't recommend a drive and there is no
+  // previously selected drive, then presumably there is nowhere we
+  // can install the game. There doesn't seem to be much point in
+  // presenting an empty field in this case. Instead, use the space
+  // occupied by the field to explain why the user can't proceed.
+  //
+  // @@ What if we got here with a previously selected drive that has
+  //    since disappeared (for example, a removable drive)? There may
+  //    still be other suitable drives, including the recommended one,
+  //    in which case the message below would be misleading. Perhaps
+  //    we should fall back to the recommendation in this case.
+  //
+  const picker = current === null
+    ? (
+      <p className="problem" role="alert">
+        None of your drives has enough free space. Please free up some
+        space and open Xi again.
+      </p>
+    )
+    : (
+      <button type="button"
+        ref={field}
+        className="picker-field"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={list_id}
+        aria-label={`Drive: ${drive_name (current)}, ${free_text (current)}`}
+        onClick={() =>
+        {
+          if (open)
+            hide ();
+          else
+            show ();
+        }}
+        onKeyDown={field_key}>
+        <ChoiceIcon icon="drive" />
+        <span className="drive-text">
+          <span className="drive-name">{drive_name (current)}</span>
+          <span className="drive-free">{free_text (current)}</span>
+        </span>
+        {current.id === v.recommended &&
+          <span className="badge">Recommended</span>}
+        <ChevronDownIcon />
+      </button>
+    );
 
   return (
     <Page send={send}
       layout="form"
-      width={440}
+      width={400}
       back
       next={{form: "location", disabled: !ok}}>
       <Head icon="drive"
@@ -909,38 +1227,92 @@ Location ({v, send}: props<"location">): ReactNode
               "space."} />
 
       <form id="location"
+        className="picker"
         onSubmit={(e) =>
         {
           e.preventDefault ();
 
-          // Use the resolved drive entry here so that the id we send
-          // belongs to a drive in the current view.
+          // Check the choice here as well since the disabled state of
+          // Next is a property of that particular means of submitting
+          // the form.
           //
-          // Note that ok already implies that chosen is defined. We
-          // check chosen explicitly to make this fact apparent to the
-          // TypeScript type checker as well.
+          // Up to this point we have been keeping the choice local to
+          // the page. It is only once the user submits the form that
+          // we tell the main process where they would like to install
+          // the game.
           //
-          if (chosen !== undefined && ok)
-            send ({kind: "choose_location", drive: chosen.id});
+          if (current !== null && ok)
+            send ({kind: "choose_location", drive: current.id});
         }}>
+        {picker}
 
-        <Cards label="Drive"
-          cards={cards}
-          selected={selected}
-          on_pick={(id) =>
-          {
-            // Cards gives us an ordinary string. Recover the drive id
-            // from the entry that gave rise to this card.
-            //
-            // If for some reason there is no such entry, leave the
-            // form without a selection, which prevents us from
-            // proceeding until the user picks an available drive.
-            //
-            set_selected (v.drives.find ((d) => d.id === id)?.id ?? null);
-          }} />
+        {listed &&
+          <ul ref={list}
+            inert={!open}
+            id={list_id}
+            className="drives"
+            role="listbox"
+            aria-label="Drives"
+            aria-activedescendant={option_id (active)}
+            tabIndex={-1}
+            onKeyDown={list_key}
+            onBlur={list_blur}>
+            {v.drives.map ((d, i) => (
+              <li key={d.id}
+                id={option_id (i)}
+                className={i === active ? "drive active" : "drive"}
+                role="option"
+                aria-selected={d.id === chosen}
+                aria-disabled={!d.enough}
+                onMouseEnter={() => {set_active (i);}}
+                onClick={() => {pick (i);}}>
+                <span className="drive-text">
+                  <span className="drive-name">{drive_name (d)}</span>
+                  <span className="drive-free">{free_text (d)}</span>
+                </span>
+                {d.id === v.recommended &&
+                  <span className="badge">Recommended</span>}
+                <span className="drive-check" aria-hidden="true">
+                  {d.id === chosen && <CheckIcon />}
+                </span>
+              </li>
+            ))}
+          </ul>}
       </form>
     </Page>
   );
+}
+
+// Return the name by which we refer to the drive in the UI.
+//
+function
+drive_name (d: drive): string
+{
+  // A drive need not have a volume label. We still need some means by
+  // which the user can identify it, so in this case use the mount point
+  // (which on Windows will normally be the drive letter).
+  //
+  // @@ It is quite possible to have several drives with the same label.
+  //    Perhaps we should show the mount point along with the label?
+  //
+  return d.label === "" ? d.mount : d.label;
+}
+
+// Return the text that accompanies the drive's name in the picker.
+//
+function
+free_text (d: drive): string
+{
+  const f = `${format_size (d.free_size)} free`;
+
+  // We show the free space even for a drive we can't install on. The
+  // user may be interested in installing the game on that particular
+  // drive and would presumably like to know how much more space they
+  // need to free up (see the required size at the top of the page).
+  //
+  // In this case make it explicit why the drive cannot be picked.
+  //
+  return d.enough ? f : `${f} · Not enough space`;
 }
 
 // The places where we can add a shortcut, in the order in which we

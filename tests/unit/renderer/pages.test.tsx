@@ -40,6 +40,7 @@ import type {
 } from "../../../xi/renderer/onboarding";
 
 import type {
+  drive_id,
   intent,
 } from "../../../xi/shared/intent";
 
@@ -479,29 +480,118 @@ test ("a channel is chosen, Stable recommended", () =>
   expect (r.sent).toEqual ([{kind: "choose_channel", channel: "nightly"}]);
 });
 
-test ("only a drive with enough space can be chosen", () =>
+describe ("the location", () =>
 {
-  const small = make_drive_id (1);
-  const big   = make_drive_id (2);
-  const r     = render ({
-    kind:          "location",
-    required_size: 20 * gb,
-    selected:      small,
-    recommended:   big,
-    drives:        [{id: small, label: "", mount: "/mnt/small",
-                     free_size: 5 * gb, enough: false},
-                    {id: big, label: "Games", mount: "/mnt/games",
-                     free_size: 500 * gb, enough: true}],
+  const home  = make_drive_id (1);
+  const small = make_drive_id (2);
+  const big   = make_drive_id (3);
+
+  function
+  location (selected: drive_id | null,
+            recommended: drive_id | null = home): view
+  {
+    return {
+      kind:          "location",
+      required_size: 20 * gb,
+      selected,
+      recommended,
+      drives:        [{id: home, label: "Home", mount: "/home",
+                       free_size: 100 * gb, enough: true},
+                      {id: small, label: "", mount: "/mnt/small",
+                       free_size: 5 * gb, enough: false},
+                      {id: big, label: "Games", mount: "/mnt/games",
+                       free_size: 500 * gb, enough: true}],
+    };
+  }
+
+  test ("starts on the recommended drive", () =>
+  {
+    const r = render (location (null));
+
+    expect (r.find (".picker-field").textContent).toBe (
+      "Home100 GB freeRecommended");
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("false");
+
+    r.click (r.button ("Next"));
+    expect (r.sent).toEqual ([{kind: "choose_location", drive: home}]);
   });
 
-  expect (r.text ()).toContain ("/mnt/small");
-  expect (r.text ()).toContain ("Not enough space");
-  expect (r.button ("Next").disabled).toBe (true);
+  test ("starts on the drive chosen before", () =>
+  {
+    const r = render (location (big));
 
-  r.click (r.nth ("input[type=radio]", 1));
-  r.click (r.button ("Next"));
+    expect (r.find (".picker-field .drive-name").textContent).toBe ("Games");
 
-  expect (r.sent).toEqual ([{kind: "choose_location", drive: big}]);
+    r.click (r.button ("Next"));
+    expect (r.sent).toEqual ([{kind: "choose_location", drive: big}]);
+  });
+
+  test ("lists every drive, and picks only one with enough space", () =>
+  {
+    const r = render (location (null));
+
+    r.click (r.find (".picker-field"));
+
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("true");
+    expect ([...document.querySelectorAll ("[role=option]")].map ((o) =>
+      [o.textContent, o.getAttribute ("aria-disabled")]))
+      .toEqual ([["Home100 GB freeRecommended", "false"],
+                 ["/mnt/small5.0 GB free · Not enough space", "true"],
+                 ["Games500 GB free", "false"]]);
+
+    r.click (r.nth ("[role=option]", 1));
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("true");
+
+    r.click (r.nth ("[role=option]", 2));
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("false");
+
+    r.click (r.button ("Next"));
+    expect (r.sent).toEqual ([{kind: "choose_location", drive: big}]);
+  });
+
+  test ("answers the keys of a select", () =>
+  {
+    const r = render (location (null));
+
+    r.key (r.find (".picker-field"), "ArrowDown");
+    expect (r.find ("[role=listbox]").getAttribute ("aria-activedescendant"))
+      .toBe (r.nth ("[role=option]", 0).id);
+
+    r.key (r.find ("[role=listbox]"), "End");
+    r.key (r.find ("[role=listbox]"), "Enter");
+
+    expect (r.find (".picker-field .drive-name").textContent).toBe ("Games");
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("false");
+
+    r.key (r.find (".picker-field"), "ArrowUp");
+    r.key (r.find ("[role=listbox]"), "Escape");
+
+    expect (r.find (".picker-field").getAttribute ("aria-expanded"))
+      .toBe ("false");
+  });
+
+  test ("a chosen drive that has run out of space can't go on", () =>
+  {
+    const r = render (location (small));
+
+    expect (r.find (".picker-field").textContent).toContain (
+      "Not enough space");
+    expect (r.button ("Next").disabled).toBe (true);
+  });
+
+  test ("says so when no drive has enough space", () =>
+  {
+    const r = render (samples.location);
+
+    expect (r.find (".problem").textContent).toContain (
+      "None of your drives has enough free space.");
+    expect (r.button ("Next").disabled).toBe (true);
+  });
 });
 
 test ("the Steam library can't be chosen without Steam", () =>

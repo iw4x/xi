@@ -233,8 +233,25 @@ onboard (page: Page): Promise<void>
 
   await expect (page.getByText ("Choose where to install")).toBeVisible ();
 
-  if (await next.isDisabled ())
-    await page.getByRole ("radio").first ().click ();
+  const field = page.locator (".picker-field");
+
+  await expect (next).toBeEnabled ();
+  await expect (field).toContainText ("Recommended");
+  expect (await field.evaluate ((e) =>
+    Math.round (e.getBoundingClientRect ().width))).toBe (400);
+
+  await field.click ();
+  await expect (page.getByRole ("listbox")).toBeVisible ();
+  expect (await page.locator (".drive-check").first ().evaluate ((e) =>
+    getComputedStyle (e).borderTopWidth)).toBe ("0px");
+  await page.keyboard.press ("Escape");
+  await expect (field).toHaveAttribute ("aria-expanded", "false");
+
+  await field.click ();
+  expect (await page.getByRole ("option").first ().evaluate ((e) =>
+    getComputedStyle (e).getPropertyValue ("app-region"))).toBe ("no-drag");
+  await page.getByRole ("option").first ().click ();
+  await expect (field).toHaveAttribute ("aria-expanded", "false");
 
   await next.click ();
 

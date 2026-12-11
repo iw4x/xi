@@ -508,3 +508,57 @@ Spinner ({size}: {readonly size: "small" | "normal"}): ReactNode
     </svg>
   );
 }
+
+// The chevron at the end of a field that opens a list.
+//
+export function
+ChevronDownIcon (): ReactNode
+{
+  // Draw the chevron pointing down, which is how we want it to appear
+  // when the list is closed. The stylesheet turns it over when the
+  // field is expanded (see the chevron class). This way the same SVG
+  // stays in place for the duration of the transition.
+  //
+  // Note that we use currentColor for the stroke so that the chevron
+  // follows the colour of the field it belongs to.
+  //
+  return (
+    <svg className="chevron"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      aria-hidden="true">
+      <path d="M4 6l4 4 4-4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none" />
+    </svg>
+  );
+}
+
+// The check mark shown next to the currently selected option in a list.
+//
+export function
+CheckIcon (): ReactNode
+{
+  // Use the same dimensions as for the chevron above. Here we make
+  // the stroke a little thicker since the mark needs to be readily
+  // discernible next to the text of the option.
+  //
+  // The mark is purely visual as far as the option's selected state
+  // is concerned. It is up to the code presenting the option to
+  // convey that state to assistive technology.
+  //
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 8.5l3.2 3L13 4.5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none" />
+    </svg>
+  );
+}
