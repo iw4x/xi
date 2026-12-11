@@ -29,7 +29,7 @@
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.shared.json && tsc -p tsconfig.tools.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
     "test": "vitest run",
-    "e2e": "XI_BUILD=test electron-forge package && xvfb-run -a playwright test",
+    "e2e": "node tools/e2e.mts",
     "check": "npm run typecheck && npm run lint && npm run test",
     "check:release": "npm run check && npm run package && npm run e2e",
     "release": "npm run package && node tools/release.mts"

@@ -29,7 +29,10 @@ import {
   type Page,
 } from "@playwright/test";
 
-const executable = join ("out", "Xi-linux-x64", "xi");
+import {
+  environment,
+  executable,
+} from "./home";
 
 const components = ["client",
                     "rawfiles",
@@ -184,10 +187,7 @@ with_xi (name: string, f: body): Promise<void>
     const home   = join (dir, "home");
     const launch = (): Promise<ElectronApplication> => electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share"),
+      env:            {...environment (home),
                        XI_TEST_CDN:
                          `http://127.0.0.1:${String (port_of (server))}/`,
                        XI_TEST_STEAM:   JSON.stringify ({files:    6,
@@ -260,7 +260,8 @@ onboard (page: Page): Promise<void>
     Math.round (e.getBoundingClientRect ().width))).toBe (400);
   await next.click ();
 
-  await expect (page.getByText ("Choose where to install")).toBeVisible ();
+  await expect (page.getByText ("Choose where to install")).toBeVisible ({
+    timeout: 30_000});
 
   const field = page.locator (".picker-field");
 

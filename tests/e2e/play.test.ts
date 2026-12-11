@@ -17,7 +17,10 @@ import {
   test,
 } from "@playwright/test";
 
-const executable = join ("out", "Xi-linux-x64", "xi");
+import {
+  environment,
+  executable,
+} from "./home";
 
 const handover = "play mode without an installation hands over to onboarding";
 
@@ -30,10 +33,7 @@ test (handover, async () =>
     const xi = await electron.launch ({
       executablePath: executable,
       args:           ["--play", "iw4x"],
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();

@@ -1300,6 +1300,19 @@ open_window (s: window_size): BrowserWindow
 async function
 main (): Promise<void>
 {
+  if (XI_TEST)
+  {
+    const h = process.env["XI_TEST_HOME"];
+
+    if (h !== undefined)
+    {
+      app.setPath ("appData", join (h, ".config"));
+      app.setPath ("userData", join (h, ".config", app.getName ()));
+      app.setAppLogsPath (join (h, ".config", app.getName (), "logs"));
+      app.setPath ("desktop", join (h, "Desktop"));
+    }
+  }
+
   const p         = current_platform ();
   const installed = join (data_home (p), "xi", "Xi.AppImage");
 

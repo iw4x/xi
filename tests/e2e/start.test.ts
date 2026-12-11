@@ -1,9 +1,6 @@
 import {
-  execFileSync,
-} from "node:child_process";
-
-import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   rm,
@@ -15,6 +12,8 @@ import {
 } from "node:os";
 
 import {
+  basename,
+  dirname,
   join,
 } from "node:path";
 
@@ -24,7 +23,10 @@ import {
   test,
 } from "@playwright/test";
 
-const executable = join ("out", "Xi-linux-x64", "xi");
+import {
+  environment,
+  executable,
+} from "./home";
 
 test ("a first start welcomes, and Not now quits", async () =>
 {
@@ -34,10 +36,7 @@ test ("a first start welcomes, and Not now quits", async () =>
   {
     const xi = await electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();
@@ -73,16 +72,13 @@ test ("a package in a folder with a space shows its page", async () =>
 
   await rm (dir, {recursive: true, force: true});
   await mkdir (join ("out", "e2e"), {recursive: true});
-  execFileSync ("cp", ["-al", join ("out", "Xi-linux-x64"), dir]);
+  await cp (dirname (executable), dir, {recursive: true});
 
   try
   {
     const xi = await electron.launch ({
-      executablePath: join (dir, "xi"),
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      executablePath: join (dir, basename (executable)),
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();
@@ -107,10 +103,7 @@ test ("the welcome's buttons answer hover", async () =>
   {
     const xi = await electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();
@@ -147,10 +140,7 @@ test ("the window's ground is the theme's", async () =>
   {
     const xi = await electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();
@@ -182,10 +172,7 @@ test ("a waiting page's spinner keeps its distance from the text", async () =>
   {
     const xi = await electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();
@@ -234,10 +221,7 @@ test ("a damaged record starts over", async () =>
 
     const xi = await electron.launch ({
       executablePath: executable,
-      env:            {...process.env,
-                       HOME:            home,
-                       XDG_CONFIG_HOME: join (home, ".config"),
-                       XDG_DATA_HOME:   join (home, ".local", "share")},
+      env:            environment (home),
     });
 
     const page = await xi.firstWindow ();

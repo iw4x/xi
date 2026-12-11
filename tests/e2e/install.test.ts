@@ -21,11 +21,16 @@ import {
   test,
 } from "@playwright/test";
 
+import {
+  environment,
+  executable,
+} from "./home";
+
 import type {
   ElectronApplication,
 } from "@playwright/test";
 
-const executable = join ("out", "Xi-linux-x64", "xi");
+test.skip (process.platform !== "linux", "an AppImage is Linux's");
 
 let home = "";
 
@@ -53,11 +58,7 @@ launch (appimage: string): Promise<ElectronApplication>
 {
   return electron.launch ({
     executablePath: executable,
-    env:            {...process.env,
-                     HOME:            home,
-                     XDG_CONFIG_HOME: join (home, ".config"),
-                     XDG_DATA_HOME:   join (home, ".local", "share"),
-                     APPIMAGE:        appimage},
+    env:            {...environment (home), APPIMAGE: appimage},
   });
 }
 
