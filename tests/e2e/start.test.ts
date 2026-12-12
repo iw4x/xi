@@ -144,14 +144,15 @@ test ("the window's ground is the theme's", async () =>
 
     await expect (page.getByRole ("button", {name: "Continue"})).toBeVisible ();
 
-    expect (await page.locator ("#xi").evaluate ((e) =>
-    {
-      const dark = matchMedia ("(prefers-color-scheme: dark)").matches;
+    const dark = await page.evaluate (() =>
+      matchMedia ("(prefers-color-scheme: dark)").matches);
 
-      return getComputedStyle (e).backgroundColor === (dark
-        ? "rgb(10, 11, 13)"
-        : "rgb(247, 247, 245)");
-    })).toBe (true);
+    expect (await page.locator ("#xi").evaluate ((e) =>
+      getComputedStyle (e).backgroundColor))
+      .toBe (dark ? "rgb(10, 11, 13)" : "rgb(247, 247, 245)");
+    expect (await xi.evaluate ((e) =>
+      e.BrowserWindow.getAllWindows ().map ((w) => w.getBackgroundColor ())))
+      .toEqual ([dark ? "#0A0B0D" : "#F7F7F5"]);
 
     await xi.close ();
   }

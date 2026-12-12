@@ -118,7 +118,6 @@ body
 #xi
 {
   overflow: hidden;
-  border-radius: 12px;
   background: var(--ground);
   -webkit-app-region: drag;
 }

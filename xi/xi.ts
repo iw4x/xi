@@ -38,6 +38,7 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  nativeTheme,
   net,
   safeStorage,
   screen,
@@ -1235,6 +1236,12 @@ size_window (w: BrowserWindow, s: window_size): void
   }));
 }
 
+function
+ground (): string
+{
+  return nativeTheme.shouldUseDarkColors ? "#0a0b0d" : "#f7f7f5";
+}
+
 // Create the window in which Xi presents itself. The preload is the
 // page's interface to the main process.
 //
@@ -1244,9 +1251,8 @@ open_window (s: window_size): BrowserWindow
   // We draw the application window in its entirety on the page,
   // down to the window controls. So what we need from Electron
   // is essentially an undecorated surface on which to draw it.
-  // We make this surface transparent so that the desktop shows
-  // through the parts of it that fall outside the rounded corners
-  // of the shell.
+  // We make this surface opaque, with the theme's ground as its
+  // background colour.
   //
   // Note that we create the window hidden and only show it once
   // the renderer has had a chance to paint (see below). Otherwise
@@ -1278,8 +1284,7 @@ open_window (s: window_size): BrowserWindow
     maximizable:     false,
     fullscreenable:  false,
     frame:           false,
-    transparent:     true,
-    backgroundColor: "#00000000",
+    backgroundColor: ground (),
 
     // From the point of view of the main process, we should have
     // no reason to trust the code executing on the page. The fact
@@ -1336,6 +1341,11 @@ open_window (s: window_size): BrowserWindow
   // the page has received the initial presentation of the machine.
   //
   w.once ("ready-to-show", () => {w.show ();});
+
+  const follow = (): void => {w.setBackgroundColor (ground ());};
+
+  nativeTheme.on ("updated", follow);
+  w.once ("closed", () => {nativeTheme.off ("updated", follow);});
 
   return w;
 }
