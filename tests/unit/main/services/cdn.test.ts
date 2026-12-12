@@ -65,7 +65,8 @@ make_server (answers: answer[]): server
   const s: server = {
     cdn:      new http_cdn ({
       root,
-      fetch: (url, init): Promise<Response> =>
+      part_size: 1024 * 1024,
+      connect:   () => (url, init): Promise<Response> =>
       {
         s.urls.push (url);
         s.inits.push (init);
@@ -269,7 +270,8 @@ describe ("retries", () =>
 
     const cdn = new http_cdn ({
       root,
-      fetch: (url, init): Promise<Response> =>
+      part_size: 1024 * 1024,
+      connect:   () => (url, init): Promise<Response> =>
       {
         s.urls.push (url);
         s.inits.push (init);
@@ -343,6 +345,174 @@ describe ("objects", () =>
                                   join (dir, "o"), sig, () => {});
 
     expect (kind_of (r)).toBe ("corrupt");
+    expect (await readdir (dir)).toEqual ([]);
+  });
+
+  interface ranged
+  {
+    readonly cdn:    http_cdn;
+    readonly ranges: [number, string][];
+    whole:           Set<string>;
+    gate:            Promise<undefined> | null;
+    requested:       (n: number) => Promise<undefined>;
+  }
+
+  function
+  make_ranged (body: Buffer): ranged
+  {
+    let connections = 0;
+    const waiters: {readonly n: number; readonly d: () => void}[] = [];
+
+    const bytes = new Uint8Array (body);
+    const s: ranged = {
+      ranges:    [],
+      whole:     new Set (),
+      gate:      null,
+      requested: (n) =>
+      {
+        const d = Promise.withResolvers<undefined> ();
+
+        if (s.ranges.length >= n)
+          d.resolve (undefined);
+        else
+          waiters.push ({n, d: () => {d.resolve (undefined);}});
+
+        return d.promise;
+      },
+      cdn:    new http_cdn ({
+        root,
+        part_size: 4,
+        wait:      () => Promise.resolve (),
+        connect:   () =>
+        {
+          const i = connections++;
+
+          return (_url: string, init: RequestInit): Promise<Response> =>
+          {
+            const r = new Headers (init.headers).get ("range") ?? "";
+            const m = /^bytes=([0-9]+)-([0-9]+)$/.exec (r);
+
+            s.ranges.push ([i, r]);
+
+            for (const w of waiters.filter ((x) => s.ranges.length >= x.n))
+              w.d ();
+
+            if (m === null || s.whole.delete (r))
+              return Promise.resolve (new Response (bytes.slice ()));
+
+            const a  = Number (m[1]);
+            const b  = Number (m[2]);
+            const cr = `bytes ${String (a)}-${String (b)}/` +
+                       String (body.length);
+
+            const answer = new Response (bytes.slice (a, b + 1), {
+              status:  206,
+              headers: {"content-range": cr},
+            });
+
+            return (s.gate ?? Promise.resolve (undefined)).then (() => answer);
+          };
+        },
+      }),
+    };
+
+    return s;
+  }
+
+  test ("a large object comes in parts, one connection each", async () =>
+  {
+    const body = Buffer.from ("0123456789");
+    const s    = make_ranged (body);
+    const path = join (dir, "o");
+    const seen: number[] = [];
+
+    const r = await s.cdn.object (digest_of (body), body.length, path, sig,
+                                  (n) => {seen.push (n);});
+
+    expect (r).toEqual ({kind: "done", value: null});
+    expect (await readFile (path)).toEqual (body);
+    expect (await readdir (dir)).toEqual (["o"]);
+    expect (seen.at (-1)).toBe (body.length);
+    expect (s.ranges.map (([, x]) => x).toSorted ()).toEqual (
+      ["bytes=0-3", "bytes=4-7", "bytes=8-9"]);
+    expect (new Set (s.ranges.map (([c]) => c)).size).toBe (3);
+  });
+
+  test ("a part resumes from its file", async () =>
+  {
+    const body = Buffer.from ("0123456789");
+    const s    = make_ranged (body);
+    const path = join (dir, "o");
+
+    await writeFile (`${path}.1`, "45");
+
+    expect (kind_of (await s.cdn.object (digest_of (body), body.length,
+                                         path, sig, () => {})))
+      .toBe ("done");
+    expect (s.ranges.map (([, x]) => x)).toContain ("bytes=6-7");
+    expect (await readFile (path)).toEqual (body);
+  });
+
+  test ("a part answered whole is asked again", async () =>
+  {
+    const body = Buffer.from ("0123456789");
+    const s    = make_ranged (body);
+    const path = join (dir, "o");
+
+    s.whole = new Set (["bytes=4-7"]);
+
+    expect (kind_of (await s.cdn.object (digest_of (body), body.length,
+                                         path, sig, () => {})))
+      .toBe ("done");
+    expect (s.ranges.filter (([, x]) => x === "bytes=4-7").length).toBe (2);
+    expect (await readFile (path)).toEqual (body);
+  });
+
+  test ("a part that throws ends the object after the others", async () =>
+  {
+    const body  = Buffer.from ("0123456789");
+    const s     = make_ranged (body);
+    const path  = join (dir, "o");
+    const g     = Promise.withResolvers<undefined> ();
+    const fault = new Error ("report");
+    let   thrown = false;
+    let   ended  = false;
+
+    s.gate = g.promise;
+
+    const r = s.cdn.object (digest_of (body), body.length, path, sig, () =>
+    {
+      if (!thrown)
+      {
+        thrown = true;
+        throw fault;
+      }
+    }).finally (() => {ended = true;});
+
+    await s.requested (2);
+    expect (ended).toBe (false);
+
+    g.resolve (undefined);
+    await expect (r).rejects.toBe (fault);
+
+    const sizes = await Promise.all (s.ranges.map (([, x]) =>
+    {
+      const n = ["bytes=0-3", "bytes=4-7", "bytes=8-9"].indexOf (x);
+
+      return readFile (`${path}.${String (n)}`).then ((b) => b.length);
+    }));
+
+    expect (sizes.toSorted ()).toEqual ([2, 4]);
+  });
+
+  test ("parts that aren't the object are corrupt, and removed", async () =>
+  {
+    const body = Buffer.from ("0123456789");
+    const s    = make_ranged (Buffer.from ("9876543210"));
+
+    expect (kind_of (await s.cdn.object (digest_of (body), body.length,
+                                         join (dir, "o"), sig, () => {})))
+      .toBe ("corrupt");
     expect (await readdir (dir)).toEqual ([]);
   });
 

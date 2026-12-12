@@ -78,8 +78,9 @@ export type fetch_function = (
 
 export interface cdn_deps
 {
-  readonly root:  string;           // With its trailing slash.
-  readonly fetch: fetch_function;
+  readonly root:      string;       // With its trailing slash.
+  readonly connect:   () => fetch_function;
+  readonly part_size: number;
 
   // Wait for the specified period of time, returning early if the signal
   // is aborted.
@@ -120,6 +121,8 @@ const max_retry_ms      = 60 * 1000;
 const max_document_size = 4 * 1024 * 1024;
 
 const aborted: cdn_error = {kind: "aborted"};
+
+const parts_at_once = 8;
 
 export class http_cdn implements cdn
 {
@@ -204,6 +207,9 @@ export class http_cdn implements cdn
     // digest is the same object regardless of how we arrived at it.
     //
     const url = `objects/${digest.slice (0, 2)}/${digest}`;
+
+    if (size > this.#deps.part_size)
+      return this.#parts (url, digest, size, path, sig, report);
 
     const r = await this.#retry (sig, async () =>
     {
@@ -415,16 +421,269 @@ export class http_cdn implements cdn
     });
   }
 
-  // Make a single request, classifying failures that we believe may be
-  // transient as something the caller can try again.
+  // Download an object in parts, with each part going into a separate
+  // file. This allows us to have several requests in flight for the same
+  // object and to resume each of them independently.
   //
-  // Note that a successful result here only means that we have obtained
-  // a successful HTTP response. Its body may still be arriving and is
-  // the responsibility of the caller from this point on.
+  // The individual parts are of little use to us outside of this
+  // function. As far as the caller is concerned, either we have the
+  // entire object and have verified its contents or the download has
+  // failed.
   //
+  async #parts (url: string,
+                digest: sha256_digest,
+                size: number,
+                path: string,
+                sig: AbortSignal,
+                report: (bytes: number) => void): Promise<cdn_result<null>>
+  {
+    // We may already have the assembled object (the previous invocation
+    // could have been interrupted before the caller got around to using
+    // it). Check for this before going to the trouble of downloading
+    // anything.
+    //
+    if ((await read_prefix (path, size, digest)).whole)
+      return done (null);
+
+    // Divide the object into parts of the configured size, with the
+    // last one potentially being smaller. Note that we use inclusive
+    // offsets here, which is how the ranges are specified in HTTP.
+    //
+    // We derive the names of the part files from their positions in the
+    // object so that we can find them again without having to keep any
+    // record of what was being downloaded when we were interrupted.
+    //
+    // @@ This assumes that the part size doesn't change between
+    //    invocations. Perhaps we should make it part of the file name?
+    //
+    const n  = this.#deps.part_size;
+    const ps = Array.from ({length: Math.ceil (size / n)}, (_, i): part => ({
+      path:  `${path}.${String (i)}`,
+      first: i * n,
+      last:  Math.min (size, (i + 1) * n) - 1,
+    }));
+
+    // Keep track of how much we have of each part, including what was
+    // left on disk by earlier attempts. A worker reports its progress
+    // in terms of the part it is currently downloading and we translate
+    // that into progress on the object as a whole.
+    //
+    const have  = new Map<number, number> ();
+    const queue = [...ps.keys ()];
+    const first: {failed: cdn_result<null> | null; thrown: Error | null} =
+      {failed: null, thrown: null};
+
+    // Recalculate the total from the last reported size of each part.
+    // Note that the amount we have of a part can go down (see #part()
+    // for the situations in which we have to start a part afresh).
+    //
+    // @@ The number of parts should be sufficiently small for this to
+    //    be insignificant.
+    //
+    const total = (): number =>
+      [...have.values ()].reduce ((a, b) => a + b, 0);
+
+    // Have each worker take the next available part as soon as it is
+    // done with its current one. This way a particularly slow request
+    // does not prevent us from making progress on the remaining parts
+    // with the other workers.
+    //
+    const worker = async (): Promise<void> =>
+    {
+      for (let i = queue.shift (); i !== undefined; i = queue.shift ())
+      {
+        const q = ps[i];
+
+        // Bail out if another worker has encountered a failure from
+        // which it could not recover. There is little point in starting
+        // another part at this stage since we won't be able to assemble
+        // the object on this invocation anyway.
+        //
+        if (first.failed !== null || first.thrown !== null || q === undefined)
+          return;
+
+        // Retry at the granularity of a part. Each attempt establishes
+        // how much of the part we have on disk, so a retry may amount
+        // to fetching only the last few bytes of what was originally
+        // quite a large request.
+        //
+        let r: cdn_result<null>;
+
+        try
+        {
+          r = await this.#retry (sig, () =>
+            this.#part (url, q, sig, (b) =>
+            {
+              have.set (i, b);
+              report (total ());
+            }));
+        }
+        catch (e)
+        {
+          first.thrown ??= e instanceof Error ? e : new Error (String (e));
+          return;
+        }
+
+        if (r.kind === "failed")
+        {
+          // Other workers may fail for much the same reason shortly
+          // after this one (think of losing the network connection).
+          // Keep the first failure as the one to report to the caller.
+          //
+          first.failed ??= r;
+          return;
+        }
+      }
+    };
+
+    // Wait for all the workers to finish. In particular, a worker may
+    // still be writing its part after another worker has recorded a
+    // failure. We want all such activity to have ceased by the time
+    // we return control to the caller, who may decide to do something
+    // with the files we have left behind.
+    //
+    await Promise.all (Array.from ({length: parts_at_once}, worker));
+
+    // Leave the parts on disk in case the caller tries the download
+    // again. Some of them may have been downloaded in their entirety
+    // by now and it would be unfortunate to have to fetch them again.
+    //
+    if (first.thrown !== null)
+      throw first.thrown;
+
+    if (first.failed !== null)
+      return first.failed;
+
+    // At this point we have the expected number of bytes for each part.
+    // It remains to establish whether putting them together in their
+    // original order actually gives us the object we asked for.
+    //
+    const r = await join_parts (ps, path, digest, size);
+
+    if (r.kind === "failed")
+    {
+      // Something we have downloaded is corrupt. Since the digest
+      // covers the entire object, we cannot tell which part (or even
+      // how many of them) contributed the bad data.
+      //
+      // Discard all the parts in this case. Otherwise, on the next
+      // invocation we would find them to be of the expected size,
+      // assemble the same object, and end up here again without having
+      // fetched a single byte from the server.
+      //
+      for (const q of ps)
+        await remove_quietly (q.path);
+
+      await remove_quietly (path);
+    }
+
+    return r;
+  }
+
+  // Make one attempt at downloading the remainder of a part. What
+  // constitutes the remainder is established afresh on each invocation
+  // from the file on disk.
+  //
+  async #part (url: string,
+               q: part,
+               sig: AbortSignal,
+               report: (bytes: number) => void): Promise<attempt<null>>
+  {
+    const length = q.last - q.first + 1;
+    let   have   = await size_of (q.path);
+
+    // If we have more bytes than there are in this part, then something
+    // must have gone wrong on an earlier invocation (or perhaps the
+    // file was left behind by a different version of the downloader).
+    // There is little basis for assuming that the first length bytes
+    // are correct either, so start afresh.
+    //
+    if (have > length)
+    {
+      await remove_quietly (q.path);
+      have = 0;
+    }
+
+    // Account for what we found on disk before doing anything that
+    // involves the server. In particular, there may be nothing left
+    // for us to fetch.
+    //
+    report (have);
+
+    // Note that we consider the download of a part complete based on
+    // its size alone. The contents will be checked when we assemble
+    // the object (see join_parts()).
+    //
+    if (have === length)
+      return done (null);
+
+    // The size of the file tells us where to resume within the part,
+    // whereas the server needs an offset within the object. The end
+    // of the requested range stays the same irrespective of how much
+    // of the part we already have.
+    //
+    const g = await this.#get (url, sig, q.first + have, q.last);
+
+    if (g.kind !== "done")
+    {
+      // The server considers the requested range unsatisfiable. There
+      // isn't much sense in retrying with the same offset, so see if
+      // starting from the beginning of the part makes a difference.
+      //
+      // Note that the retry is still subject to the usual limit on
+      // the number of attempts. If the range for the entire part is
+      // unsatisfiable, then we have a more fundamental problem here.
+      //
+      if (g.kind === "failed" && g.error.kind === "status" &&
+          g.error.status === 416)
+      {
+        await remove_quietly (q.path);
+        return {kind: "retry", cause: {status: 416}, pause_ms: 0};
+      }
+
+      return g;
+    }
+
+    // A successful HTTP response is insufficient here. Some servers
+    // can disregard a Range header and respond with the entire object.
+    // Appending such a response to what we have would make the part
+    // unusable.
+    //
+    // Check that we got a partial response and that its first byte is
+    // the one immediately following the contents of our file. Leave
+    // checking how much data actually arrives to save_part().
+    //
+    if (g.value.status !== 206 || range_start (g.value) !== q.first + have)
+    {
+      // We are done with this response without having read its body.
+      // Cancel it explicitly since the server could still be sending
+      // us quite a bit of data.
+      //
+      await g.value.body?.cancel ();
+
+      // Try without the existing prefix on the off chance that there
+      // is something about the resumed request that the server didn't
+      // like.
+      //
+      // @@ If the server doesn't support range requests at all, then
+      //    we will eventually exhaust the retries here. Should we
+      //    arrange to fall back to downloading the object in one go?
+      //
+      await remove_quietly (q.path);
+      return {kind: "retry", cause: {status: g.value.status}, pause_ms: 0};
+    }
+
+    // From this point on we can append the response body to the part
+    // file. Should we get interrupted in the process, the next attempt
+    // will pick up from wherever the write left off.
+    //
+    return save_part (g.value, q.path, have, length, report);
+  }
+
   async #get (path: string,
               sig: AbortSignal,
-              from = 0): Promise<attempt<Response>>
+              from = 0,
+              last: number | null = null): Promise<attempt<Response>>
   {
     let r: Response;
 
@@ -445,10 +704,14 @@ export class http_cdn implements cdn
       // ordinary full response without requiring range support from
       // the server.
       //
-      r = await this.#deps.fetch (this.#deps.root + path, {
+      const to = last === null ? "" : String (last);
+
+      r = await this.#deps.connect () (this.#deps.root + path, {
         signal:  sig,
         cache:   "no-store",
-        headers: from === 0 ? {} : {range: `bytes=${String (from)}-`},
+        headers: from === 0 && last === null
+          ? {}
+          : {range: `bytes=${String (from)}-${to}`},
       });
     }
     catch (e)
@@ -732,20 +995,174 @@ read_text (r: Response, limit: number): Promise<attempt<string>>
   return done (Buffer.concat (chunks).toString ("utf8"));
 }
 
-// What we have of an object in a file.
+// A portion of an object that we download into a separate file. The offsets
+// are relative to the object, with the file itself starting at offset zero.
 //
-// The hash is the SHA-256 state after feeding it the bytes already in
-// the file, in their original order. It is intended to be continued
-// with the bytes received from the server if the file turns out to be
-// usable as the beginning of the object.
+// Note that having a file of the expected size only means that there is
+// nothing more for us to fetch for this part. We only have the digest of
+// the object as a whole and so have to defer checking the contents until
+// we put the parts together (see join_parts()).
 //
-// Note that whole means the file has been verified to be the object.
-// Its size alone is insufficient to establish this.
-//
-// A prefix with whole set to false need not have been verified. In
-// fact, short of having the entire object, there is no way for us to
-// establish from the digest that its contents are correct.
-//
+interface part
+{
+  readonly path:  string;
+  readonly first: number;
+  readonly last:  number;
+}
+
+async function
+size_of (path: string): Promise<number>
+{
+  // See how much of the part we already have on disk. If we cannot
+  // establish this, proceed on the assumption that we have none. If
+  // there is something wrong with the file or its directory, then
+  // presumably we will run into it when trying to open the file for
+  // writing.
+  //
+  try
+  {
+    return (await stat (path)).size;
+  }
+  catch
+  {
+    return 0;
+  }
+}
+
+async function
+save_part (r: Response,
+           path: string,
+           have: number,
+           length: number,
+           report: (bytes: number) => void): Promise<attempt<null>>
+{
+  // We may have made some progress on this part in an earlier attempt,
+  // in which case the response should start where the file on disk
+  // ends. Open the file for appending and count the bytes from the
+  // beginning of the part, including for the purposes of reporting
+  // progress.
+  //
+  const f = await open (path, "a");
+  let n   = have;
+
+  try
+  {
+    for await (const c of body_of (r))
+    {
+      n += c.length;
+
+      // Bail out before writing anything past the end of the part. If
+      // the server is sending us more than we asked for, then there is
+      // something sufficiently wrong with the response that we should
+      // stop downloading it.
+      //
+      if (n > length)
+        return failed ({kind: "corrupt"});
+
+      // Report the progress once the write has completed. Note that the
+      // next attempt will establish how much we have by looking at the
+      // file on disk, irrespective of what we last reported here.
+      //
+      // @@ Should we handle a short write here? FileHandle.write() can
+      //    return having written fewer bytes than requested.
+      //
+      await f.write (c);
+      report (n);
+    }
+  }
+  catch (e)
+  {
+    // Leave whatever we managed to write in place. If, for example,
+    // the connection went away close to the end of a large part, then
+    // there should be very little left to fetch on the next attempt.
+    //
+    return {kind: "retry", cause: e};
+  }
+  finally
+  {
+    await f.close ();
+  }
+
+  // We can get to the end of the response body without an exception and
+  // still be missing some of the part. Treat this the same way as losing
+  // the connection partway through the response.
+  //
+  return n === length
+    ? done (null)
+    : {kind: "retry", cause: new Error ("a part ended early")};
+}
+
+async function
+join_parts (ps: readonly part[],
+            path: string,
+            digest: sha256_digest,
+            size: number): Promise<cdn_result<null>>
+{
+  // We expect the parts to be in the order in which they occur in the
+  // object. This allows us to write the object sequentially and, at the
+  // same time, calculate its digest without having to read the resulting
+  // file back in (which could be quite large).
+  //
+  // Open the destination afresh since we may have gotten partway through
+  // assembling the same object on an earlier invocation. The part files
+  // should still be there in this case.
+  //
+  const h = createHash ("sha256");
+  const f = await open (path, "w");
+  let n   = 0;
+
+  try
+  {
+    for (const q of ps)
+    {
+      // A part may itself have been downloaded over a number of attempts.
+      // At this point we have no way of telling whether all those attempts
+      // produced the correct bytes. Feed the entire contents of each part
+      // into the same hash state as we go from one part to the next.
+      //
+      for await (const c of createReadStream (q.path))
+      {
+        if (!(c instanceof Buffer))
+          throw new Error ("a part read as text");
+
+        // Note that we calculate the digest from the bytes we are about
+        // to write. This assumes that write() writes the entire buffer.
+        //
+        // @@ Same short write issue as in save_part().
+        //
+        h.update (c);
+        await f.write (c);
+        n += c.length;
+      }
+    }
+  }
+  finally
+  {
+    await f.close ();
+  }
+
+  // This is the first point at which we can establish that what we have
+  // downloaded is in fact the object we asked for. In particular, all the
+  // parts could have been of the expected size and one of them could
+  // still have contained data from the wrong object.
+  //
+  // Note that if the digest doesn't match, we have no way of telling
+  // which of the parts contributed the bad data.
+  //
+  if (n !== size || h.digest ("hex") !== digest)
+    return failed ({kind: "corrupt"});
+
+  // Now that we have assembled and checked the object, there is no
+  // further use for the individual parts. Delay removing them until
+  // this point so that, for example, running out of disk space during
+  // assembly does not cost us everything we have downloaded so far.
+  //
+  for (const q of ps)
+    await remove_quietly (q.path);
+
+  return done (null);
+}
+
 interface prefix
 {
   readonly bytes: number;

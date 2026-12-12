@@ -39,9 +39,9 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
-  net,
   safeStorage,
   screen,
+  session,
   shell,
 } from "electron";
 
@@ -75,6 +75,10 @@ import {
 import {
   boot,
 } from "./main/core/step";
+
+import type {
+  fetch_function,
+} from "./main/services/cdn";
 
 import {
   copy_synced,
@@ -1690,6 +1694,8 @@ main (): Promise<void>
   // CDN. Supply it with the implementation of the network interface
   // that we want to use in the running application.
   //
+  let connections = 0;
+
   const cdn = new http_cdn ({
     root,
 
@@ -1701,25 +1707,32 @@ main (): Promise<void>
     // in the user agent. This is useful on the CDN side when trying
     // to establish which version of Xi is making a particular request.
     //
-    fetch: (url, init): Promise<Response> =>
+    connect: (): fetch_function =>
     {
-      // Note that the service may already have supplied headers of
-      // its own. Start with those and set the one header that is
-      // our concern here.
-      //
-      // Construct a new Headers object so that we don't modify the
-      // request initialization supplied by the caller.
-      //
-      const h = new Headers (init.headers);
+      const ss = session.fromPartition (`cdn-${String (connections++)}`);
 
-      h.set ("user-agent", `Xi/${app.getVersion ()}`);
+      return (url: string, init: RequestInit): Promise<Response> =>
+      {
+        // Note that the service may already have supplied headers of
+        // its own. Start with those and set the one header that is
+        // our concern here.
+        //
+        // Construct a new Headers object so that we don't modify the
+        // request initialization supplied by the caller.
+        //
+        const h = new Headers (init.headers);
 
-      // Use Electron's network implementation, which uses Chromium's
-      // network stack. The CDN service itself need not have any
-      // knowledge of Electron.
-      //
-      return net.fetch (url, {...init, headers: h});
+        h.set ("user-agent", `Xi/${app.getVersion ()}`);
+
+        // Use Electron's network implementation, which uses Chromium's
+        // network stack. The CDN service itself need not have any
+        // knowledge of Electron.
+        //
+        return ss.fetch (url, {...init, headers: h});
+      };
     },
+
+    part_size: 32 * 1024 * 1024,
 
     // The CDN service needs to be able to wait between attempts to
     // perform a request. Such a wait is part of the operation that
