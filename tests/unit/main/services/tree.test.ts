@@ -232,6 +232,20 @@ describe ("open", () =>
     expect (await readFile (join (deep, "a"))).toEqual (Buffer.from ([0]));
   });
 
+  test ("opens files of a new directory at once", async () =>
+  {
+    const t  = make_tree ();
+    const fs = await Promise.all ([t.open (fp ("d/a"), 1),
+                                   t.open (fp ("d/b"), 1),
+                                   t.open (fp ("d/e/c"), 1)]);
+
+    for (const f of fs)
+      value_of (await value_of (f).close ());
+
+    expect ((await readdir (join (root, "d"))).toSorted ())
+      .toEqual (["a", "b", "e"]);
+  });
+
   test ("keeps what the file has", async () =>
   {
     await put ("a", "abcdef");

@@ -955,7 +955,11 @@ export class file_tree implements tree
         // parent directory is left to the user's arrangement of
         // their filesystem.
         //
-        await mkdir (path, {recursive: i === -1});
+        await mkdir (path, {recursive: i === -1}).catch ((e: unknown) =>
+        {
+          if (error_code (e) !== "EEXIST")
+            throw e;
+        });
 
         // Establish what we have at this path now. In particular,
         // the fact that mkdir() succeeded tells us little about
@@ -965,12 +969,6 @@ export class file_tree implements tree
         // This way the checks below apply equally to directories
         // that we found in place and those that we had to create
         // ourselves.
-        //
-        // @@ If another process creates the directory between our
-        //    initial lstat() and mkdir(), we will fail with EEXIST
-        //    (except in the recursive case). Perhaps we should
-        //    treat this as another reason to examine the entry?
-        //    For now a failure here seems reasonable.
         //
         s = await lstat (path);
       }
