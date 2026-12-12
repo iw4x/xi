@@ -82,6 +82,9 @@ interface fake_cdn
 {
   readonly cdn:   cdn;
   readonly asked: string[];
+  gate:           Promise<undefined> | null;
+  failing:        string | null;
+  requested:      (n: number) => Promise<undefined>;
 }
 
 function
@@ -90,9 +93,23 @@ make_cdn (contents: readonly string[],
 {
   const asked: string[] = [];
   const by    = new Map (contents.map ((c) => [sha (c), c]));
+  const waiters: {readonly n: number; readonly d: () => void}[] = [];
 
-  return {
+  const f: fake_cdn = {
     asked,
+    gate:      null,
+    failing:   null,
+    requested: (n) =>
+    {
+      const d = Promise.withResolvers<undefined> ();
+
+      if (asked.length >= n)
+        d.resolve (undefined);
+      else
+        waiters.push ({n, d: () => {d.resolve (undefined);}});
+
+      return d.promise;
+    },
     cdn: {
       index:    () => Promise.reject (new Error ("no index")),
       history:  () => Promise.reject (new Error ("no history")),
@@ -102,10 +119,18 @@ make_cdn (contents: readonly string[],
       {
         asked.push (d);
 
+        for (const w of waiters.filter ((x) => asked.length >= x.n))
+          w.d ();
+
         if (fail !== null)
           return fail;
 
         const c = by.get (d) ?? "";
+
+        if (c === f.failing)
+          return {kind: "failed", error: {kind: "status", status: 404}};
+
+        await f.gate;
 
         await writeFile (path, c);
         report (size);
@@ -113,6 +138,8 @@ make_cdn (contents: readonly string[],
       },
     },
   };
+
+  return f;
 }
 
 const quiet: logger = {
@@ -182,6 +209,43 @@ describe ("converge", () =>
     expect (reports.at (-1)).toEqual ([6, 6]);
     expect ((await readdir (join (root, ".xi"))).sort ()).toEqual (
       ["content.json"]);
+  });
+
+  test ("every object is staged at once", async () =>
+  {
+    const cs = Array.from ({length: 200}, (_, i) => "x".repeat (i + 1));
+    const f  = make_cdn (cs);
+    const g  = Promise.withResolvers<undefined> ();
+
+    f.gate = g.promise;
+
+    const m = make_manifest (Object.fromEntries (cs.map ((c) =>
+      [String (c.length), c])));
+    const r = run (f, [m]);
+
+    await f.requested (200);
+    g.resolve (undefined);
+
+    expect (await r).toEqual ({kind: "done"});
+  });
+
+  test ("a failure waits for the other objects, keeping them", async () =>
+  {
+    const cs = ["1", "22", "333", "4444"];
+    const f  = make_cdn (cs);
+    const g  = Promise.withResolvers<undefined> ();
+
+    f.gate    = g.promise;
+    f.failing = "4444";
+
+    const m = make_manifest (Object.fromEntries (cs.map ((c) => [c, c])));
+    const r = run (f, [m]);
+
+    await f.requested (4);
+    g.resolve (undefined);
+
+    expect ((await r).kind).toBe ("failed");
+    expect ((await readdir (join (root, ".xi/staging"))).length).toBe (3);
   });
 
   test ("a second run fetches nothing, trusting the record", async () =>

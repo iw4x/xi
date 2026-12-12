@@ -442,47 +442,106 @@ converge (deps: converge_deps,
     //
     report (done, total);
 
-    for (const o of p.objects)
+    // The CDN reports progress in terms of an individual object, which
+    // may be one of several objects being downloaded at the same time.
+    // Keep the last reported byte count for each such object separately
+    // from the byte count of the objects we are done with.
+    //
+    const flight = new Map<sha256_digest, number> ();
+    const first: {failed: Error | null} = {failed: null};
+
+    // Recalculate the overall progress every time we hear from one of
+    // the downloads. Note that the progress on an individual object
+    // need not be monotonically increasing (we may have to discard
+    // some of what we downloaded and fetch it again).
+    //
+    const progress = (): void =>
     {
-      // The staging path is determined by the object's digest. This
-      // way we can find any content left here by an earlier attempt
-      // without having to keep a separate record of which operation
-      // obtained it.
-      //
-      // The CDN client takes care of establishing whether the content
-      // already at this path can be made use of.
-      //
-      const path = value_of (await t.staging (o.sha256));
+      let n = done;
 
-      // The progress reported by the CDN client is relative to the
-      // object it is currently obtaining. Add the size of the objects
-      // we have finished obtaining so far to get the progress of the
-      // convergence as a whole.
-      //
-      // Note that done stays the same for the duration of this request.
-      // The current object's size is only added to it once the request
-      // has completed successfully.
-      //
-      const r = await deps.cdn.object (o.sha256, o.size, path, sig,
-                                       (n) => {report (done + n, total);});
+      for (const b of flight.values ())
+        n += b;
 
-      if (r.kind === "failed")
+      report (n, total);
+    };
+
+    // Hand all the objects to the CDN, which arranges for a suitable
+    // number of downloads to be in progress at any one time.
+    //
+    await Promise.all (p.objects.map (async (o): Promise<void> =>
+    {
+      const d = o.sha256;
+
+      try
       {
-        // At this point there is no installation state to roll back.
-        // Leave whatever content we have managed to obtain in the
-        // staging area so that another attempt can potentially make
-        // use of it.
-        //
-        // As with fetching the manifests, an aborted request means
-        // that the caller no longer wants us to carry on.
-        //
-        throw new stop (r.error.kind === "aborted"
-          ? {kind: "cancelled"}
-          : {kind: "failed", failure: classify_cdn (r.error)});
-      }
+        const path = value_of (await t.staging (d));
 
-      done += o.size;
-    }
+        // We don't yet know how much of this object we have on disk.
+        // The CDN will establish this and account for it when it starts
+        // reporting progress.
+        //
+        flight.set (d, 0);
+
+        const r = await deps.cdn.object (d, o.size, path, sig, (n) =>
+        {
+          flight.set (d, n);
+          progress ();
+        });
+
+        // The download is no longer in progress, irrespective of how
+        // it ended. If it succeeded, we will account for the entire
+        // object in done below.
+        //
+        flight.delete (d);
+
+        if (r.kind === "failed")
+        {
+          throw new stop (r.error.kind === "aborted"
+            ? {kind: "cancelled"}
+            : {kind: "failed", failure: classify_cdn (r.error)});
+        }
+
+        // Now that we have the object in its entirety and the CDN has
+        // verified it, move its contribution to the overall progress
+        // into done. Note that we do this even if the CDN didn't have
+        // to fetch anything for this object.
+        //
+        // There must be no progress report between removing the object
+        // from flight above and accounting for it here. Otherwise we
+        // would briefly appear to have lost an entire object's worth
+        // of progress every time a download completes.
+        //
+        done += o.size;
+        progress ();
+      }
+      catch (e)
+      {
+        // Record the failure here and let the other downloads finish.
+        // If we let the exception propagate through Promise.all(),
+        // then we could end up returning to the caller with some of
+        // the downloads still writing into the staging area. By then
+        // the caller may already be doing something with that area.
+        //
+        // Note that removing the object from flight does not mean
+        // that whatever we managed to download of it has been lost.
+        // The CDN may be able to use it on the next invocation.
+        //
+        // Keep the first failure. In particular, if several downloads
+        // fail as a result of the same underlying problem, there is
+        // little sense in having the last one to finish determine
+        // what we report to the caller.
+        //
+        flight.delete (d);
+        first.failed ??= e instanceof Error ? e : new Error (String (e));
+      }
+    }));
+
+    // Now that all the downloads have returned, we can propagate the
+    // failure without having to worry about any of them still using
+    // the staging area.
+    //
+    if (first.failed !== null)
+      throw first.failed;
 
     // We now have all the content necessary to carry out the plan and
     // can start changing the installation.
