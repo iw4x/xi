@@ -484,17 +484,28 @@ test ("the Updates dialog fits the window", async () =>
     await expect (page.getByText ("Updating IW4x")).toBeHidden ({
       timeout: 30_000});
 
-    await page.getByRole ("button", {name: /^Updates/}).click ();
-
     const dialog = page.locator (".dialog");
-    const sizes: [number, number][] = [];
+    let   sizes: [number, number][] = [];
 
-    for (const c of ["Devel", "Nightly", "Stable"])
+    await expect (async () =>
     {
-      await page.getByText (c, {exact: true}).click ();
-      sizes.push (await dialog.evaluate ((e): [number, number] =>
-        [e.scrollHeight, e.clientHeight]));
-    }
+      if (!await dialog.isVisible ())
+      {
+        await page.getByRole ("button", {name: /^Updates/})
+          .click ({timeout: 2_000});
+      }
+
+      const r: [number, number][] = [];
+
+      for (const c of ["Devel", "Nightly", "Stable"])
+      {
+        await page.getByText (c, {exact: true}).click ({timeout: 2_000});
+        r.push (await dialog.evaluate ((e): [number, number] =>
+          [e.scrollHeight, e.clientHeight], undefined, {timeout: 2_000}));
+      }
+
+      sizes = r;
+    }).toPass ({timeout: 30_000});
 
     expect (sizes.filter (([s, c]) => s > c)).toEqual ([]);
   });
