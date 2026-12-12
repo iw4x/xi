@@ -120,6 +120,8 @@ interface fake
   readonly manifests: number[];
   readonly chunks:    string[];
   abort_after:        number | null;
+  gate:               Promise<undefined> | null;
+  requested:          (n: number) => Promise<undefined>;
 }
 
 function
@@ -131,10 +133,24 @@ make_fake (fails: Readonly<Record<string, readonly steam_error[]>> = {},
   const left = new Map (Object.entries (fails).map (([c, es]) =>
     [c, [...es]]));
 
+  const waiters: {readonly n: number; readonly d: () => void}[] = [];
+
   const f: fake = {
     manifests:   [],
     chunks:      [],
     abort_after: null,
+    gate:        null,
+    requested:   (n) =>
+    {
+      const d = Promise.withResolvers<undefined> ();
+
+      if (f.chunks.length >= n)
+        d.resolve (undefined);
+      else
+        waiters.push ({n, d: () => {d.resolve (undefined);}});
+
+      return d.promise;
+    },
     steam:       {
       ...no_steam,
       manifest: (_s, _app, d): Promise<steam_result<unknown>> =>
@@ -147,6 +163,9 @@ make_fake (fails: Readonly<Record<string, readonly steam_error[]>> = {},
         const c = by_sha.get (sha) ?? "";
         f.chunks.push (c);
 
+        for (const w of waiters.filter ((x) => f.chunks.length >= x.n))
+          w.d ();
+
         if (f.abort_after !== null && f.chunks.length > f.abort_after)
         {
           controller?.abort ();
@@ -154,10 +173,11 @@ make_fake (fails: Readonly<Record<string, readonly steam_error[]>> = {},
         }
 
         const e = left.get (c)?.shift ();
-
-        return Promise.resolve (e === undefined
+        const r: steam_result<Uint8Array> = e === undefined
           ? {kind: "done", value: Buffer.from (c)}
-          : {kind: "failed", error: e});
+          : {kind: "failed", error: e};
+
+        return (f.gate ?? Promise.resolve (undefined)).then (() => r);
       },
     },
   };
@@ -217,10 +237,28 @@ describe ("a first download", () =>
     expect (reports.at (-1)).toEqual ([18, 18]);
     expect (await journal ()).toMatchObject ({depots: [{
       depot, gid, partial: [],
-      finished: [{path: "main/a.iwd", size: 10},
-                 {path: "main/b.ff", size: 4},
-                 {path: "IW4x.dll", size: 4}],
+      finished: [{path: "IW4x.dll", size: 4},
+                 {path: "main/a.iwd", size: 10},
+                 {path: "main/b.ff", size: 4}],
     }]});
+  });
+
+  test ("requests the chunks of every file at once", async () =>
+  {
+    const f    = make_fake ();
+    const p    = await prepare (f);
+    const gate = Promise.withResolvers<undefined> ();
+
+    f.gate = gate.promise;
+
+    const run = fetch (f, p);
+
+    await f.requested (5);
+    expect (f.chunks.toSorted ()).toEqual (
+      ["MW2!", "aaaa", "bbbb", "cc", "dddd"]);
+
+    gate.resolve (undefined);
+    expect (await run).toEqual ({kind: "done"});
   });
 
   test ("leaves the files IW4x installs", async () =>
@@ -397,7 +435,7 @@ describe ("failures", () =>
     await fetch (f, await prepare (f));
 
     expect (await journal ()).toMatchObject ({depots: [{
-      finished: [],
+      finished: [{path: "IW4x.dll", size: 4}, {path: "main/b.ff", size: 4}],
       partial:  [{path: "main/a.iwd", chunks: [0, 1]}],
     }]});
   });
@@ -427,7 +465,7 @@ describe ("failures", () =>
     await fetch (f, await prepare (f));
 
     expect (await journal ()).toMatchObject ({depots: [{
-      finished: [{path: "main/a.iwd", size: 10}],
+      finished: [{path: "IW4x.dll", size: 4}, {path: "main/a.iwd", size: 10}],
     }]});
   });
 });
@@ -441,7 +479,25 @@ test ("cancelling stops with the journal written", async () =>
   f.abort_after = 3;
 
   expect (await fetch (f, p, a.signal)).toEqual ({kind: "cancelled"});
-  expect (await journal ()).toMatchObject ({depots: [{
-    finished: [{path: "main/a.iwd", size: 10}],
-  }]});
+
+  const got      = f.chunks.slice (0, 3);
+  const finished: {path: string; size: number}[] = [];
+  const partial: {path: string; chunks: number[]}[] = [];
+
+  const named = Object.entries (files)
+    .map (([n, c]): [string, readonly string[]] =>
+      [n.replaceAll ("\\", "/"), c])
+    .toSorted (([x], [y]) => x < y ? -1 : x > y ? 1 : 0);
+
+  for (const [name, cs] of named)
+  {
+    const have = cs.flatMap ((c, i) => got.includes (c) ? [i] : []);
+
+    if (have.length === cs.length)
+      finished.push ({path: name, size: cs.join ("").length});
+    else
+      partial.push ({path: name, chunks: have});
+  }
+
+  expect (await journal ()).toMatchObject ({depots: [{finished, partial}]});
 });

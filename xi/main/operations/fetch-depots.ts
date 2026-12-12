@@ -99,6 +99,16 @@ interface depot_done
   readonly partial:  Map<file_path, Set<number>>;
 }
 
+interface job
+{
+  readonly depot:  number;
+  readonly entry:  depot_done;
+  readonly file:   depot_file;
+  readonly have:   Set<number>;
+  left:            number;
+  handle:          Promise<tree_file> | null;
+}
+
 // The result of preparing the depot phase, which we subsequently pass to
 // fetch_depots() once the download operation is satisfied that we have
 // enough space to proceed.
@@ -279,11 +289,15 @@ format (j: ReadonlyMap<number, depot_done>): string
   const ds: depot_progress[] = [...j].map (([depot, d]) => ({
     depot,
     gid:      d.gid,
-    finished: [...d.finished].map (([path, size]) => ({path, size})),
-    partial:  [...d.partial].map (([path, cs]) => ({
-      path,
-      chunks: [...cs].toSorted ((a, b) => a - b),
-    })),
+    finished: [...d.finished]
+      .toSorted (([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map (([path, size]) => ({path, size})),
+    partial:  [...d.partial]
+      .toSorted (([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map (([path, cs]) => ({
+        path,
+        chunks: [...cs].toSorted ((a, b) => a - b),
+      })),
   }));
 
   return format_depot_journal (ds);
@@ -769,24 +783,11 @@ fetch_depots (deps: depot_deps,
     //
     report (done, p.total);
 
-    // We work through the depots one at a time and through each
-    // depot one file at a time. It is within a file that we fetch
-    // chunks concurrently.
-    //
-    // This keeps the number of files that we have open independent
-    // of the number of chunks that we are prepared to fetch at once.
-    // It gives us a natural point at which to record that we have
-    // finished a file, too.
-    //
+    const jobs: job[] = [];
+    const queue: {readonly job: job; readonly i: number}[] = [];
+
     for (const m of p.manifests)
     {
-      // The preparation step constructs a journal entry for every
-      // depot in the prepared manifests, including those for which
-      // we have yet to download anything.
-      //
-      // So there should be no way for us to get here without finding
-      // the corresponding entry.
-      //
       const d = p.journal.get (m.depot);
 
       if (d === undefined)
@@ -794,95 +795,101 @@ fetch_depots (deps: depot_deps,
 
       for (const f of m.files)
       {
-        // We have already established that there is nothing left
-        // to do for a finished file. Its size is included in the
-        // progress that we started with.
-        //
         if (d.finished.has (f.path))
           continue;
 
-        // Get the set of chunks that we have of this file, creating
-        // an empty one if we are starting from scratch.
-        //
-        // Note that we put the set into the journal before we start
-        // fetching any of the chunks. The workers will be adding
-        // to this same set as they write the chunks, which means
-        // that saving the journal at any point during the download
-        // will include the work they have done so far.
-        //
         const cs = d.partial.get (f.path) ?? new Set<number> ();
         d.partial.set (f.path, cs);
 
-        // Open the file at the size specified in the manifest.
-        // From this point on the workers can write the chunks as
-        // they arrive at their respective offsets in the file.
-        //
-        // In particular, there is no need to wait for a chunk
-        // earlier in the file before writing one that belongs near
-        // its end.
-        //
-        const h = value_of (await t.open (f.path, f.size));
+        const missing = [...f.chunks.keys ()].filter ((i) => !cs.has (i));
+
+        if (missing.length === 0)
+        {
+          await value_of (await t.open (f.path, f.size)).close ();
+          d.partial.delete (f.path);
+          d.finished.set (f.path, f.size);
+          await save ();
+          continue;
+        }
+
+        const j: job = {depot:  m.depot,
+                        entry:  d,
+                        file:   f,
+                        have:   cs,
+                        left:   missing.length,
+                        handle: null};
+
+        jobs.push (j);
+
+        for (const i of missing)
+          queue.push ({job: j, i});
+      }
+    }
+
+    const first: {failed: Error | null} = {failed: null};
+
+    const open = (j: job): Promise<tree_file> =>
+      j.handle ??= t.open (j.file.path, j.file.size).then (value_of);
+
+    const worker = async (): Promise<void> =>
+    {
+      for (let q = queue.shift (); q !== undefined; q = queue.shift ())
+      {
+        if (first.failed !== null)
+          return;
+
+        const j = q.job;
+        const c = j.file.chunks[q.i];
 
         try
         {
-          await fetch_file (deps, ss, m.depot, f, cs, h, sig, async (c) =>
+          if (c === undefined)
+            throw new Error (`no chunk ${String (q.i)} in ${j.file.path}`);
+
+          const h    = await open (j);
+          const data = await fetch_chunk (deps, ss, j.depot, c, sig);
+
+          value_of (await h.write (c.offset, data));
+          j.have.add (q.i);
+
+          done += c.size;
+          report (done, p.total);
+
+          if (--j.left === 0)
           {
-            // We are called here after a chunk has been written
-            // into the file and added to the set in the journal.
-            // So the progress we report corresponds to data that
-            // has actually been written.
-            //
-            // The chunks that we started out with were accounted
-            // for during preparation and fetch_file() won't call
-            // us for those.
-            //
-            done += c.size;
-            report (done, p.total);
+            j.handle = null;
+            await h.close ();
+            j.entry.partial.delete (j.file.path);
+            j.entry.finished.set (j.file.path, j.file.size);
+            await save ();
+          }
 
-            // Save the journal periodically so that an abrupt
-            // termination of the installer should cost us a
-            // relatively small amount of recently completed work.
-            //
-            // Note that this is a count across files. We save the
-            // journal separately upon finishing each file.
-            //
-            if (++pending % journal_every === 0)
-              await save ();
-          });
+          if (++pending % journal_every === 0)
+            await save ();
         }
-        finally
+        catch (e)
         {
-          // By the time fetch_file() returns (including by throwing
-          // an exception), all its workers have finished with this
-          // handle. We can now close it without any of them coming
-          // back with another chunk to write.
-          //
-          // If something went wrong during the download, then the
-          // set in the journal still describes the chunks that
-          // managed to make it into the file.
-          //
-          await h.close ();
+          first.failed ??= e instanceof Error ? e : new Error (String (e));
+          return;
         }
+      }
+    };
 
-        // Getting here means that we have every chunk of the file
-        // and are finished with its handle. We can now replace the
-        // set of chunk numbers in the journal with an entry for the
-        // whole file.
-        //
-        // Note that we make this change after closing the file.
-        // If something goes wrong before then, we still have the
-        // individual chunks recorded in the journal.
-        //
-        d.partial.delete (f.path);
-        d.finished.set (f.path, f.size);
-
-        // Save this change immediately. For a large file, in
-        // particular, this may substantially reduce the amount of
-        // information that we need to keep in the journal.
-        //
-        await save ();
+    try
+    {
+      await Promise.all (Array.from ({length: parallel_chunks}, worker));
+    }
+    finally
+    {
+      for (const j of jobs)
+      {
+        if (j.handle !== null)
+          await j.handle.then ((h) => h.close (), () => null);
       }
     }
+
+    if (first.failed !== null)
+      throw first.failed;
 
     return {kind: "done"};
   };
@@ -924,164 +931,6 @@ fetch_depots (deps: depot_deps,
       await save ().catch (() => {});
     }
   });
-}
-
-// Fetch the missing chunks of a single file.
-//
-// We give a number of workers access to the same file handle and let
-// each of them take another chunk to fetch as it becomes available
-// for work. Since the manifest tells us where each chunk belongs in
-// the file, the workers can write them in whichever order they arrive.
-//
-async function
-fetch_file (deps: depot_deps,
-            ss: session_id,
-            depot: number,
-            f: depot_file,
-            done: Set<number>,
-            h: tree_file,
-            sig: AbortSignal,
-            fetched: (c: depot_chunk) => Promise<void>): Promise<void>
-{
-  // Work out which chunks we still need before starting any of the
-  // workers. Each chunk number will occur at most once in this queue
-  // and will be taken out of it by a single worker.
-  //
-  // Note that done is the set that the caller has put into the live
-  // journal. We will add to it as we go.
-  //
-  const queue = [...f.chunks.keys ()].filter ((i) => !done.has (i));
-
-  // The first failure that we encounter amongst the workers is the
-  // one that we will eventually report to the caller.
-  //
-  // The reason we keep the failure here is that we have to wait for
-  // all the other workers before we can return control to the caller.
-  // In particular, there may be a worker waiting for a chunk from
-  // Steam that will subsequently attempt to write it using the file
-  // handle that the caller is going to close.
-  //
-  const first: {failed: Error | null} = {failed: null};
-
-  const worker = async (): Promise<void> =>
-  {
-    // Taking a chunk out of the queue doesn't involve awaiting
-    // anything, so each worker gets a distinct chunk to work on.
-    //
-    // We share the queue between the workers so that a worker that
-    // happens to finish a request early can immediately get on with
-    // another chunk. There is no need for the workers to progress
-    // through the file in lockstep.
-    //
-    for (let i = queue.shift (); i !== undefined; i = queue.shift ())
-    {
-      // If another worker ran into a problem, stop taking on any
-      // more work. A worker that was already fetching a chunk when
-      // the failure occurred may still finish writing that chunk,
-      // which is fine (we will have a little less work to do the
-      // next time around).
-      //
-      // Note that we don't cancel the outstanding requests here.
-      // We let them come to an end before returning to the caller.
-      //
-      if (first.failed !== null)
-        return;
-
-      const c = f.chunks[i];
-
-      // The queue was constructed from the indices of this very
-      // array and we haven't done anything to the array since.
-      // So we should always find the chunk here.
-      //
-      // @@ Perhaps we should treat not finding it as an internal
-      //    error since we would otherwise carry on as if the chunk
-      //    had been fetched.
-      //
-      if (c === undefined)
-        continue;
-
-      try
-      {
-        const data = await fetch_chunk (deps, ss, depot, c, sig);
-
-        // Write the chunk at its offset in the file. Note that we
-        // rely on the tree supporting concurrent positional writes
-        // through this handle. In particular, the current position
-        // of the file must have no bearing on where this write ends
-        // up.
-        //
-        // The manifest is expected to describe independent ranges
-        // of the file so that the order in which the workers perform
-        // these writes is immaterial.
-        //
-        value_of (await h.write (c.offset, data));
-
-        // Only now do we consider the chunk done. In particular,
-        // if the request to Steam succeeded but the write failed
-        // (say, we ran out of disk space), we must leave the chunk
-        // out of the journal so that it is fetched again when we
-        // resume.
-        //
-        // @@ The journal records a successful write as reported by
-        //    the tree. Recovering from a system crash where the
-        //    corresponding file data has yet to reach disk is a
-        //    somewhat different matter. Do we need to establish
-        //    an ordering between the durability of the data and
-        //    that of the journal?
-        //
-        done.add (i);
-
-        // Let the caller account for the chunk. This may involve
-        // saving the journal, in which case we wait for the write
-        // before taking another chunk from the queue.
-        //
-        // Note that if saving the journal fails, we still leave
-        // the chunk in the set since we did write it into the
-        // file successfully.
-        //
-        await fetched (c);
-      }
-      catch (e)
-      {
-        // Remember the failure and finish this worker normally.
-        // If another worker has already failed, retain that
-        // worker's failure.
-        //
-        // In particular, we don't let the exception escape from
-        // the worker since that would allow Promise.all() below
-        // to reject with some of the other workers potentially
-        // still using the file handle.
-        //
-        // Note that we preserve an Error as it is, including the
-        // stop exception that the caller will eventually interpret
-        // as the result of the depot phase.
-        //
-        first.failed ??= e instanceof Error ? e : new Error (String (e));
-
-        return;
-      }
-    }
-  };
-
-  // Start the workers and wait for all of them to finish. They may
-  // well finish without having fetched anything (for example, there
-  // may be only one missing chunk in the file).
-  //
-  // Note that the workers themselves deal with the expected failures
-  // and record the first one for us. So under these circumstances
-  // Promise.all() will wait for every worker, including those that
-  // were still fetching a chunk at the point where another worker
-  // failed.
-  //
-  await Promise.all (Array.from ({length: parallel_chunks}, worker));
-
-  // Nobody should be using the file handle any more. We can now
-  // propagate the failure, if any, to the caller, which will close
-  // the handle and, on its way out, attempt to save the journal
-  // with all the chunks that the workers managed to write.
-  //
-  if (first.failed !== null)
-    throw first.failed;
 }
 
 // Fetch a single chunk, making a limited number of additional attempts
