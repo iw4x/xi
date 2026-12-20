@@ -63,3 +63,42 @@ test.each ([10182, 10183, 10184]) ("without depot %i, no game", (d) =>
 
   expect (select_depots (owning ([10190], rest))).toBe (null);
 });
+
+test.each ([
+  {language: "Russian",  depot: 10189, manifest: "928497548174604501",
+   size:     7830654740},
+  {language: "German",   depot: 10193, manifest: "8794395590069375614",
+   size:     7779916422},
+  {language: "Japanese", depot: 10192, manifest: "2226474644407549761",
+   size:     7708259413},
+]) ("without English, the game is in $language", (l) =>
+{
+  const r = select_depots (owning ([10190], [10182, l.depot, 10184]));
+
+  expect (r).toEqual ({
+    depots: [
+      game[0],
+      {depot: l.depot, manifest: l.manifest, size: l.size},
+      game[2],
+    ],
+    size:   4342862075 + l.size + 6378247,
+  });
+});
+
+test ("English comes first, then Russian, German, and Japanese", () =>
+{
+  const pick = (depots: readonly number[]): number | undefined =>
+    select_depots (owning ([10190], [10182, 10184, ...depots]))
+      ?.depots[1]?.depot;
+
+  expect (pick ([10192, 10193, 10189, 10183])).toBe (10183);
+  expect (pick ([10192, 10193, 10189])).toBe (10189);
+  expect (pick ([10192, 10193])).toBe (10193);
+  expect (pick ([10192])).toBe (10192);
+});
+
+test ("without a language we install, no game", () =>
+{
+  expect (select_depots (owning ([10190], [10182, 10184, 10185, 10187])))
+    .toBe (null);
+});

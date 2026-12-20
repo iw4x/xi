@@ -42,75 +42,113 @@ import type {
 //
 export const multiplayer_app = 10190;
 
-// A depot at a particular manifest, which is how we specify the version
-// of the depot that we want to install. We keep the total size of the
-// files in the manifest here so that we can establish how much space an
-// installation will require without having to fetch the manifests from
-// Steam first.
+// For the purposes of constructing an installation, we distinguish
+// between the depots that have to be present in every installation and
+// those whose inclusion depends on what we can establish about the
+// Steam account.
 //
-// Note that the depot id and the manifest id, though both numbers as
-// far as Steam is concerned, are of different types here. The manifest
-// id is a 64-bit integer and converting it to a JavaScript number could
-// lose some of the low bits. Seeing that we only ever use it to refer
-// to a particular manifest, we can keep it in the decimal representation
-// that we get from Steam.
+// In particular, we need all the base depots and a single language
+// depot to put together what we consider a complete installation of
+// the base game. The DLC depots can be considered independently of
+// one another and their inclusion is subject to ownership of the
+// corresponding DLC application.
 //
-// If the depot contains DLC content, we need to know the application id
-// of the DLC in question so that we can establish whether the account
-// we are installing the game with is entitled to it. We can leave such
-// a depot out of the installation and still end up with a working game.
+type depot_role =
+  {readonly kind: "base"} |
+  {readonly kind: "language"} |
+  {readonly kind: "dlc"; readonly app: number};
+
+// A depot at a particular manifest. In Steam terminology the manifest
+// identifies a particular revision of the contents of a depot. By
+// recording the manifest IDs here we can arrange for every installation
+// of IW4x to be based on a known revision of MW2.
 //
-// For the depots that make up the base game this member is null, which
-// we take to mean that we cannot proceed with the installation if the
-// account does not have access to the depot (see select_depots() below).
+// We keep the total size of the files in the manifest here for a somewhat
+// pragmatic reason. At the time we are asking the user where they would
+// like to install the game, we would quite like to know whether there is
+// sufficient space at the proposed location. Having the size here allows
+// us to work this out without having to retrieve the manifests from
+// Steam at that point.
+//
+// Note that the depot and manifest IDs, both integers as far as Steam
+// is concerned, have different representations here. A manifest ID can
+// occupy all 64 bits of an unsigned integer and so cannot in general be
+// represented exactly by a JavaScript number.
+//
+// Seeing that we only ever need the manifest ID to refer to the manifest
+// in question, there is little to be gained from converting it to a
+// numerical representation in the first place. We therefore retain the
+// decimal representation in which we obtained it from Steam.
 //
 interface pinned_depot
 {
   readonly depot:    number;
   readonly manifest: string;
   readonly size:     number;
-  readonly dlc:      number | null;
+  readonly role:     depot_role;
 }
 
-// The set of depots as listed in the multiplayer application's appinfo
-// on 2026-12-10, with each depot pinned to the manifest that was on its
-// public branch at the time.
+// The depots listed in the multiplayer application's appinfo as of
+// 2026-12-10. Each depot is pinned to the manifest associated with the
+// public branch on that date.
 //
-// Note that the choice of depots is independent of the platform we
-// are installing on. In particular, on Linux we run the Windows
-// version of IW4x under Proton and expect to find the same game files
-// as we would on Windows.
+// Note that the choice of depots is independent of the platform on
+// which we are installing the game. In particular, on Linux we run
+// the Windows version of IW4x under Proton. As far as the game content
+// is concerned, there is no reason for the resulting installation to
+// differ from one produced on Windows.
 //
-// We only install the English version of the game for now. There
-// are assumptions about the language of the game content in the
-// IW4x server and in some of the mods that people run on it, so
-// installing the game in the user's preferred language is not
-// necessarily going to result in a usable installation.
+// There is a slight complication with the way the game content is
+// distributed in that a fair amount of it is language-dependent.
+// Steam distributes this part of the content in separate depots and
+// we have to select one of them when constructing the installation.
 //
-// The first three depots give us everything we need to run the game.
-// The remaining two correspond to the DLC and are only included in
-// the installation if the Steam account is entitled to them.
+// For the time being we prefer the English depot whenever the account
+// has access to it. There are assumptions about the language of certain
+// game assets in the IW4x server and, quite possibly, in some of the mods
+// people run on it. It would seem prudent to retain some control over
+// which version of these assets ends up in the installation until we
+// have a better idea of how much of IW4x depends on this.
 //
-// When updating this table for a newer build of MW2, make sure the
-// size of each depot corresponds to the manifest we are pinning it
-// to. It is quite easy to get these out of step if, for example, we
-// change a manifest id and leave the size from the previous build
-// in place. We would then be working out the space requirements for
-// an installation that we are no longer going to perform.
+// Note that the table below describes the set of depots from which an
+// installation may be constructed. Of the four language depots listed
+// here we will install at most one. The last two depots correspond to
+// the DLC and will only be included in the plan if the Steam account
+// is entitled to their content (see select_depots() below).
 //
-// @@ Can an account that purchased MW2 in another language access
-//    the English depots? From what we have tested so far, it was
-//    possible to download most of the other language depots with
-//    an account that owns the English version (with the exception
-//    of Japanese, if memory serves). We should check whether the
-//    reverse is true as well.
+// When changing the manifest ID of a depot, make sure to update its size
+// at the same time. It is fairly easy for the two to get out of step
+// since nothing about the manifest ID itself allows us to establish the
+// size of the associated content. Such a discrepancy may go unnoticed
+// until someone attempts an installation on a filesystem with relatively
+// little free space.
 //
+// @@ Can an account that purchased a localized edition of MW2 access
+//    the English depot? From the testing done so far, an account with
+//    the English edition could download most of the other language
+//    depots (with the exception of Japanese, if memory serves).
+//    We still need to establish whether the reverse holds.
+//
+const base:     depot_role = {kind: "base"};
+const language: depot_role = {kind: "language"};
+
 const pinned_depots: readonly pinned_depot[] = [
-  {depot: 10182, manifest: "4763212243329962648", size: 4342862075, dlc: null},
-  {depot: 10183, manifest: "7912706349157053103", size: 7752583665, dlc: null},
-  {depot: 10184, manifest: "5097141936470808264", size: 6378247,    dlc: null},
-  {depot: 10195, manifest: "7626146015215533965", size: 353616082,  dlc: 10195},
-  {depot: 10196, manifest: "2285673490395439658", size: 373547218,  dlc: 10196},
+  {depot: 10182, manifest: "4763212243329962648", size: 4342862075,
+   role:  base},
+  {depot: 10183, manifest: "7912706349157053103", size: 7752583665,
+   role:  language},
+  {depot: 10189, manifest: "928497548174604501",  size: 7830654740,
+   role:  language},
+  {depot: 10193, manifest: "8794395590069375614", size: 7779916422,
+   role:  language},
+  {depot: 10192, manifest: "2226474644407549761", size: 7708259413,
+   role:  language},
+  {depot: 10184, manifest: "5097141936470808264", size: 6378247,
+   role:  base},
+  {depot: 10195, manifest: "7626146015215533965", size: 353616082,
+   role:  {kind: "dlc", app: 10195}},
+  {depot: 10196, manifest: "2285673490395439658", size: 373547218,
+   role:  {kind: "dlc", app: 10196}},
 ];
 
 // The part of the above table that pertains to a particular Steam
@@ -147,11 +185,20 @@ export interface depot_selection
 export function
 select_depots (owns: steam_ownership): depot_selection | null
 {
+  const lang = pinned_depots.find ((p) => p.role.kind === "language" &&
+                                          owns.owns_depot (p.depot));
+
+  if (lang === undefined)
+    return null;
+
   const depots: depot_plan[] = [];
   let size = 0;
 
   for (const p of pinned_depots)
   {
+    if (p.role.kind === "language" && p !== lang)
+      continue;
+
     // The information we get from Steam about what the account owns
     // comes from the packages for which the account has licenses.
     // A package can specify which depots it gives access to and it
@@ -181,7 +228,7 @@ select_depots (owns: steam_ownership): depot_selection | null
     // later when we try to obtain it.
     //
     const has = owns.owns_depot (p.depot) ||
-                (p.dlc !== null && owns.owns_app (p.dlc));
+                (p.role.kind === "dlc" && owns.owns_app (p.role.app));
 
     if (!has)
     {
@@ -205,7 +252,7 @@ select_depots (owns: steam_ownership): depot_selection | null
       //    explain to the user why we cannot install the game
       //    they quite legitimately own.
       //
-      if (p.dlc === null)
+      if (p.role.kind !== "dlc")
         return null;
 
       // A missing DLC depot, on the other hand, is quite normal.
