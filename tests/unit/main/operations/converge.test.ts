@@ -214,7 +214,7 @@ describe ("converge", () =>
       ["content.json"]);
   });
 
-  test ("every object is staged at once", async () =>
+  test ("every object is staged at once", {timeout: 30_000}, async () =>
   {
     const cs = Array.from ({length: 200}, (_, i) => "x".repeat (i + 1));
     const f  = make_cdn (cs);

@@ -347,8 +347,8 @@ describe ("placing files", () =>
   test ("set_mode gives a file its bit, and stat reports it", async () =>
   {
     const t   = make_tree ();
-    const bit = (b: boolean): boolean | null =>
-      process.platform === "win32" ? null : b;
+    const bit = (b: boolean): boolean =>
+      (file_mode (b ? 0o755 : 0o644) & 0o111) !== 0;
 
     await put ("linux/companion", "x");
     await chmod (join (root, "linux/companion"), 0o644);
