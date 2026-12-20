@@ -37,6 +37,10 @@ interface system
   refused?:          readonly string[];
 
   running?:          readonly boolean[];
+
+  companion?:        boolean;
+  active?:           readonly boolean[];
+  locked?:           boolean;
 }
 
 interface fake
@@ -51,6 +55,7 @@ const exe         = `${root}/iw4x.exe`;
 const windows     = {...installed, root: "C:\\Games\\IW4x"};
 const windows_exe = "C:\\Games\\IW4x\\iw4x.exe";
 const proton      = `${steam}/steamapps/common/Proton 9.0/proton`;
+const companion   = `${root}/linux/companion`;
 
 function
 ignore (): void
@@ -69,6 +74,7 @@ make_fake (y: system): fake
   const log: string[] = [];
   const probes  = [...(y.probes ?? [])];
   const running = [...(y.running ?? [])];
+  const active  = [...(y.active ?? [])];
   const files   = new Set ([
     exe,
     windows_exe,
@@ -121,6 +127,21 @@ make_fake (y: system): fake
       {
         log.push ("pgrep");
         return Promise.resolve (running.shift () ?? true);
+      },
+      is_file:         (p): Promise<boolean> =>
+        Promise.resolve (y.companion === true && p === companion),
+      make_executable: (p): Promise<void> =>
+      {
+        log.push (`chmod ${p}`);
+
+        return y.locked === true
+          ? Promise.reject (new Error ("EPERM"))
+          : Promise.resolve ();
+      },
+      companion_active: (): Promise<boolean> =>
+      {
+        log.push ("companion?");
+        return Promise.resolve (active.shift () ?? false);
       },
       which:           (): Promise<string | null> => Promise.resolve (
         y.wine === undefined ? "/usr/bin/wine" : y.wine),
@@ -276,6 +297,117 @@ describe ("Proton", () =>
         "_v2-entry-point --verb=waitforexitandrun -- " +
         `${proton} waitforexitandrun ${exe}`,
     ]);
+  });
+
+  test ("restarts Steam through Companion for its module", async () =>
+  {
+    const f = make_fake ({files: [probe],
+                          companion: true,
+                          active: [false, false, true]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([
+      "companion?",
+      `chmod ${companion}`,
+      `start ${companion} --steam`,
+      "companion?",
+      "wait 500",
+      "companion?",
+      `run ${proton} run ${probe} check`,
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("leaves Steam alone when Companion is active", async () =>
+  {
+    const f = make_fake ({files: [probe], companion: true, active: [true]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([
+      "companion?",
+      `run ${proton} run ${probe} check`,
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("leaves a Steam that started Xi without Companion alone", async () =>
+  {
+    const f = make_fake ({files: [probe],
+                          companion: true,
+                          started_by_steam: true});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual (["companion?",
+                                       `start ${proton} run ${exe}`]);
+  });
+
+  test ("starts the client when Companion never comes up", async () =>
+  {
+    const f = make_fake ({files: [probe], companion: true});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.filter ((l) => l === "wait 500")).toHaveLength (360);
+    expect (f.log.at (-1)).toBe (`start ${proton} run ${exe}`);
+  });
+
+  test ("starts the client when Companion won't start", async () =>
+  {
+    const f = make_fake ({files: [probe],
+                          companion: true,
+                          refused: [companion]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2, 5)).toEqual (["companion?",
+                                          `chmod ${companion}`,
+                                          `start ${companion} --steam`]);
+    expect (f.log.at (-1)).toBe (`start ${proton} run ${exe}`);
+  });
+
+  test ("starts Steam through Companion when the probe fails", async () =>
+  {
+    const f = make_fake ({files: [probe],
+                          companion: true,
+                          probes: [1, 0],
+                          active: [true, true]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2)).toEqual ([
+      "companion?",
+      `run ${proton} run ${probe} check`,
+      `chmod ${companion}`,
+      `start ${companion} --steam`,
+      "companion?",
+      "wait 5000",
+      `run ${proton} run ${probe} check`,
+      `start ${proton} run ${exe}`,
+    ]);
+  });
+
+  test ("starts Companion even when its bits can't be set", async () =>
+  {
+    const f = make_fake ({files: [probe],
+                          companion: true,
+                          locked: true,
+                          active: [false, true]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.slice (2, 5)).toEqual (["companion?",
+                                          `chmod ${companion}`,
+                                          `start ${companion} --steam`]);
+  });
+
+  test ("never uses Companion with the Flatpak Steam", async () =>
+  {
+    const flatpak = "/home/u/.var/app/com.valvesoftware.Steam/.local/share/" +
+                    "Steam";
+    const f = make_fake ({steam: flatpak,
+                          companion: true,
+                          files: [`${flatpak}/steamapps/common/Proton 9.0/` +
+                                  "proton"]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).not.toContain ("companion?");
+    expect (f.log).toContain ("start steam");
   });
 
   const three = "tries Steam three times on the Deck, then starts anyway";

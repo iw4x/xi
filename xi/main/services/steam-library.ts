@@ -225,22 +225,41 @@ export class file_steam_library implements steam_library
                           0o644);
     }
 
-    // The rest of the work concerns files belonging to Steam and has
-    // to go through the usual library change procedure.
+    // From this point on we are dealing with files that belong to Steam
+    // and whose contents may have been modified since we last added an
+    // entry to the library. We want to make the change using whatever
+    // state we find on disk at the time of the operation.
     //
-    return this.#change ((l) => this.#add (l, root));
+    // We leave this part to change() and supply the function that adds
+    // the entry to an account's existing list. Note that we capture root
+    // here since the entry needs to refer to this particular installation
+    // of IW4x.
+    //
+    // We supply the companion directory separately since there is some
+    // work associated with adding an installation to the Steam library
+    // that needs to be carried out outside the account's list of entries.
+    //
+    return this.#change ((l) => this.#add (l, root),
+                         join (root, "linux", "companion"));
   }
 
   remove (): Promise<library_result>
   {
-    // There is a fair amount in common between adding something to
-    // the library and removing it, most of it having to do with
-    // getting access to the on-disk state of Steam's library.
+    // Much of what we need to do when removing an entry from the library
+    // is the same as what we do when adding one. In both cases we need
+    // to get hold of the current on-disk state of the library for each
+    // Steam account before we can establish what its new state should be.
     //
-    // The only part that differs here is how we arrive at the
-    // desired contents of each account's list.
+    // Note that there may be entries in an account's library that have
+    // appeared since we last made a change to it. So we want to base
+    // the removal on whatever contents we find at the time of the
+    // operation, preserving the entries that have nothing to do with Xi.
     //
-    return this.#change ((l) => this.#remove (l));
+    // We leave the mechanics of changing the library to change() and
+    // supply a function that describes what we would like to have in
+    // each account's list once the operation is complete.
+    //
+    return this.#change ((l) => this.#remove (l), null);
   }
 
   async missing (): Promise<boolean>
@@ -292,11 +311,17 @@ export class file_steam_library implements steam_library
     return false;
   }
 
-  // Arrange for the change described by f() to be made to each account's
-  // list. The function may be called more than once for a given account
-  // (see below).
+  // Arrange for the change described by f() to be made to the library
+  // of each Steam account found on this machine.
   //
-  async #change (f: (l: list) => change): Promise<library_result>
+  // Note that f() may be called more than once for a given account
+  // (see below). In particular, it should be prepared to establish the
+  // desired contents of the list anew each time it is called. The list
+  // supplied on a subsequent call need not have the same contents as
+  // the one supplied initially.
+  //
+  async #change (f: (l: list) => change,
+                 companion: string | null): Promise<library_result>
   {
     const steam = await this.#io.find_steam_root ();
 
@@ -380,18 +405,28 @@ export class file_steam_library implements steam_library
     for (const c of (await read_lists (steam)).map (f).filter (changes))
       await this.#apply (c);
 
-    // Restore Steam to its previous running state. If the user did
-    // not have Steam running to begin with, there is no reason for us
-    // to start it.
+    // If we had to shut down Steam to make the change to the library,
+    // then we would like to leave the user with Steam running again.
+    // In particular, we should only do this if Steam was running when
+    // we started the operation. The user may have deliberately shut
+    // down Steam prior to running Xi, in which case there is no reason
+    // for us to start it here.
     //
-    // @@ Should probably arrange for this to happen in the exceptional
-    //    case as well. For example, a failure to write one of the
-    //    artwork files above currently leaves Steam shut down. We
-    //    would need to take some care to retain the original error
-    //    if starting Steam then fails.
+    // @@ We should probably arrange for this to happen in the exceptional
+    //    case as well. Consider what happens if we successfully shut down
+    //    Steam but then fail to write one of the artwork files above.
+    //    We will propagate the error to the caller without ever getting
+    //    here, leaving Steam shut down as a side effect of the failed
+    //    library change.
+    //
+    //    One complication with arranging for the restart during exception
+    //    handling is that starting Steam may itself fail. We would then
+    //    have two failures to account for, with the caller still needing
+    //    to know what prevented us from completing the library change
+    //    in the first place.
     //
     if (closed)
-      await p.start (steam);
+      await p.start (steam, companion);
 
     return {kind: "done"};
   }

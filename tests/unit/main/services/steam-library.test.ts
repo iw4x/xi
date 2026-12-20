@@ -115,9 +115,9 @@ make_steam (running: boolean,
         asked = true;
         return Promise.resolve ();
       },
-      start: (r): Promise<void> =>
+      start: (r, c): Promise<void> =>
       {
-        calls.push (`start ${r}`);
+        calls.push (c === null ? `start ${r}` : `start ${r} ${c}`);
         return Promise.resolve ();
       },
     },
@@ -256,8 +256,20 @@ describe ("adding", () =>
 
     expect (await make_library (s).add (root)).toEqual ({kind: "done"});
     expect (s.calls.filter ((c) => c !== "running")).toEqual (
-      [`shutdown ${steam}`, `start ${steam}`]);
+      [`shutdown ${steam}`,
+       `start ${steam} ${join (root, "linux", "companion")}`]);
     expect ((await read_entries ()).length).toBe (2);
+  });
+
+  test ("a removal starts Steam again without Companion", async () =>
+  {
+    await make_library (make_steam (false)).add (root);
+
+    const s = make_steam (true, 2);
+
+    expect (await make_library (s).remove ()).toEqual ({kind: "done"});
+    expect (s.calls.filter ((c) => c !== "running")).toEqual (
+      [`shutdown ${steam}`, `start ${steam}`]);
   });
 
   test ("the lists are read again once Steam has exited", async () =>

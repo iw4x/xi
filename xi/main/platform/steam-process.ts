@@ -49,7 +49,7 @@ export interface steam_process
   // exited before proceeding with any changes to its files.
   //
   shutdown (root: string): Promise<void>;
-  start (root: string): Promise<void>;
+  start (root: string, companion: string | null): Promise<void>;
 }
 
 // The system-specific part of the implementation. Keeping this separate
@@ -277,7 +277,73 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // arguments. In particular, we leave it to Steam to restore whatever
     // session it had before we asked it to exit.
     //
-    start: (root) => run (root, []),
+    start: async (root, companion): Promise<void> =>
+    {
+      // Normally there isn't much to starting Steam again. We invoke it
+      // without any arguments and leave it to Steam to restore whatever
+      // session it had before we asked it to exit.
+      //
+      // There is however some complication on Linux in that the Companion
+      // module needs to be loaded into the Steam process at startup (on
+      // Windows the game takes care of loading it into an already running
+      // Steam process).
+      //
+      // Now, since we have gone to the trouble of shutting down Steam in
+      // order to modify its library, we might as well arrange for Companion
+      // to be loaded when starting it again. This saves the user from
+      // having to restart Steam once more to have IW4x appear under its
+      // own name in their friends' game activity.
+      //
+      // The companion executable that comes with the Linux installation
+      // of IW4x already knows how to do this. It locates the Companion
+      // module relative to itself, prepares LD_PRELOAD, and executes the
+      // Steam command with the resulting environment.
+      //
+      // Note that it is quite possible for the companion executable to
+      // have disappeared by the time we get here. If we are removing an
+      // IW4x installation, for example, we may have shut down Steam back
+      // when the executable was still there. By the time we get around
+      // to starting Steam again, there may be no IW4x installation left.
+      // We still owe the user a running Steam client in this case.
+      //
+      // There is the Flatpak case to account for as well. The companion
+      // executable currently knows how to start the native Linux Steam
+      // client. If the library we have been dealing with belongs to a
+      // Flatpak installation, we leave it to run() below to start the
+      // corresponding Steam client.
+      //
+      // @@ The companion executable finds the Steam command independently
+      //    of us (see start_steam() in companion.cxx). What we are after
+      //    here is the same Steam installation whose library we have just
+      //    modified. For now we assume the two coincide. Perhaps we should
+      //    have a way of passing the Steam command we have resolved to the
+      //    companion executable?
+      //
+      if (companion !== null              &&
+          io.platform !== "win32"         &&
+          !root.includes (`/${flatpak}/`) &&
+          await io.executable (companion))
+      {
+        // The --steam option gets the companion executable to do the
+        // necessary preparatory work and then replace its process image
+        // with that of the Steam command. From this point on, the process
+        // is subject to the usual Steam startup procedure.
+        //
+        // Note that by the time detach() returns, Steam may still be some
+        // way away from being usable. In fact, for all we know, the companion
+        // executable may still be looking for the Steam command. This is
+        // sufficient for our purposes here since we are done modifying
+        // the Steam library and have no further business with the client.
+        //
+        await io.detach (companion, ["--steam"]);
+        return;
+      }
+
+      // Start Steam the usual way. The absence of Companion at this point
+      // has no bearing on whether Steam itself needs to be started again.
+      //
+      await run (root, []);
+    },
   };
 }
 

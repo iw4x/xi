@@ -9,9 +9,11 @@ import {
 
 import {
   access,
+  chmod,
   mkdir,
   readdir,
   readFile,
+  stat,
   writeFile,
 } from "node:fs/promises";
 
@@ -105,6 +107,10 @@ import {
 import {
   find_steam_root,
 } from "./main/platform/steam-root";
+
+import {
+  make_companion_active,
+} from "./main/platform/companion";
 
 import {
   is_steam_deck,
@@ -2053,6 +2059,11 @@ main (): Promise<void>
 
       is_deck:          is_steam_deck,
       steam_running:    steam_process_running,
+
+      is_file:          (path): Promise<boolean> =>
+        stat (path).then ((s) => s.isFile (), () => false),
+      make_executable:  (path): Promise<void> => chmod (path, 0o755),
+      companion_active: make_companion_active (),
 
       // Find an executable using the PATH inherited by Xi. This is
       // the environment in which we will subsequently try to use

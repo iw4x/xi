@@ -104,6 +104,10 @@ export interface launch_deps
   readonly is_deck:       () => Promise<boolean>;
   readonly steam_running: () => Promise<boolean>;
 
+  readonly is_file:          (path: string) => Promise<boolean>;
+  readonly make_executable:  (path: string) => Promise<void>;
+  readonly companion_active: () => Promise<boolean>;
+
   // Search PATH for the specified program and return its path, if found.
   // We use this to establish whether there is a Wine installation to
   // fall back on before attempting to start anything through it.
@@ -144,6 +148,11 @@ const probe = "iw4x-steam.exe";
 //    with a smaller interval between attempts.
 //
 const steam_wait_ms = 5000;
+
+const companion_poll_ms = 500;
+const companion_polls   = 360;
+
+const flatpak = "com.valvesoftware.Steam";
 
 // The operation has no value to return on success. Once the process
 // has been started, the caller is free to do whatever it normally
@@ -286,11 +295,103 @@ make_launch (
     }
   };
 
-  // Make an attempt at starting the native Steam client and give it
-  // some time to get going.
+  // Start the native Steam client with Companion loaded and wait for an
+  // indication from Companion that it has become active.
   //
-  const start_steam = async (root: string): Promise<void> =>
+  const start_companion = async (root: string,
+                                 companion: string): Promise<boolean> =>
   {
+    try
+    {
+      await deps.make_executable (companion);
+    }
+    catch (e)
+    {
+      deps.log.error ("unable to make companion executable", e,
+                      {file: companion});
+    }
+
+    // Recall that on Linux we need to arrange for the Companion module
+    // to be loaded at the time the Steam client starts. The Companion
+    // executable knows how to go about this given the --steam option.
+    // In particular, it takes care of preparing LD_PRELOAD with the
+    // appropriate path to the Companion module before executing Steam.
+    //
+    // Note that having successfully started this executable tells us
+    // very little about how far Steam has got with its initialization.
+    // It is quite possible that by the time started() returns, the
+    // Companion module hasn't even been loaded yet.
+    //
+    if (!await started ({file: companion,
+                         args: ["--steam"],
+                         cwd:  root,
+                         env:  deps.env}))
+      return false;
+
+    // Once loaded into the Steam client, Companion acquires a file lock
+    // that it holds for the duration of its lifetime in the process.
+    // This gives us something fairly inexpensive to check periodically
+    // from here without having to know much about the initialization
+    // sequence of the Steam client itself.
+    //
+    // Give Companion a reasonable amount of time to appear. How long
+    // this actually takes may depend quite considerably on what Steam
+    // needs to do on startup. For example, it may have an update to
+    // apply before it gets around to starting the actual client.
+    //
+    // Note that we perform the first check without any delay since
+    // there is little point in waiting an additional interval if
+    // Companion has already become active.
+    //
+    for (let i = 0; i < companion_polls; i++)
+    {
+      if (await deps.companion_active ())
+      {
+        deps.log.info ("companion is active in steam");
+        return true;
+      }
+
+      await deps.wait (companion_poll_ms);
+    }
+
+    // At this point we have run out of time waiting for Companion to
+    // acquire its lock. Steam may well still be in the process of
+    // starting up and Companion could become active shortly after
+    // returning from here.
+    //
+    // For now, report this as a warning since we haven't established
+    // that starting Steam itself has failed.
+    //
+    deps.log.warn ("companion did not become active in steam");
+    return false;
+  };
+
+  const start_steam = async (root: string,
+                             companion: string | null): Promise<void> =>
+  {
+    if (companion !== null)
+    {
+      // There is still some initialization that Steam may have to go
+      // through after Companion has become active in its process.
+      // Give Steam some additional time to get going before returning
+      // to the caller.
+      //
+      // Note that we do this regardless of whether we managed to
+      // establish the presence of Companion in the running client.
+      // The boolean returned by start_companion() is currently of
+      // no consequence to this operation.
+      //
+      // @@ Should we distinguish the case where we couldn't start
+      //    the Companion executable from the one where we merely
+      //    ran out of time waiting for its module to become active?
+      //    In the former case we may have made no progress whatsoever
+      //    in starting Steam.
+      //
+      await start_companion (root, companion);
+      await deps.wait (steam_wait_ms);
+      return;
+    }
+
     // We expect the native Steam installation to provide the steam
     // command on PATH. Starting it in this way should work both for
     // a Steam that is yet to be started and for one that is already
@@ -523,6 +624,21 @@ make_launch (
       // another steam command from within that environment seems
       // rather pointless.
       //
+      const file      = path.join (root, "linux", "companion");
+      const companion =
+        !steam.includes (`/${flatpak}/`) && await deps.is_file (file)
+          ? file
+          : null;
+
+      if (companion !== null && !await deps.companion_active ())
+      {
+        if (deps.started_by_steam)
+          deps.log.warn ("steam started xi without companion, " +
+                         "so friends won't see the game being played");
+        else
+          await start_companion (root, companion);
+      }
+
       if (!deps.started_by_steam)
       {
         if (deck)
@@ -543,7 +659,7 @@ make_launch (
           //    the Deck and a regular Linux installation.
           //
           for (let i = 0; i < 3 && !await deps.steam_running (); i++)
-            await start_steam (root);
+            await start_steam (root, companion);
 
           // Note that there is no check following the last attempt.
           // We are going to try starting the client regardless and
@@ -582,7 +698,7 @@ make_launch (
           //
           if (!await deps.exists (p) || await check () !== 0)
           {
-            await start_steam (root);
+            await start_steam (root, companion);
 
             // If we have the means of checking, see whether starting
             // Steam has made any difference.
