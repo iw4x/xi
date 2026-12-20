@@ -1106,6 +1106,20 @@ make_steam_client (o: steam_client_options,
     owns_app:   (id) => u.ownsApp (id),
     owns_depot: (id) => u.ownsDepot (id),
 
+    licenses: () => u.licenses.map ((l) =>
+    {
+      const p = u.picsCache.packages[String (l.package_id)]?.packageinfo;
+
+      return {
+        package:   l.package_id,
+        flags:     l.flags,
+        territory: l.territory_code,
+        country:   l.purchase_country_code,
+        apps:      p ? p.appids ?? [] : null,
+        depots:    p ? p.depotids ?? [] : null,
+      };
+    }),
+
     // We install the game from the public branch. By the time we get
     // here, the service has established which manifest it wants from
     // the depot.

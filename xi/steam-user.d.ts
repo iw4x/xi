@@ -141,21 +141,65 @@ declare module "steam-user"
         callback: (code: string) => void,
         last_code_wrong: boolean) => void): this;
 
-    // These are queries against the ownership information that steam-user
-    // has already accumulated for the account. There is no request to
-    // Steam associated with either of these calls, which explains why
-    // they can return a boolean directly.
+    // Both of these functions consult the ownership information that
+    // steam-user has accumulated for the account in the course of
+    // establishing the session with Steam.
     //
-    // Note that calling either of them before ownershipCached is a bug
-    // in the caller. At that point we cannot reliably establish that the
-    // account does not own the requested content.
+    // Note that there is no communication with Steam involved in
+    // answering either of these queries. This is why we can get an
+    // answer synchronously and, more importantly, why we have to be
+    // somewhat careful about when we start calling these functions.
     //
-    // We check depot ownership separately since knowing that the account
-    // owns an app does not necessarily tell us which of its depots the
-    // account is entitled to download.
+    // In particular, the caller must wait for ownershipCached before
+    // attempting to establish ownership of anything. Up until that
+    // point a negative answer could simply mean that steam-user has
+    // yet to obtain the information from which it can derive an answer.
+    //
+    // We need the depot ownership query in addition to the application
+    // one since there can be some variation in which depots of an
+    // application Steam makes available to an account depending on
+    // which package the account owns.
     //
     ownsApp (id: number): boolean;
     ownsDepot (id: number): boolean;
+
+    // Steam reports the account's licenses in terms of package IDs.
+    // To establish what a particular license entitles the account to,
+    // we need to obtain the information about the corresponding package
+    // (see picsCache below).
+    //
+    // We are primarily interested in this information for diagnostic
+    // purposes. Should ownsApp() return a surprising result for an
+    // account, it would be useful to be able to see what licenses
+    // Steam has issued to it in connection with the game.
+    //
+    readonly licenses: readonly {
+      readonly package_id:            number;
+      readonly flags:                 number;
+      readonly territory_code:        number;
+      readonly purchase_country_code: string;
+    }[];
+
+    // The portion of the PICS cache that is of interest to us.
+    //
+    // Note that having a license for a package doesn't necessarily mean
+    // that steam-user has a corresponding entry in this cache. And the
+    // presence of an entry doesn't necessarily mean that it contains
+    // package information.
+    //
+    // We account for these cases separately when extracting information
+    // from the cache. In particular, we want to be able to distinguish
+    // a package that we have established to contain no depots from one
+    // for which we have been unable to obtain the list of depots.
+    //
+    readonly picsCache: {
+      readonly packages: Readonly<Record<string, {
+        readonly packageinfo?: {
+          readonly appids?:   readonly number[];
+          readonly depotids?: readonly number[];
+        } | null;
+      } | undefined>>;
+    };
 
     // Retrieve a particular revision of a depot. By the time we get here
     // we already know the manifest ID: Xi pins the one it installs.

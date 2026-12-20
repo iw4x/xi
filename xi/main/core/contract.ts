@@ -1419,23 +1419,83 @@ export type steam_result<value> =
   | {readonly kind: "failed"; readonly error: steam_error}
   | {readonly kind: "cancelled"};
 
-// What Steam has told us about the account's licenses.
+// What Steam has told us about the account's ownership of applications
+// and depots.
 //
-// We expose the ownership information in terms of the questions the
-// planning operation needs to ask of it. There is no need for the
-// operation to know how steam-user represents the account's licenses
-// or how we arrived at the answers from them.
+// The information we obtain from Steam is expressed largely in terms
+// of the packages for which the account has licenses. For the purposes
+// of planning an installation, we are interested in what ownership
+// of these packages entitles the account to.
 //
-// Note that being able to answer these questions presupposes that we
-// have received the ownership information from Steam. The absence of
-// a response from Steam cannot be taken to mean that the account does
-// not own the game.
+// We expose this information in the form of queries so that the planning
+// operation can concern itself with the requirements of the game. In
+// particular, it needn't have any knowledge of how steam-user represents
+// the account's licenses or how the contents of the corresponding
+// packages are obtained.
+//
+// There is an important distinction between having established that the
+// account does not own something and having been unable to obtain the
+// ownership information in the first place. By the time we have an
+// instance of steam_ownership, we expect to have successfully obtained
+// sufficient information from Steam to make these determinations.
+//
+// If, for example, the connection to Steam was lost in the course of
+// obtaining this information, the operation responsible for constructing
+// steam_ownership must deal with this as a failure of the query.
 //
 export interface steam_ownership
 {
+  // Application ownership is what we are primarily interested in when
+  // establishing whether the account owns MW2 or one of its DLCs.
+  //
   owns_app (id: number): boolean;
 
+  // Having established ownership of an application, we may still need
+  // to know which of the depots associated with it are available to
+  // the account. This is of particular interest to us in the case of
+  // the language-specific depots, of which we need to select one when
+  // constructing an installation of MW2.
+  //
   owns_depot (id: number): boolean;
+
+  // Make the underlying license information available for diagnostics.
+  //
+  // In particular, should the ownership determination above produce
+  // a surprising result for a particular account, we would quite like
+  // to know what Steam actually reported about the account's licenses
+  // without having to reproduce the circumstances under which the
+  // determination was made.
+  //
+  licenses (): readonly steam_license[];
+}
+
+// A license held by the account together with what we managed to
+// establish about the contents of the corresponding Steam package.
+//
+// We retain some of the information from the license that isn't
+// immediately useful to the planning operation. There may, for example,
+// be some peculiarity in the way Steam issues licenses for regional
+// editions of MW2 that we will only become aware of once someone tries
+// to install the game using such an account.
+//
+export interface steam_license
+{
+  readonly package:   number;
+  readonly flags:     number;
+  readonly territory: number;
+  readonly country:   string;
+
+  // Note that knowing that the account holds a license for a package
+  // and knowing what the package contains are two separate things.
+  //
+  // It is possible to have obtained the license from Steam without
+  // having obtained the corresponding package information. We represent
+  // the latter as null so that we can distinguish such a case from one
+  // where we have established that the package contains no applications
+  // or depots, respectively.
+  //
+  readonly apps:      readonly number[] | null;
+  readonly depots:    readonly number[] | null;
 }
 
 // The current credentials of an established Steam session.

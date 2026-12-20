@@ -125,6 +125,7 @@ make_fake (): fake
           log_off:    (): void => {r.logged_off = true;},
           owns_app:   (id) => owned.apps.includes (id),
           owns_depot: (id) => owned.depots.includes (id),
+          licenses:   () => [],
           manifest: (app, depot, gid): Promise<unknown> =>
             gid === "held"
               ? held.promise

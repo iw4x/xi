@@ -151,6 +151,14 @@ const pinned_depots: readonly pinned_depot[] = [
    role:  {kind: "dlc", app: 10196}},
 ];
 
+// Expose the depot IDs for use by the code concerned with establishing
+// ownership. At that stage we are interested in what access the account
+// has to the entire set of depots, irrespective of which of them will
+// eventually make it into the installation plan.
+//
+export const pinned_depot_ids: readonly number[] =
+  pinned_depots.map ((p) => p.depot);
+
 // The part of the above table that pertains to a particular Steam
 // account together with the total size of the files that we expect
 // to get from these depots.

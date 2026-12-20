@@ -128,8 +128,9 @@ test ("a request reaches its operation with its fields", async () =>
     ...no_steam,
     ownership: (s): Promise<steam_result<steam_ownership>> =>
       Promise.resolve (s === ss
-        ? {kind: "done", value: {owns_app: () => false,
-                                 owns_depot: () => false}}
+        ? {kind: "done", value: {owns_app:   () => false,
+                                 owns_depot: () => false,
+                                 licenses:   () => []}}
         : {kind: "cancelled"}),
   }}));
 

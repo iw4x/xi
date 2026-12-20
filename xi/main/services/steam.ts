@@ -18,6 +18,7 @@ import type {
   steam_credentials,
   steam_error,
   steam_events,
+  steam_license,
   steam_ownership,
   steam_result,
   steam_sign_in,
@@ -80,6 +81,7 @@ export interface steam_client
 
   owns_app (id: number): boolean;
   owns_depot (id: number): boolean;
+  licenses (): readonly steam_license[];
 
   manifest (app: number, depot: number, gid: string): Promise<unknown>;
   chunk (app: number, depot: number, sha: string): Promise<Uint8Array>;
@@ -102,6 +104,7 @@ const no_client: steam_client = {
   log_off:    () => {},
   owns_app:   () => false,
   owns_depot: () => false,
+  licenses:   () => [],
   manifest:   () => Promise.reject (new Error ("no client")),
   chunk:      () => Promise.reject (new Error ("no client")),
 };
@@ -707,6 +710,7 @@ export class steam_sessions implements steam
     return this.#bounded ("ownership", p.then (() => ({
       owns_app:   (id: number) => s.client.owns_app (id),
       owns_depot: (id: number) => s.client.owns_depot (id),
+      licenses:   () => s.client.licenses (),
     })), sig);
   }
 

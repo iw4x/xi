@@ -18,6 +18,7 @@ owning (apps: readonly number[],
   return {
     owns_app:   (id) => apps.includes (id),
     owns_depot: (id) => depots.includes (id),
+    licenses:   () => [],
   };
 }
 

@@ -103,6 +103,7 @@ make_test_steam (t: test_steam): (o:  steam_client_options,
 
     owns_app:   (id) => id === 10190,
     owns_depot: (id) => owned_depots.includes (id),
+    licenses:   () => [],
 
     manifest: (_app, depot, gid): Promise<unknown> =>
       later (() =>
