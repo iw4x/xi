@@ -257,13 +257,19 @@ read_owned (t: tree, log: logger): Promise<owned_file[]>
 // whose size and modification time have stayed the same since the record
 // was written.
 //
+interface surveyed
+{
+  readonly disk:  Map<file_path, sha256_digest | null>;
+  readonly modes: Map<file_path, boolean>;
+}
+
 async function
 survey (t: tree,
         paths: readonly file_path[],
-        owned: readonly owned_file[])
-  : Promise<Map<file_path, sha256_digest | null>>
+        owned: readonly owned_file[]): Promise<surveyed>
 {
-  const r = new Map<file_path, sha256_digest | null> ();
+  const r     = new Map<file_path, sha256_digest | null> ();
+  const modes = new Map<file_path, boolean> ();
 
   // We will potentially be looking up a record for every file in the
   // target. Index the records by their paths so that we don't have to
@@ -325,9 +331,12 @@ survey (t: tree,
                     o.mtime_ms === s.mtime_ms;
 
     r.set (p, trusted ? o.sha256 : value_of (await t.hash (p)));
+
+    if (s.executable !== null)
+      modes.set (p, s.executable);
   }
 
-  return r;
+  return {disk: r, modes};
 }
 
 // Bring the IW4x files in the tree to the state described by the
@@ -396,9 +405,8 @@ converge (deps: converge_deps,
     // in a removal. Whether we are entitled to remove it can be
     // established from the ownership information.
     //
-    const disk = await survey (t,
-                               [...files.map ((f) => f.path), ...sources],
-                               owned);
+    const {disk, modes} = await survey (
+      t, [...files.map ((f) => f.path), ...sources], owned);
 
     // At this point we should have everything the planner needs to
     // figure out what to do with the installation.
@@ -417,7 +425,8 @@ converge (deps: converge_deps,
                              moves,
                              removes: ms.flatMap ((m) => m.removes),
                              owned,
-                             disk});
+                             disk,
+                             modes});
 
     // Obtain all the objects that we will need before doing anything
     // to the installation proper.
@@ -884,6 +893,16 @@ carry_out (t: tree, s: step): Promise<void>
       // step as done.
       //
       value_of (await t.copy (s.from, s.to, s.executable));
+      return;
+
+    case "mode":
+      // There is no need to establish whether we have already carried
+      // out this step. The executable member specifies the state the
+      // executable bit should be in upon completion of the operation
+      // and setting it to the same value a second time has the desired
+      // effect.
+      //
+      value_of (await t.set_mode (s.to, s.executable));
       return;
   }
 }

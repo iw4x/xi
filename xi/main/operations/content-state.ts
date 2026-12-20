@@ -127,6 +127,10 @@ export type step =
   | {readonly kind:       "copy";
      readonly from:       file_path;
      readonly to:         file_path;
+     readonly executable: boolean}
+
+  | {readonly kind:       "mode";
+     readonly to:         file_path;
      readonly executable: boolean};
 
 // The description of a commit that is in progress.
@@ -344,43 +348,63 @@ format_content (fs: readonly owned_file[]): string
 function
 try_step (v: unknown): step | null
 {
-  // A step has a slightly different representation depending on what we
-  // are going to do to the installation tree. For now all we can establish
-  // is that we have an object whose members we can examine.
+  // At this point we have a value obtained from reading the journal
+  // and have yet to establish that it represents an operation that
+  // we know how to perform.
+  //
+  // The representation of a step depends on the kind of operation
+  // it describes. What these representations have in common is that
+  // they are all plain objects with a member identifying the kind of
+  // step. So before examining any of the members, establish that we
+  // have such an object.
   //
   const o = try_plain (v);
 
   if (o === null)
     return null;
 
-  // Most of the paths we are going to decode below are file paths and
-  // several of the steps have more than one such path. Factor out the
-  // decoding of a named member as a file path.
+  // A fair number of the members we examine below have the same
+  // interpretation as far as their decoding is concerned. For
+  // example, both from and to in a move step must satisfy the same
+  // requirements that we impose on a file path elsewhere in the
+  // installation engine.
   //
-  // Note that the directory removal case is somewhat special in this
-  // respect (see below).
+  // Factor out this bit of decoding. The directory removal case is
+  // somewhat special in this respect (see below).
   //
   const path = (k: string): file_path | null => try_parse_file_path (o[k]);
 
-  // Interpret the remaining members according to the kind of step.
+  // With the kind of step established, we know what constitutes its
+  // complete representation and can proceed with decoding it.
   //
-  // We check the shape of the object in each case since the set of members
-  // that makes sense for one operation may not make sense for another.
-  // In particular, a member that we don't recognize could describe some
-  // aspect of the operation that we would otherwise fail to account for
-  // when replaying it.
+  // Note that in each case we check that the object has exactly the
+  // members that we expect. Consider a journal produced by a newer
+  // version of Xi which introduces an additional member changing the
+  // semantics of an existing operation. If we were to accept such a
+  // step by simply decoding the members familiar to us, we could end
+  // up carrying out an operation different from the one intended by
+  // the version of Xi that prepared the journal.
+  //
+  // We want to be fairly conservative here since a successfully decoded
+  // step may subsequently be used to make changes to the installation.
   //
   switch (o["kind"])
   {
     case "move":
     {
-      // Both ends of a move are paths to individual files in the
-      // installation tree. Use the normal file path decoder for each.
+      // Both paths in a move step refer to individual files within
+      // the installation tree. At this point we are concerned with
+      // whether they are suitable for identifying those files.
       //
-      // Whether the source file is actually there by the time we get to
-      // this step is another matter. It may, for example, be the result
-      // of an earlier step in the same journal. We cannot establish that
-      // from the representation of this step alone.
+      // It would be premature to try to establish whether the source
+      // file exists. For example, the journal may describe a sequence
+      // of moves in which the source of this move is the destination
+      // of a preceding one. The file may itself have been moved by
+      // the time we get around to reading the journal.
+      //
+      // The interpretation of these paths in the context of the
+      // current state of the installation belongs to the code that
+      // carries out the step.
       //
       const from = path ("from");
       const to   = path ("to");
@@ -392,10 +416,14 @@ try_step (v: unknown): step | null
 
     case "remove_file":
     {
-      // We have already made the decision that this is a file removal
-      // when preparing the journal. So the path must decode as a file path
-      // regardless of what might currently be found at that location in
-      // the installation.
+      // Recall that the planner has already decided what kind of
+      // removal is appropriate for this path. What we need to
+      // establish here is that the path in the journal agrees with
+      // the kind of operation that was recorded.
+      //
+      // In particular, we should be able to decode this step just
+      // as successfully after the file has been removed as we
+      // could before its removal.
       //
       const p = path ("path");
 
@@ -406,17 +434,23 @@ try_step (v: unknown): step | null
 
     case "remove_directory":
     {
-      // This is the one case where we expect a directory path.
+      // This is the one kind of step for which we expect to find
+      // a directory path in the journal.
       //
-      // The manifest's removal decoder can give us a path to either a
-      // file or a directory. In the journal we have already resolved that
-      // distinction into separate kinds of steps and need to make sure the
-      // path agrees with the kind of removal that was recorded.
+      // The manifest has a somewhat different representation of a
+      // removal in that the kind of removal is implicit in its path.
+      // This distinction is resolved by the planner when producing
+      // the corresponding step. By the time the step makes it into
+      // the journal, both its kind and its path indicate that it
+      // concerns a directory.
       //
-      // Note that we don't try to infer the kind of removal from what is
-      // currently on the file system. For all we know, the directory may
-      // have already been removed by the time we get around to reading
-      // this journal.
+      // We can reuse the decoder for manifest removal paths here,
+      // provided we make sure that the path we end up with is in
+      // fact a directory path.
+      //
+      // Note that is_directory_path() examines the representation
+      // of the decoded path. There need not be a directory at that
+      // location anymore for this to be a well-formed step.
       //
       const p = try_parse_removal (o["path"]);
 
@@ -428,23 +462,34 @@ try_step (v: unknown): step | null
 
     case "place":
     {
-      // The digest identifies the content to be placed at the destination.
-      // We don't need to know here where the engine keeps this content
-      // or whether it is still available there. This is something the
-      // engine has to deal with when carrying out the step.
+      // In a placement step the content to be placed is identified
+      // by its digest. Part of the reason for describing the content
+      // this way is that the journal needn't concern itself with the
+      // physical location of the corresponding object in the staging
+      // area. The engine knows how to locate it given its digest.
       //
-      // Note that the executable flag is part of the description of the
-      // operation even on a platform where it may have no practical
-      // effect. We want the journal to have the same interpretation on
-      // either platform.
+      // Note that the object may have already been consumed by a
+      // previous attempt to carry out this step. The ability to
+      // locate the object at the time of decoding is consequently
+      // immaterial to the validity of the step.
+      //
+      // The executable member describes a property that the resulting
+      // file is expected to have. We retain this part of the description
+      // on Windows, too, so that the representation and interpretation
+      // of a step in the journal remains independent of the platform
+      // on which we happen to be carrying it out.
       //
       const sha256     = try_parse_digest (o["sha256"]);
       const to         = path ("to");
       const executable = try_flag (o["executable"]);
 
-      // Note that false is a legitimate value for executable. An absent
-      // executable member, on the other hand, means that we don't have
-      // the complete description of the operation.
+      // A value of false for executable is quite legitimate. In
+      // particular, the step may require us to clear the executable
+      // bit of the resulting file.
+      //
+      // It is the null value returned by the decoder that indicates
+      // our inability to establish what the value of this member
+      // was meant to be.
       //
       return exact (o, ["kind", "sha256", "to", "executable"]) &&
              sha256 !== null && to !== null && executable !== null
@@ -454,15 +499,23 @@ try_step (v: unknown): step | null
 
     case "copy":
     {
-      // Much like place, except here we identify the source of the content
-      // by its location in the installation tree.
+      // Much like a placement step, a copy describes the contents
+      // that should end up at a particular path along with the
+      // executable property that the resulting file should have.
       //
-      // There is no digest in the description of the copy itself. The
-      // expectation is that the plan has arranged for the appropriate
-      // content to be available at from by the time we get to this step.
+      // In this case we identify the content by referring to another
+      // file in the installation tree. There is an implicit dependency
+      // on the steps preceding this one having arranged for the
+      // appropriate content to be available at the source path.
       //
-      // In particular, the source need not have been present when we first
-      // started the commit. It could be a file placed by an earlier step.
+      // For example, the planner could have arranged for an object to
+      // be placed at one location and then copied to several other
+      // locations. At the time we first read the journal, none of
+      // these files may exist.
+      //
+      // As with the move case, establishing the validity of this
+      // dependency is beyond what we can do by examining the
+      // representation of an individual step.
       //
       const from       = path ("from");
       const to         = path ("to");
@@ -474,11 +527,38 @@ try_step (v: unknown): step | null
         : null;
     }
 
+    case "mode":
+    {
+      // A mode step describes a change to the executable property
+      // of a file whose contents we expect to be correct by the time
+      // we get around to carrying out the step.
+      //
+      // Note that the flag specifies the state we want the executable
+      // bit to end up in. This is significant for replaying the step
+      // since setting the bit to a particular value any number of
+      // times will produce the same result.
+      //
+      const to         = path ("to");
+      const executable = try_flag (o["executable"]);
+
+      return exact (o, ["kind", "to", "executable"]) &&
+             to !== null && executable !== null
+        ? {kind: "mode", to, executable}
+        : null;
+    }
+
     default:
     {
-      // We have no way of interpreting this step. In particular, we cannot
-      // simply skip it and expect the subsequent steps to produce the
-      // installation described by the journal's content.
+      // We have no way of establishing what changes this step is
+      // meant to make to the installation.
+      //
+      // In particular, some of the subsequent steps in the journal
+      // may rely on the state that carrying out this step would have
+      // established. Skipping it could invalidate a good portion of
+      // the remainder of the plan.
+      //
+      // The caller will have to consider the journal undecodable
+      // and refrain from attempting to replay it.
       //
       return null;
     }

@@ -79,7 +79,8 @@ input (o: {readonly files?:   readonly manifest_file[];
            readonly moves?:   readonly (readonly [string, string])[];
            readonly removes?: readonly string[];
            readonly owned?:   readonly owned_file[];
-           readonly disk?:    Readonly<Record<string, string | null>>})
+           readonly disk?:    Readonly<Record<string, string | null>>;
+           readonly modes?:   Readonly<Record<string, boolean>>})
   : plan_input
 {
   return {
@@ -90,6 +91,8 @@ input (o: {readonly files?:   readonly manifest_file[];
     owned:   o.owned ?? [],
     disk:    new Map (Object.entries (o.disk ?? {}).map (
       ([p, d]) => [fp (p), d === null ? null : dg (d)])),
+    modes:   new Map (Object.entries (o.modes ?? {}).map (
+      ([p, e]) => [fp (p), e])),
   };
 }
 
@@ -105,6 +108,7 @@ steps_of (x: plan_input): string[]
       case "remove_directory": return `rmdir ${s.path}`;
       case "place":            return `place ${s.sha256[0] ?? ""} ${s.to}`;
       case "copy":             return `copy ${s.from} ${s.to}`;
+      case "mode":             return `mode ${s.to} ${String (s.executable)}`;
     }
   });
 }
@@ -137,6 +141,28 @@ describe ("files", () =>
 
     expect (steps_of (x)).toEqual (["copy b a"]);
     expect (plan_content (x).objects).toEqual ([]);
+  });
+
+  test ("a right file without its executable bit only gets the bit", () =>
+  {
+    const x = input ({files: [file ("linux/companion", "1", true),
+                              file ("iw4x.exe", "2")],
+                      disk:  {"linux/companion": "1", "iw4x.exe": "2"},
+                      modes: {"linux/companion": false, "iw4x.exe": true}});
+
+    expect (steps_of (x)).toEqual (["mode linux/companion true",
+                                    "mode iw4x.exe false"]);
+    expect (plan_content (x).objects).toEqual ([]);
+  });
+
+  test ("a right file with its bit, or no bit to go by, stays", () =>
+  {
+    const x = input ({files: [file ("linux/companion", "1", true),
+                              file ("iw4x.exe", "2", true)],
+                      disk:  {"linux/companion": "1", "iw4x.exe": "2"},
+                      modes: {"linux/companion": true}});
+
+    expect (steps_of (x)).toEqual ([]);
   });
 
   test ("the content is what's owned, with the target's files", () =>

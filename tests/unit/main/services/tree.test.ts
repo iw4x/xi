@@ -3,6 +3,7 @@ import {
 } from "node:crypto";
 
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -340,6 +341,46 @@ describe ("placing files", () =>
 
     expect (await readFile (join (root, "b"), "utf8")).toBe ("contents");
     expect ((await lstat (join (root, "b"))).isSymbolicLink ()).toBe (false);
+    await expect_outside_kept ();
+  });
+
+  test ("set_mode gives a file its bit, and stat reports it", async () =>
+  {
+    const t   = make_tree ();
+    const bit = (b: boolean): boolean | null =>
+      process.platform === "win32" ? null : b;
+
+    await put ("linux/companion", "x");
+    await chmod (join (root, "linux/companion"), 0o644);
+
+    expect (value_of (await t.stat (fp ("linux/companion")))).toMatchObject (
+      {kind: "file", executable: bit (false)});
+
+    value_of (await t.set_mode (fp ("linux/companion"), true));
+
+    expect (await mode_of (join (root, "linux/companion"))).toBe (
+      file_mode (0o755));
+    expect (value_of (await t.stat (fp ("linux/companion")))).toMatchObject (
+      {kind: "file", executable: bit (true)});
+
+    value_of (await t.set_mode (fp ("linux/companion"), false));
+
+    expect (await mode_of (join (root, "linux/companion"))).toBe (
+      file_mode (0o644));
+  });
+
+  test ("set_mode of nothing fails, and of a link is refused", async () =>
+  {
+    const t = make_tree ();
+
+    await symlink (join (outside, "keep"), join (root, "l"));
+
+    const none = await t.set_mode (fp ("a"), true);
+    const link = await t.set_mode (fp ("l"), true);
+
+    expect (none.kind === "failed" && none.error.kind === "io" &&
+            none.error.code).toBe ("ENOENT");
+    expect (link.kind === "failed" && link.error.kind).toBe ("link");
     await expect_outside_kept ();
   });
 

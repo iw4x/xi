@@ -3,6 +3,7 @@ import {
 } from "node:crypto";
 
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -152,7 +153,8 @@ const quiet: logger = {
 function
 make_manifest (files: Readonly<Record<string, string>>,
                moves: readonly (readonly [string, string])[] = [],
-               removes: readonly string[] = []): manifest
+               removes: readonly string[] = [],
+               executables: readonly string[] = []): manifest
 {
   const c = try_parse_component ("client");
 
@@ -166,6 +168,7 @@ make_manifest (files: Readonly<Record<string, string>>,
     created:   "2026-12-01T00:00:00.000Z",
     files:     Object.entries (files).map (([path, text]) => ({
       path, size: Buffer.byteLength (text), sha256: sha (text),
+      ...(executables.includes (path) ? {executable: true} : {}),
     })),
     moves:     moves.map (([from, to]) => ({from, to})),
     removes,
@@ -305,6 +308,22 @@ describe ("converge", () =>
       await readFile (join (root, ".xi/content.json"), "utf8"));
 
     expect (c).toEqual ({version: 1, files: []});
+  });
+
+  test ("a right file that lost its executable bit gets it back", async () =>
+  {
+    const m = make_manifest ({"linux/companion": "one"}, [], [],
+                             ["linux/companion"]);
+
+    await run (make_cdn (["one"]), [m]);
+    await chmod (join (root, "linux/companion"), 0o644);
+
+    const f = make_cdn (["one"]);
+
+    expect (await run (f, [m])).toEqual ({kind: "done"});
+    expect (f.asked).toEqual ([]);
+    expect ((await stat (join (root, "linux/companion"))).mode & 0o777)
+      .toBe (process.platform === "win32" ? 0o666 : 0o755);
   });
 
   test ("a file that changed is fetched again", async () =>

@@ -228,14 +228,60 @@ export class file_tree implements tree
       if (s.isSymbolicLink ())
         return {kind: "other"};
 
-      // The size and modification time are meaningful to the caller for
-      // a regular file. In particular, they allow it to decide whether
-      // the file needs to be examined further without having to read its
-      // contents on every pass over the installation.
+      // For a regular file we return enough information for the caller
+      // to make a preliminary determination as to whether the file is
+      // still the one it expects to find at this path.
+      //
+      // The idea is that if we have previously examined the contents of
+      // the file and recorded its size and modification time, then we
+      // can use this information on the next pass over the installation
+      // to decide whether we need to examine its contents again.
+      //
+      // Note that this is only an indication of whether the file may
+      // have changed. It is quite possible to modify the contents of a
+      // file without changing its size and then restore its
+      // modification time. The caller needs to keep this in mind when
+      // deciding how much reliance it can place on a previous
+      // examination of the file.
+      //
+      // On POSIX we are interested in whether the file has any of its
+      // execute permission bits set. For the purposes of the
+      // installation we make no distinction between a file that is
+      // executable by its owner and one that is executable by everyone.
+      //
+      // Note also that what we return here is a property of the file's
+      // mode. Whether the current user can actually execute the file is
+      // a somewhat different question (we would need to take into
+      // account the ownership of the file, for example).
+      //
+      // On Windows there is no corresponding notion of an execute
+      // permission bit in the file's mode. We use null to indicate that
+      // this property of the file is not applicable on this platform.
+      // Returning false here would suggest that we examined the execute
+      // bits and found that none were set.
+      //
+      // @@ If at some point we need to reproduce the permissions of a
+      //    file more faithfully on POSIX, then we will probably need to
+      //    reconsider representing this information as a boolean.
       //
       if (s.isFile ())
-        return {kind: "file", size: s.size, mtime_ms: s.mtimeMs};
+        return {kind:       "file",
+                size:       s.size,
+                mtime_ms:   s.mtimeMs,
+                executable: this.#platform === "win32"
+                  ? null
+                  : (s.mode & 0o111) !== 0};
 
+      // For a directory all the caller currently needs to know is that
+      // there is a directory at this path. A change to its modification
+      // time tells us very little about whether the files installed
+      // under it still have their expected contents.
+      //
+      // We distinguish everything else from a regular file and from a
+      // directory so that the caller can deal with an unexpected kind of
+      // filesystem entry without making any assumptions about how it
+      // can be opened.
+      //
       return s.isDirectory () ? {kind: "directory"} : {kind: "other"};
     });
   }
@@ -478,6 +524,44 @@ export class file_tree implements tree
       // succeeds.
       //
       await this.#replace (tmp, to, executable);
+
+      return null;
+    });
+  }
+
+  set_mode (p: file_path, executable: boolean): Promise<tree_result<null>>
+  {
+    return this.#run (async () =>
+    {
+      // Resolve the path even on Windows where we have nothing to do as
+      // far as the file's mode is concerned. We still expect the file to
+      // exist and would like a failure to resolve its path to be reported
+      // in the same way on both platforms.
+      //
+      const path = await this.#existing (p);
+
+      // We currently only distinguish two kinds of installed files and
+      // use a fixed mode for each of them on POSIX.
+      //
+      // Note that we set the entire mode here. Suppose we are repairing
+      // an installation and come across a file that has had its permissions
+      // changed since it was installed. We would like to end up with the
+      // same mode for this file as we would have had on a fresh installation,
+      // irrespective of what its mode happened to be prior to the repair.
+      // Merely setting (clearing) the execute bits would leave the rest of
+      // the permissions as we found them.
+      //
+      // On Windows there is no equivalent of the POSIX execute permission
+      // bit for us to set. So we treat setting the mode as a successful
+      // operation once we have resolved the path.
+      //
+      // @@ We currently assume that all installed files should be readable
+      //    by everyone. If we start installing files for which this is
+      //    inappropriate, then the executable flag will no longer be
+      //    sufficient to describe their intended mode.
+      //
+      if (this.#platform !== "win32")
+        await chmod (path, executable ? 0o755 : 0o644);
 
       return null;
     });

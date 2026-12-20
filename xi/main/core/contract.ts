@@ -944,7 +944,10 @@ export interface cdn
 //
 export type tree_entry =
   | {readonly kind: "none"}
-  | {readonly kind: "file"; readonly size: number; readonly mtime_ms: number}
+  | {readonly kind:       "file";
+     readonly size:       number;
+     readonly mtime_ms:   number;
+     readonly executable: boolean | null}
   | {readonly kind: "directory"}
   | {readonly kind: "other"};
 
@@ -1152,6 +1155,8 @@ export interface tree
     to:         file_path,
     executable: boolean
   ): Promise<tree_result<null>>;
+
+  set_mode (p: file_path, executable: boolean): Promise<tree_result<null>>;
 
   // Move a file within the installation.
   //

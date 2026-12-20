@@ -26,6 +26,7 @@ const journal = JSON.stringify ({
     {kind: "remove_directory", path: "d/"},
     {kind: "place", sha256: digest, to: "e", executable: true},
     {kind: "copy", from: "e", to: "f", executable: false},
+    {kind: "mode", to: "g", executable: true},
   ],
   content: [{path: "e", size: 5, sha256: digest}],
 });
@@ -42,7 +43,7 @@ test ("the journal round-trips", () =>
 {
   const j = try_parse_journal (journal);
 
-  expect (j?.steps.length).toBe (5);
+  expect (j?.steps.length).toBe (6);
   expect (try_parse_journal (format_journal (j ?? {done:    0,
                                                    steps:   [],
                                                    content: []})))
@@ -64,7 +65,7 @@ test.each ([
 
 test.each ([
   {what: "more done than steps", text: journal.replace ('"done":1',
-                                                        '"done":6')},
+                                                        '"done":7')},
   {what: "an unknown step",      text: journal.replace ('"kind":"move"',
                                                         '"kind":"link"')},
   {what: "a file as directory",  text: journal.replace ('"path":"d/"',

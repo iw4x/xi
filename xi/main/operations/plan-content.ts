@@ -49,6 +49,8 @@ export interface plan_input
   // information.
   //
   readonly disk: ReadonlyMap<file_path, sha256_digest | null>;
+
+  readonly modes: ReadonlyMap<file_path, boolean>;
 }
 
 // The result of planning a commit. The steps are in the order in which
@@ -105,6 +107,9 @@ plan_content (x: plan_input): plan
 
   const disk = new Map<string, sha256_digest | null> (
     [...x.disk].map (([p, d]) => [key (p), d]));
+
+  const modes = new Map<string, boolean> (
+    [...x.modes].map (([p, e]) => [key (p), e]));
 
   // Start with the moves. One use for these is to preserve a file across
   // a change in the layout of the installation without having to fetch
@@ -352,16 +357,36 @@ plan_content (x: plan_input): plan
     owned.set (key (f.path), {path: f.path, size: f.size, sha256: f.sha256});
 
     // Bail out early if we already expect the file to have the right
-    // contents. Note that this could be a file that we have just
-    // arranged to move here. The changes we made to the disk map above
-    // account for this case.
-    //
-    // @@ The digest tells us nothing about the executable bit of an
-    //    existing file. Do we need to account for a change to just
-    //    this bit on platforms where it is relevant?
+    // contents. Note that the file may not actually be at this path
+    // yet. We could have arranged for it to be moved here as part of
+    // the plan, in which case the digest we find in the disk map is
+    // the result of the changes we made to the map when we planned
+    // the move above.
     //
     if (disk.get (key (f.path)) === f.sha256)
+    {
+      // There is still the question of whether the file has the
+      // expected executable bit. It is quite conceivable that the
+      // only change to a file between two releases of a component
+      // is to make it executable. In this case the two manifests will
+      // have identical digests for the file.
+      //
+      // Provided we have information about the mode of the file, we
+      // can account for such a change with a separate step in the
+      // plan without having to replace the file.
+      //
+      // @@ Do we ever get here without having established the mode
+      //    of the file on a platform where it is relevant? If so,
+      //    we may end up leaving the executable bit in the wrong
+      //    state.
+      //
+      const e = modes.get (key (f.path));
+
+      if (e !== undefined && e !== f.executable)
+        steps.push ({kind: "mode", to: f.path, executable: f.executable});
+
       continue;
+    }
 
     // See if we know of a path that will contain the desired contents
     // by the time we get to performing this step.
