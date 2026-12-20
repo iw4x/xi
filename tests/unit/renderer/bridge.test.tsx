@@ -78,8 +78,9 @@ test ("an intent goes with its presentation's generation", () =>
   const f  = make_fake ();
   const ps = new presentations (f.b);
 
-  ps.sender ({generation: make_generation (4), view: {kind: "welcome"}}) (
-    {kind: "begin"});
+  ps.sender ({generation: make_generation (4),
+              view:       {kind: "welcome"},
+              xi_update:  null}) ({kind: "begin"});
 
   expect (f.sent).toEqual ([{generation: 4, intent: {kind: "begin"}}]);
 });

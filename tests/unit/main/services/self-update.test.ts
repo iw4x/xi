@@ -169,7 +169,7 @@ describe ("downloading", () =>
       check: () => Promise.resolve (offer (["xi-0.2.0-linux-full.nupkg"])),
     });
 
-    await download_update (f.manager, make_log (es));
+    expect (await download_update (f.manager, make_log (es))).toBe ("0.2.0");
 
     expect (f.downloads).toEqual (["u-0.2.0"]);
     expect (es.map ((e) => e.what))
@@ -201,7 +201,7 @@ describe ("downloading", () =>
     });
 
     await expect (download_update (f.manager, make_log (es)))
-      .resolves.toBeUndefined ();
+      .resolves.toBeNull ();
     expect (es).toEqual ([{level: "error", what: "unable to update xi"}]);
   });
 
@@ -226,7 +226,7 @@ describe ("downloading", () =>
 
     gate.reject (new Error ("checksum mismatch"));
 
-    await expect (running).resolves.toBeUndefined ();
+    await expect (running).resolves.toBeNull ();
     expect (es.map ((e) => e.what))
       .toEqual (["downloading xi update", "unable to update xi"]);
   });

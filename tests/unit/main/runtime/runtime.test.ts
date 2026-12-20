@@ -242,8 +242,31 @@ describe ("operations", () =>
 
     await flush ();
 
-    expect (shown (f)).toEqual ({generation: 1, view: {kind: "welcome"}});
+    expect (shown (f)).toEqual ({generation: 1,
+                                 view:       {kind: "welcome"},
+                                 xi_update:  null});
     expect (rt.live ()).toBe (0);
+  });
+
+  test ("a downloaded update of Xi is published with the view", async () =>
+  {
+    const f  = make_fakes ();
+    const rt = new runtime (f.deps, boot ({kind: "installed"}));
+
+    nth (f, 0).done.resolve ({
+      operation: "load",
+      outcome:   {kind:  "done",
+                  value: {record:  {kind: "missing"},
+                          token:   null,
+                          journal: false}},
+    });
+
+    await flush ();
+    rt.report_update ("0.1.0-alpha.5");
+
+    expect (shown (f)).toEqual ({generation: 1,
+                                 view:       {kind: "welcome"},
+                                 xi_update:  "0.1.0-alpha.5"});
   });
 
   test ("a failed outcome is logged with its code", async () =>
@@ -585,6 +608,7 @@ describe ("contract violations", () =>
       generation: 1,
       view:       {kind:    "failed",
                    failure: {code: "XI-0001", class: "other"}},
+      xi_update:  null,
     });
 
     const before = rt.state ();

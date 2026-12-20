@@ -53,7 +53,8 @@ make_fake (): fake
 }
 
 const welcome: presentation = {generation: make_generation (3),
-                               view:       {kind: "welcome"}};
+                               view:       {kind: "welcome"},
+                               xi_update:  null};
 
 test ("a message is dispatched as an intent, with its generation", () =>
 {

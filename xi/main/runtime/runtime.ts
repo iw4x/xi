@@ -170,6 +170,8 @@ export class runtime<s>
   //
   #shown:     string | null = null;
 
+  #xi_update: string | null = null;
+
   // Start with the machine's initial transition (see boot()).
   //
   constructor (deps: runtime_deps<s>, t: transition<s>)
@@ -217,6 +219,40 @@ export class runtime<s>
   live (): number
   {
     return this.#live.size;
+  }
+
+  report_update (version: string): void
+  {
+    // We may receive notification of an Xi update after the machine has
+    // reached a point where it will no longer produce presentations for
+    // the renderer. For example, the update check may have been in
+    // progress at the time the user asked to close Xi and completed
+    // after we finished dealing with the request.
+    //
+    // There is nothing useful we can do with the information at this
+    // point. In particular, we don't want the notification to result in
+    // another presentation being published after the machine has exited.
+    // The same applies if the machine has faulted.
+    //
+    if (this.#exited || this.#faulted)
+      return;
+
+    // The availability of an Xi update is independent of the current
+    // step of the installation. All we want to do here is arrange for
+    // the renderer to become aware of it so that it can offer the user
+    // the possibility of restarting Xi.
+    //
+    // Note that we retain the version in the machine. If the machine
+    // subsequently advances to another step of the installation, we
+    // would still like the update to be advertised as part of the new
+    // presentation.
+    //
+    // Since the view itself hasn't changed, we don't need to advance
+    // the generation. We can simply publish another presentation for
+    // the current generation carrying the newly available information.
+    //
+    this.#xi_update = version;
+    this.#publish ();
   }
 
   // Deliver an event to the machine.
@@ -796,17 +832,38 @@ export class runtime<s>
     if (v === null)
       return;
 
-    // The generation is part of what the renderer needs to receive. In
-    // particular, it is possible for two states to have indistinguishable
-    // views with intents from one no longer being applicable to the
-    // other.
+    // Note that a change of state in the machine need not result in a
+    // change to the view we present to the renderer. We may, for example,
+    // return to the same step with exactly the same information to
+    // present to the user as we had the first time around.
     //
-    // Include the generation in the comparison below so that the
-    // renderer receives it when it changes, regardless of whether there
-    // is a visible change to the view itself.
+    // As far as the machine is concerned, these are two distinct
+    // generations. An intent produced during the first visit to the
+    // step may still be on its way from the renderer by the time we
+    // get here for the second time. We need to be able to distinguish
+    // such an intent from one produced during the second visit, even
+    // though the page on which the user produced it looked exactly the
+    // same in both cases.
+    //
+    // For this to work the renderer must receive the new generation
+    // and associate it with any intents subsequently produced by the
+    // new page. If we were to suppress the publication on account of
+    // the view being unchanged, the renderer would continue to produce
+    // intents carrying the previous generation, which the machine would
+    // then discard.
+    //
+    // So we include the generation in the presentation we are going to
+    // compare below.
+    //
+    // The availability of an Xi update is another piece of information
+    // that may change independently of the view. In this case we may
+    // need to publish a new presentation without either the view or the
+    // generation having changed.
     //
     const g = this.#deps.machine.generation (this.#s);
-    const m: presentation = {generation: g, view: v};
+    const m: presentation = {generation: g,
+                             view:       v,
+                             xi_update:  this.#xi_update};
 
     // For now, compare the serialized presentations. Comparing the
     // state objects would tell us very little about whether anything
@@ -871,6 +928,7 @@ export class runtime<s>
       generation: make_generation (
         this.#deps.machine.generation (this.#s) + 1),
       view:       this.#deps.machine.fault (this.#s),
+      xi_update:  null,
     });
   }
 

@@ -135,6 +135,7 @@ export type intent =
   | {readonly kind: "begin"}
   | {readonly kind: "go_back"}
   | {readonly kind: "request_close"}
+  | {readonly kind: "restart_xi"}
   | {readonly kind: "retry"}
   | {readonly kind: "install_xi"}
   | {readonly kind: "repair_xi"}
@@ -270,6 +271,7 @@ try_parse_intent (v: unknown): intent | null
     case "begin":
     case "go_back":
     case "request_close":
+    case "restart_xi":
     case "retry":
     case "install_xi":
     case "repair_xi":

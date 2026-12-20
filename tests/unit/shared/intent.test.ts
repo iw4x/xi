@@ -15,6 +15,7 @@ const fixtures = {
   begin:            {kind: "begin"},
   go_back:          {kind: "go_back"},
   request_close:    {kind: "request_close"},
+  restart_xi:       {kind: "restart_xi"},
   retry:            {kind: "retry"},
   install_xi:       {kind: "install_xi"},
   repair_xi:        {kind: "repair_xi"},

@@ -22,6 +22,10 @@ import {
 } from "../../../xi/renderer/app";
 
 import {
+  XiUpdate,
+} from "../../../xi/renderer/parts";
+
+import {
   SignInFields,
 } from "../../../xi/renderer/onboarding";
 
@@ -79,7 +83,9 @@ afterEach (() =>
 });
 
 function
-render (v: view, fields: sign_in_fields | null = null): rendered
+render (v: view,
+        fields: sign_in_fields | null = null,
+        update: string | null = null): rendered
 {
   const sent: intent[] = [];
   const host = document.createElement ("div");
@@ -93,7 +99,11 @@ render (v: view, fields: sign_in_fields | null = null): rendered
   {
     act (() =>
     {
-      const a = <App v={w} send={(i) => {sent.push (i);}} />;
+      const a = (
+        <XiUpdate value={update}>
+          <App v={w} send={(i) => {sent.push (i);}} />
+        </XiUpdate>
+      );
 
       r.render (fields === null
         ? a
@@ -289,6 +299,24 @@ test.each (Object.values (samples)) ("$kind renders, and closes", (v) =>
 
   r.click (r.button ("Close"));
   expect (r.sent).toEqual ([{kind: "request_close"}]);
+});
+
+test ("a downloaded update offers a restart above the page", () =>
+{
+  const r = render ({kind: "welcome"}, null, "0.1.0-alpha.5");
+
+  expect (r.find (".banner").textContent).toContain (
+    "Xi 0.1.0-alpha.5 is ready. Restart Xi to use it.");
+
+  r.click (r.button ("Restart"));
+  expect (r.sent).toEqual ([{kind: "restart_xi"}]);
+});
+
+test ("without an update there is no banner", () =>
+{
+  const r = render ({kind: "welcome"});
+
+  expect (r.text ()).not.toContain ("Restart Xi");
 });
 
 test ("the welcome begins", () =>

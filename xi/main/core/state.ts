@@ -84,6 +84,11 @@ export interface counters
   readonly next_choice: number;
 }
 
+export type close_after =
+  | {readonly kind: "quit"}
+  | {readonly kind: "play"; readonly client: client}
+  | {readonly kind: "restart"};
+
 export interface state
 {
   readonly counters: counters;
@@ -892,4 +897,4 @@ export type phase =
   | {readonly kind:       "closing";
      readonly live:       readonly op_id[];
      readonly disconnect: session_id | null;
-     readonly play:       client | null};
+     readonly after:      close_after};

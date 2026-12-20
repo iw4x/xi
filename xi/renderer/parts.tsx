@@ -1,6 +1,8 @@
 import gsap from "gsap";
 
 import {
+  createContext,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -47,6 +49,8 @@ import type {
 // which form is to be submitted by the Next button without having to arrange
 // for the button to appear in the appropriate place itself.
 //
+export const XiUpdate = createContext<string | null> (null);
+
 export interface page_props
 {
   readonly send:     send;
@@ -79,29 +83,85 @@ export interface page_props
 export function
 Page ({send, children, layout, width, back, next}: page_props): ReactNode
 {
-  // Note that the buttons belong to the page and are outside its contents.
-  // This allows us to position them relative to the entire page and have
-  // the contents occupy whatever width is appropriate for this particular
-  // step of the installation.
+  // The availability of an Xi update is something we need to cater for
+  // on every page of the installer. From the point of view of the
+  // current page, an update may become available at any time during its
+  // lifetime (we may, for example, be sitting on the Steam sign-in page
+  // waiting for the user to enter their credentials).
   //
-  // There is always a way for the user to ask to close the window. Whether
-  // we can actually close it at this point is something for the main
-  // process to decide (we may have some work to finish before we can exit,
-  // for example). The same goes for going back, with the page telling us
-  // whether we should offer this possibility in the first place.
+  // We get this information from the context so that the caller don't
+  // need to know anything about Xi updates when constructing the page.
+  // If there is an update ready, then we make room for the banner as
+  // part of laying out the page. The rest of the page should continue
+  // to function as it did prior to the appearance of the banner.
   //
-  // The Next button is a submit button despite being outside the form.
-  // HTML provides for this via the form attribute, which is rather handy
-  // here since the page's form can deal with submission in the usual way.
-  // In particular, pressing Enter in one of its inputs can go through the
-  // same submission path as clicking this button.
+  // Note that all we do in response to the user clicking Restart is
+  // send an intent to the main process. There may be some work in
+  // progress at this point that we need to finish before restarting Xi.
   //
-  // Note that the disabled state pertains to this button. The form's
-  // submission handler still needs to make sure it can submit what it
-  // currently contains.
+  const u = useContext (XiUpdate);
+
+  // The idea here is to let the caller determine how much of the page it
+  // needs for its contents without having this affect the positioning of
+  // the buttons. For example, on a page where we only ask the user to enter
+  // a Steam Guard code, we may wish to make the column considerably
+  // narrower than on the page where we present a choice of installation
+  // locations. We still expect the buttons to be in the same place from
+  // one page to the next.
+  //
+  // This is why the buttons are immediate children of the page and why
+  // we apply the requested width further down, to the column containing
+  // the caller's contents.
+  //
+  // We always provide a way for the user to ask to close the window.
+  // Whether we can actually close it is something for the main process
+  // to figure out in the context of its current state. Consider, for
+  // example, the user closing the window in the middle of downloading
+  // a release. There may be some state we need to write out before we
+  // can let the process exit.
+  //
+  // Going back is a little different in that there are pages for which
+  // the notion of going back makes no sense. The caller tells us whether
+  // to provide the button. What going back actually entails is still
+  // something for the main process to figure out upon receiving the
+  // intent, at which point it will know what state it is in.
+  //
+  // The somewhat interesting bit here is the Next button. We expect
+  // the contents of the page to contain a form if the caller specifies
+  // this button. Since the button is outside the form (for the layout
+  // reasons discussed above), we use the HTML form attribute to associate
+  // it with the form by id.
+  //
+  // This is rather handy since the form can deal with submission in the
+  // usual way. The code that knows how to obtain the information entered
+  // by the user is presumably already in the component that renders the
+  // form. There is no need for Page to get involved in any of this.
+  //
+  // In particular, we would like pressing Enter in an input to submit
+  // the form in much the same way as clicking Next, subject to the usual
+  // HTML form submission rules.
+  //
+  // @@ Currently we rely on the caller to arrange for the form id to
+  //    correspond to that specified in next.form. Perhaps at some point
+  //    we should have Page provide this id to the caller.
+  //
+  // Note that disabling Next only disables this particular means of
+  // submitting the form. The form may have another submit button, for
+  // example. So the submission handler should still check that we have
+  // sufficient information to construct the intent it is about to send.
   //
   return (
-    <div className={`page ${layout ?? "centred"}`}>
+    <div className={`page ${layout ?? "centred"}` +
+                    (u !== null ? " with-banner" : "")}>
+      {u !== null &&
+        <div className="banner" role="status">
+          <p>Xi {u} is ready. Restart Xi to use it.</p>
+          <button type="button"
+            className="pill primary"
+            onClick={() => {send ({kind: "restart_xi"});}}>
+            Restart
+          </button>
+        </div>}
       <button type="button"
         className="round close"
         aria-label="Close"

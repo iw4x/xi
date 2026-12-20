@@ -83,22 +83,29 @@ export interface message
 
 // What the main process publishes to the renderer.
 //
-// We pass the generation together with the view so that the renderer
-// always knows which generation a particular view belongs to. There is
-// no need for the renderer to maintain a counter of its own or to try to
-// deduce from the contents of a view whether the machine has advanced to
-// another generation.
+// We pass the generation along with the view since there is nothing in
+// the view itself from which the renderer could establish the generation
+// it belongs to. In particular, we could end up publishing identical
+// views in two different generations. And having the renderer keep track
+// of when the machine advances to the next generation would mean having
+// some knowledge of how the machine works in the renderer, something we
+// would like to avoid.
 //
-// Note that there is no corresponding decoding function for a
-// presentation. The presentation originates in the main process, where
-// we construct it from values produced by the machine. If we end up
-// publishing something that doesn't conform to this interface, then we
-// have a bug in the implementation of Xi.
+// Note that we don't have a corresponding decoding function for the
+// presentation. We construct it in the main process from values produced
+// by the machine and, at this point, we expect them to be valid. If we
+// manage to construct a presentation that doesn't conform to this
+// interface, then presumably there is something wrong with our
+// implementation.
+//
+// @@ Perhaps a check in development builds would be useful here if this
+// turns out to be a source of hard-to-track-down bugs.
 //
 export interface presentation
 {
   readonly generation: generation;
   readonly view:       view;
+  readonly xi_update:  string | null;
 }
 
 // Try to decode a message received from the renderer. Return null if
@@ -197,28 +204,26 @@ try_parse_message (v: unknown): message | null
   //
   const i = try_parse_intent (o["intent"]);
 
-  // Provided the intent decoded successfully, we now have sufficient
-  // information to construct a message. In particular, we can introduce
-  // the generation brand here since we have established the invariant
-  // associated with it above.
+  // If we managed to decode the intent, then we can construct the message.
+  // In particular, we can cast g to generation since we have checked the
+  // properties that we expect of a value of this type above.
   //
-  // Note that a successfully decoded message may still be of no use to
-  // the machine. Consider, for example, the user clicking a button twice
-  // in quick succession. Handling the first intent may cause the machine
-  // to advance to another generation before it gets around to handling
-  // the second one. Both messages would decode successfully here and
-  // there is nothing unusual about this situation.
+  // Note that by the time we get here the generation in the message may
+  // already be out of date. One way this can happen is if the user clicks
+  // on a button twice in quick succession. The machine may have handled
+  // the message corresponding to the first click and advanced to the next
+  // generation by the time we get to the second message. We expect both
+  // messages to decode.
   //
-  // It is for this reason that the machine must check the generation
-  // again in the sense of comparing it with the generation in which it
-  // is about to handle the intent. The check we performed here merely
-  // established that such a comparison can be made on a well-formed
-  // generation number.
+  // The point at which we compare the generation in the message with the
+  // current generation is when the machine is about to handle the intent.
+  // Doing so here would be of little use since the machine could advance
+  // to another generation between decoding and handling the message.
   //
-  // The machine will still have to establish whether this particular
-  // intent makes sense in its current state, since knowing that the
-  // generation is current doesn't imply that the renderer was offered
-  // the action described by the intent.
+  // There is a further subtlety here in that the renderer can send an
+  // intent for the current generation that corresponds to an action we
+  // never offered to the user in that generation. So the machine will
+  // have to check the intent against its current state in any case.
   //
   return i !== null ? {generation: g as generation, intent: i} : null;
 }

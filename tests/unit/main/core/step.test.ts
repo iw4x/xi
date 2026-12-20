@@ -1076,7 +1076,7 @@ describe ("closing", () =>
   function
   closing (live: readonly op_id[]): phase
   {
-    return {kind: "closing", live, disconnect: null, play: null};
+    return {kind: "closing", live, disconnect: null, after: {kind: "quit"}};
   }
 
   test ("abandons a disposable operation and quits", () =>
@@ -1119,11 +1119,24 @@ describe ("closing", () =>
     expect (tr.effects).toEqual ([]);
   });
 
+  test ("restart waits for a mutating operation like a close", () =>
+  {
+    const s  = make_state ({kind: "finishing", op: download, installation});
+    const tr = step (s, intent (s, {kind: "restart_xi"}));
+
+    expect (tr.state.phase).toEqual ({kind:       "closing",
+                                      live:       [download],
+                                      disconnect: null,
+                                      after:      {kind: "restart"}});
+    expect (tr.effects).toEqual ([{kind: "cancel", op: download}]);
+  });
+
   test ("refuses every intent, and a second close", () =>
   {
     const s = make_state (closing ([download]));
 
     expect (step (s, intent (s, {kind: "request_close"})).state).toBe (s);
+    expect (step (s, intent (s, {kind: "restart_xi"})).state).toBe (s);
     expect (step (s, {kind: "close"}).effects).toEqual ([]);
   });
 

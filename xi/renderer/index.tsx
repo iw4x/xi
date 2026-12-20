@@ -15,6 +15,10 @@ import {
 } from "./onboarding";
 
 import {
+  XiUpdate,
+} from "./parts";
+
+import {
   presentations,
   usePresentation,
 } from "./bridge";
@@ -65,38 +69,76 @@ Root (): ReactNode
   if (p === null)
     return null;
 
-  // There is a somewhat subtle distinction between the presentation we
-  // pass to Stage and the one for which Stage asks us to render an App.
-  // During a transition the stage may still be showing the previous
-  // presentation, at which point q need not be the same as p.
+  // There are two presentations to keep track of here. The one we have
+  // received most recently from the main process (p) is the presentation
+  // we would like to get to. The one Stage asks us to render (q) is the
+  // presentation it needs a page for at this particular point in time.
   //
-  // This is particularly significant for the sender. Suppose the user
-  // clicks on something in the outgoing page after we have already
-  // received the next presentation. We want the intent to belong to the
-  // generation of the page on which the user actually clicked. So derive
-  // the sender from q here, together with the view that it accompanies.
+  // Consider what happens when we receive a presentation for the next
+  // step of the installation. It may take some time for Stage to get the
+  // previous page out of the way and during this time it may still need
+  // to render an App for the previous presentation.
   //
-  // Note that we key the App by the generation of the presentation. The
-  // reason for doing this is that React would otherwise be free to reuse
-  // the component instances from the previous step if they happen to be
-  // of the same type. Consider, for example, returning to the sign-in
-  // page after an unsuccessful attempt. We want the form to start afresh
-  // in this case.
+  // This has a somewhat subtle implication for the sender. Suppose the
+  // user manages to click a button on the outgoing page during this
+  // interval. If we were to derive the sender from p, then the resulting
+  // intent would appear to the main process as originating from the new
+  // generation. And the main process would have no way of knowing that
+  // the user had actually clicked a button on the previous page.
   //
-  // On the other hand, we may receive quite a few presentations over the
-  // course of a single step (download progress being the obvious example).
-  // These have the same generation and so React can update the existing
-  // page without losing any state that belongs to it.
+  // So we derive both the view and its sender from q. This way the
+  // generation carried by an intent corresponds to that of the
+  // presentation from which the user was able to produce it. The main
+  // process can then deal with such an intent in the usual way.
   //
-  // Keep the Stage itself unkeyed so that it survives the change of
-  // generation. It needs to live across steps to be able to transition
-  // from one to the next.
+  // Another somewhat subtle aspect of this arrangement is the lifetime of
+  // the App component. React may reuse an existing component instance
+  // across renders if we keep rendering a component of the same type at
+  // the same position. In our case this may happen across what are, as
+  // far as the machine is concerned, two distinct steps of the
+  // installation.
+  //
+  // Consider, for example, returning to the sign-in page some time after
+  // an unsuccessful sign-in attempt. We expect to get a fresh instance
+  // of the page in this case, including whatever state its components
+  // maintain locally.
+  //
+  // We can arrange for this by using the generation as the App's key.
+  // A change of generation will cause React to construct a new App
+  // subtree regardless of whether we happen to be rendering the same
+  // kind of view again.
+  //
+  // Note that we may render an App quite a number of times in the course
+  // of a single generation. Downloading a release is perhaps the most
+  // obvious example of this. Each progress update gives us another
+  // presentation, but since its generation stays the same, React can
+  // apply the update to the existing component instances.
+  //
+  // The sign-in fields are established outside this keyed subtree so
+  // their lifetime is independent of that of any particular sign-in
+  // page. Recreating the page does not, by itself, discard the fields
+  // supplied through this context.
+  //
+  // The Xi update context is established outside Stage. Note that we
+  // derive its value from p here. This means that upon receiving the
+  // removing presentation we suppress the update banner immediately,
+  // including on any outgoing page that Stage may still be rendering.
+  //
+  // @@ If we ever want the update banner to participate in the transition
+  //    between pages, we will probably need to revisit this arrangement.
+  //
+  // Finally, keep Stage itself unkeyed. For Stage to be able to perform
+  // a transition it needs to retain information from the previous render.
+  // Keying it by generation would result in precisely this information
+  // being lost at the point where we need it.
   //
   return (
     <SignInFields value={fields}>
-      <Stage p={p} m={motion_of_system ()}>
-        {(q) => <App key={q.generation} v={q.view} send={ps.sender (q)} />}
-      </Stage>
+      <XiUpdate value={p.view.kind === "removing" ? null : p.xi_update}>
+        <Stage p={p} m={motion_of_system ()}>
+          {(q) => <App key={q.generation} v={q.view} send={ps.sender (q)} />}
+        </Stage>
+      </XiUpdate>
     </SignInFields>
   );
 }

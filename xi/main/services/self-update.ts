@@ -186,7 +186,7 @@ locate_appimage (exe: string,
 //
 export async function
 download_update<update, asset> (m: update_manager<update, asset>,
-                                log: logger): Promise<void>
+                                log: logger): Promise<string | null>
 {
   try
   {
@@ -200,7 +200,7 @@ download_update<update, asset> (m: update_manager<update, asset>,
     if (o === null)
     {
       log.debug ("xi is up to date");
-      return;
+      return null;
     }
 
     // Before letting Velopack get on with the download, check the
@@ -223,7 +223,7 @@ download_update<update, asset> (m: update_manager<update, asset>,
     if (bad !== undefined)
     {
       log.warn ("refusing xi update", {version: o.version, file: bad});
-      return;
+      return null;
     }
 
     // At this point we have checked the names of the files Velopack
@@ -240,6 +240,8 @@ download_update<update, asset> (m: update_manager<update, asset>,
     log.info ("downloading xi update", {version: o.version});
     await m.download (o.update);
     log.info ("downloaded xi update", {version: o.version});
+
+    return o.version;
   }
   catch (e)
   {
@@ -249,6 +251,7 @@ download_update<update, asset> (m: update_manager<update, asset>,
     // what can be reused the next time we try.
     //
     log.error ("unable to update xi", e);
+    return null;
   }
 }
 

@@ -61,6 +61,7 @@ import {
 
 import {
   contract_error,
+  unreachable,
 } from "./shared/contract-error";
 
 import {
@@ -195,6 +196,10 @@ import type {
 import type {
   event,
 } from "./main/core/event";
+
+import type {
+  close_after,
+} from "./main/core/state";
 
 import type {
   client,
@@ -1571,6 +1576,9 @@ main (): Promise<void>
   //
   let rt: {dispatch (e: event): void} | null = null;
 
+  let main_rt: {report_update (version: string): void} | null = null;
+  let xi_update: string | null = null;
+
   const dispatch = (e: event): void =>
   {
     // We rely on the fact that the services don't start doing anything
@@ -2281,24 +2289,20 @@ main (): Promise<void>
   //
   const start_main = (): void =>
   {
-    // The latter case is distinguished by the window having
-    // the smaller play size. Put it into the
-    // configuration of the main window before starting to
-    // present the main machine in it.
-    //
     if (shown === "play")
     {
       shown = "main";
       size_window (w, shown);
     }
 
-    // Publish the new runtime through rt so that subsequent
-    // events from the services and the page go to this machine.
+    // Create the runtime for the main machine with an initial state
+    // appropriate for the capacity in which Xi itself is running.
     //
-    // Note that boot() is concerned with the capacity in which
-    // Xi itself is running. Starting the main machine from an
-    // installed Xi can lead to a different procedure from
-    // starting it from a downloaded AppImage.
+    // Recall that there are certain things we need to attend to if Xi
+    // was started from a downloaded AppImage before we can proceed
+    // with the installation of the game. An installed Xi can dispense
+    // with some of this. We leave it to boot() to establish where in
+    // the procedure we should start in each case.
     //
     const mr = new runtime ({
       ...deps,
@@ -2306,20 +2310,90 @@ main (): Promise<void>
 
       exit:    (): void =>
       {
+        // By the time the runtime calls us here, the machine has
+        // normally made a transition to the closing phase. In the
+        // course of making this transition it will have recorded
+        // what we are supposed to do once it has finished closing.
+        //
+        // Note that we consult the state of the machine at the time
+        // of the call. There could have been a fair amount of work
+        // going on between the user's request to close Xi and the
+        // point at which the runtime is in a position to exit.
+        //
+        // If for some reason we get here without the machine having
+        // made this transition, proceed with an ordinary exit.
+        //
         const p = mr.state ().phase;
+        const a: close_after = p.kind === "closing"
+          ? p.after
+          : {kind: "quit"};
 
-        if (p.kind === "closing" && p.play !== null)
+        switch (a.kind)
         {
-          const c = p.play;
-          setImmediate (() => {start_play (c);});
+          case "play":
+            // The machine has finished dealing with the installation
+            // and has asked us to start the game using the client it
+            // has selected.
+            //
+            // Defer this until the next turn of the event loop so
+            // that the runtime has an opportunity to return from its
+            // exit procedure before we get into the business of
+            // starting the game.
+            //
+            setImmediate (() => {start_play (a.client);});
+            break;
+
+          case "restart":
+            // A restart of Xi is currently associated with applying
+            // an update to Xi itself.
+            //
+            // By this point the machine has gone through the same
+            // closing procedure as it would have gone through had
+            // the user simply asked to quit. We can now arrange for
+            // the updater to apply the pending update and terminate
+            // this instance of Xi.
+            //
+            // @@ Under what circumstances could we get a restart
+            //    request without having an updater? Currently we
+            //    would simply exit in this case.
+            //
+            if (updates !== null)
+              apply_pending (updates, [], log);
+
+            quit ();
+            break;
+
+          case "quit":
+            quit ();
+            break;
+
+          default:
+            unreachable (a);
         }
-        else
-          quit ();
       },
 
     }, boot (mode));
 
+    // We now have a runtime to which we can direct subsequent events
+    // arriving from the services and the page.
+    //
+    // Retain a reference to it in main_rt, too, so that the code
+    // concerned with the main machine can refer to this particular
+    // runtime independently of which runtime is currently published
+    // through rt.
+    //
     rt = mr;
+    main_rt = mr;
+
+    // We may have learned of an update to Xi before we got around to
+    // creating the main machine. In this case there was no main runtime
+    // to which we could report the update at the time.
+    //
+    // Report it now that the runtime is in place so that the machine
+    // can account for it in its current state.
+    //
+    if (xi_update !== null)
+      mr.report_update (xi_update);
   };
 
   // Decide which machine to start.
@@ -2417,7 +2491,16 @@ main (): Promise<void>
   // have another go at it the next time Xi is started.
   //
   if (updates !== null)
-    void download_update (updates, log);
+  {
+    void download_update (updates, log).then ((v) =>
+    {
+      if (v === null)
+        return;
+
+      xi_update = v;
+      main_rt?.report_update (v);
+    });
+  }
 
   // Intercept an attempt to close the window.
   //

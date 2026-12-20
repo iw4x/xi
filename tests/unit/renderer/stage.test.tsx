@@ -59,7 +59,7 @@ afterEach (() =>
 function
 at (generation: number, v: view): presentation
 {
-  return {generation: make_generation (generation), view: v};
+  return {generation: make_generation (generation), view: v, xi_update: null};
 }
 
 function

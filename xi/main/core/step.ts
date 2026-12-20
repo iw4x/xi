@@ -26,7 +26,6 @@ import type {
 } from "../../shared/intent";
 
 import type {
-  client,
   failure,
   shortcut_choice,
   sign_in_failure,
@@ -63,6 +62,7 @@ import type {
 } from "./event";
 
 import type {
+  close_after,
   counters,
   offered_drive,
   offered_release,
@@ -218,7 +218,7 @@ step (s: state, e: event): transition
     // currently showing in the window. In particular, we may receive
     // one before there is a view from which the user could request it.
     //
-    case "close":           return close (s, null);
+    case "close":           return close (s, {kind: "quit"});
 
     // We are the instance that is already running. Bring its window up
     // and carry on with whatever we were doing.
@@ -441,7 +441,10 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
   // phase owns (see close()).
   //
   if (it.kind === "request_close")
-    return close (s, null);
+    return close (s, {kind: "quit"});
+
+  if (it.kind === "restart_xi")
+    return p.kind === "removing" ? stay (s) : close (s, {kind: "restart"});
 
   // The generation check above establishes which view the intent
   // refers to. We still need to establish whether the requested action
@@ -990,7 +993,7 @@ step_ready (s: state,
       return remove (s, s.counters, f, [], it.settings);
 
     case "play":
-      return close (s, "iw4x");
+      return close (s, {kind: "play", client: "iw4x"});
 
     case "retry":
     {
@@ -1272,7 +1275,7 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
           // further for this instance to do. Go through the normal
           // closing machinery to let the runtime finish up.
           //
-          return wait (s, s.counters, [], null, null, []);
+          return wait (s, s.counters, [], null, {kind: "quit"}, []);
 
         case "failed":
           // Something prevented us from getting the installed copy
@@ -1318,7 +1321,7 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
                    s.counters,
                    p.live.filter ((op) => op !== e.op),
                    p.disconnect,
-                   p.play,
+                   p.after,
                    []);
     }
     default:
@@ -2732,7 +2735,8 @@ settle_ready (s: state,
           // apart from finishing up any outstanding work and
           // leaving the process.
           //
-          return wait (s, s.counters, [], null, null, abandon_ready (p));
+          return wait (s, s.counters, [], null, {kind: "quit"},
+                       abandon_ready (p));
 
         case "failed":
           // We couldn't finish the removal. Give the user an
@@ -3467,7 +3471,7 @@ step_tick (s: state, e: Extract<event, {kind: "tick"}>): transition
 // process.
 //
 function
-close (s: state, play: client | null): transition
+close (s: state, after: close_after): transition
 {
   const p = s.phase;
 
@@ -3537,7 +3541,7 @@ close (s: state, play: client | null): transition
                s.counters,
                own.mutating === null ? [] : [own.mutating],
                ss,
-               play,
+               after,
                fx);
 }
 
@@ -3555,7 +3559,7 @@ wait (s: state,
       cs: counters,
       live: readonly op_id[],
       ss: session_id | null,
-      play: client | null,
+      after: close_after,
       fx: readonly effect[]): transition
 {
   // There is still an operation that needs to settle. Retain the
@@ -3568,7 +3572,7 @@ wait (s: state,
   // will be dealt with by closing.
   //
   if (live.length !== 0)
-    return go (s, cs, {kind: "closing", live, disconnect: ss, play}, fx);
+    return go (s, cs, {kind: "closing", live, disconnect: ss, after}, fx);
 
   // At this point there are no mutating operations still owned
   // by the machine and we can safely start disconnecting the
@@ -3590,7 +3594,7 @@ wait (s: state,
     return go (s, started.counters, {kind:       "closing",
                                      live:       [started.op],
                                      disconnect: null,
-                                     play},
+                                     after},
                [...fx, started.effect]);
   }
 
@@ -3603,7 +3607,7 @@ wait (s: state,
   // responsible for waiting for them before actually leaving
   // the process.
   //
-  return go (s, cs, {kind: "closing", live: [], disconnect: null, play},
+  return go (s, cs, {kind: "closing", live: [], disconnect: null, after},
              [...fx, {kind: "quit"}]);
 }
 
