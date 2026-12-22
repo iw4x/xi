@@ -56,6 +56,8 @@ const windows     = {...installed, root: "C:\\Games\\IW4x"};
 const windows_exe = "C:\\Games\\IW4x\\iw4x.exe";
 const proton      = `${steam}/steamapps/common/Proton 9.0/proton`;
 const companion   = `${root}/linux/companion`;
+const own         = `${root}/linux/proton/proton`;
+const entry       = `${root}/linux/runtime/_v2-entry-point`;
 
 function
 ignore (): void
@@ -453,6 +455,85 @@ describe ("Wine", () =>
 
     expect (await launch (f)).toEqual (
       {kind: "failed", failure: {code: "XI-5003", class: "other"}});
+  });
+});
+
+describe ("the installation's own Proton", () =>
+{
+  const own_run = `start ${entry} --verb=waitforexitandrun -- ` +
+                  `${own} waitforexitandrun ${exe}`;
+
+  test ("runs the client without Steam", async () =>
+  {
+    const f = make_fake ({steam: null, files: [own, entry]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).toEqual ([
+      `mkdir ${root}/.xi/prefix`,
+      `write ${root}/steam_appid.txt 10190`,
+      own_run,
+    ]);
+  });
+
+  test ("runs the client when Steam has no Proton", async () =>
+  {
+    const f = make_fake ({protons: [], files: [own, entry]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.at (-1)).toBe (own_run);
+  });
+
+  test ("gives way to Steam's Proton when there is one", async () =>
+  {
+    const f = make_fake ({files: [own, entry, `${root}/iw4x-steam.exe`]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.at (-1)).toBe (`start ${proton} run ${exe}`);
+    expect (f.log.some ((l) => l.startsWith (`start ${entry}`))).toBe (false);
+  });
+
+  test ("passes umu-launcher's environment", async () =>
+  {
+    const f = make_fake ({steam: null, files: [own, entry]});
+    let env: command["env"] = {};
+
+    await make_launch ({...f.deps, start: (c) =>
+    {
+      env = c.env;
+      return Promise.resolve ();
+    }}) ({installation: installed, client: "iw4x"}, sig, () => {});
+
+    const tools = `${root}/linux/proton:${root}/linux/runtime`;
+
+    expect (env).toEqual ({
+      HOME:                             "/home/u",
+      SteamAppId:                       "10190",
+      SteamGameId:                      "10190",
+      STEAM_COMPAT_DATA_PATH:           `${root}/.xi/prefix`,
+      STEAM_COMPAT_CLIENT_INSTALL_PATH: "",
+      STEAM_COMPAT_INSTALL_PATH:        root,
+      STEAM_COMPAT_TOOL_PATHS:          tools,
+      STEAM_COMPAT_MOUNTS:              tools,
+      UMU_ID:                           "umu-10190",
+      PROTON_FORCE_LARGE_ADDRESS_AWARE: "1",
+    });
+  });
+
+  test ("without its runtime, Wine runs the client", async () =>
+  {
+    const f = make_fake ({steam: null, files: [own]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log).toEqual ([`start /usr/bin/wine ${exe}`]);
+  });
+
+  test ("that won't start, Wine runs the client", async () =>
+  {
+    const f = make_fake ({steam: null, files: [own, entry],
+                          refused: [entry]});
+
+    expect (await launch (f)).toEqual (done);
+    expect (f.log.at (-1)).toBe (`start /usr/bin/wine ${exe}`);
   });
 });
 

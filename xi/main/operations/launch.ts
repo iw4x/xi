@@ -444,9 +444,112 @@ make_launch (
       : not_started;
   };
 
-  // Find the Proton installation we would prefer to run the client
-  // with, if any.
+  // Try to run the client using the Proton installation that accompanies
+  // the game. Distinguish between the absence of this installation and
+  // a failure to start the client using it.
   //
+  const through_own = async (
+    root: string,
+    exe: string): Promise<"started" | "missing" | "failed"> =>
+  {
+    // There are two parts to the environment we are going to run the
+    // client in. We have Proton itself under linux/proton and the Steam
+    // Linux Runtime under linux/runtime. The latter provides the entry
+    // point through which we arrange for Proton to be run.
+    //
+    // Note that both are part of the installation we are dealing with
+    // here. There is no assumption that the user has Steam installed
+    // somewhere on the system or has already used it to download Proton.
+    //
+    const tools   = path.join (root, "linux", "proton");
+    const runtime = path.join (root, "linux", "runtime");
+    const proton  = path.join (tools, "proton");
+    const entry   = path.join (runtime, "_v2-entry-point");
+
+    // For now we establish the presence of this environment by looking
+    // for the two entry points. This is sufficient for deciding whether
+    // we have something to attempt to run the client with.
+    //
+    // @@ This doesn't tell us much about the state of the rest of the
+    //    installation. For example, the runtime entry point could exist
+    //    with some of the libraries it expects to find missing. We leave
+    //    this sort of thing to fail during startup for now.
+    //
+    if (!await deps.exists (proton) || !await deps.exists (entry))
+      return "missing";
+
+    // Keep the compatibility data somewhere separate from Proton itself.
+    // In particular, replacing the contents of linux/proton as part of
+    // an update should have no bearing on the Wine environment that was
+    // created for the client during an earlier run.
+    //
+    // Note that prefix here is the compatibility data directory we pass
+    // to Proton. The actual Wine prefix will be maintained by Proton
+    // underneath this directory.
+    //
+    const prefix = path.join (root, ".xi", "prefix");
+
+    // Since the runtime and Proton live underneath the game installation,
+    // we need to make their locations known to the compatibility
+    // environment explicitly. The paths are passed as a colon-separated
+    // list, which we use for both the tool paths and the mounts below.
+    //
+    const mounts = [tools, runtime].join (":");
+
+    // The compatibility data directory may not exist yet, particularly
+    // if this is the first time the client is being run after installing
+    // the game. Create it before handing things over to Proton.
+    //
+    // We arrange for the application ID to be available in the game's
+    // working directory as well. Normally some of this preparation would
+    // have been done as part of launching the game through Steam, but
+    // there is no Steam client involved in putting together this launch.
+    //
+    await deps.make_dir (prefix);
+    await deps.write_text (path.join (root, "steam_appid.txt"), app_id);
+
+    // Run Proton through the runtime entry point. Note the two occurrences
+    // of waitforexitandrun here. The first is the verb passed to the
+    // runtime entry point itself, with everything following -- describing
+    // the command to be run inside that environment. The second is the
+    // corresponding verb passed to Proton along with the executable we
+    // actually want to run.
+    //
+    // There is quite a bit of information that would ordinarily be
+    // supplied by the Steam client when constructing such a command. We
+    // supply the relevant bits ourselves, using the application ID and
+    // the installation paths established above.
+    //
+    // In particular, we have no Steam client installation path to pass
+    // here. Set it to an empty string explicitly so that we don't end up
+    // inheriting one from the environment in which Xi happens to have
+    // been started.
+    //
+    // Note that we run with the game installation as the working
+    // directory. From the point of view of the client, the executable
+    // should have been started from this directory much as it would
+    // have been if the user had run it directly on Windows.
+    //
+    return await started ({
+      file: entry,
+      args: ["--verb=waitforexitandrun", "--",
+             proton, "waitforexitandrun", exe],
+      cwd:  root,
+      env:  {...deps.env,
+             SteamAppId:                       app_id,
+             SteamGameId:                      app_id,
+             STEAM_COMPAT_DATA_PATH:           prefix,
+             STEAM_COMPAT_CLIENT_INSTALL_PATH: "",
+             STEAM_COMPAT_INSTALL_PATH:        root,
+             STEAM_COMPAT_TOOL_PATHS:          mounts,
+             STEAM_COMPAT_MOUNTS:              mounts,
+             UMU_ID:                           `umu-${app_id}`,
+             PROTON_FORCE_LARGE_ADDRESS_AWARE: "1"},
+    })
+      ? "started"
+      : "failed";
+  };
+
   const find_proton = async (steam: string): Promise<string | null> =>
   {
     // For now we only look in the library under the Steam installation
@@ -542,11 +645,39 @@ make_launch (
 
       if (steam === null || proton === null)
       {
-        // There is no environment that we can reasonably construct
-        // for Proton. We may still have an ordinary Wine installation
-        // available to us, so give that a try.
+        // At this point we are missing some of the information necessary
+        // to construct an environment for running the client with Steam's
+        // Proton. For example, the user may have Steam installed without
+        // ever having had a reason to download a version of Proton.
         //
-        deps.log.info ("no proton, so wine runs the client");
+        // We may still be able to run the client using the copy of Proton
+        // that accompanies the game, which is one of the reasons for
+        // distributing it in the first place. In particular, everything
+        // we need to construct that environment can be located relative
+        // to the game installation without involving Steam.
+        //
+        const own = await through_own (root, exe);
+
+        if (own === "started")
+          return done;
+
+        // Failing that, the remaining possibility is to run the client
+        // under an ordinary Wine installation. The distinction between
+        // not having our own Proton installation and having one that we
+        // couldn't start is of little consequence as far as deciding what
+        // to try next is concerned. It is useful, though, to retain this
+        // information in the log since it may explain why the client
+        // ended up running under Wine on a particular system.
+        //
+        // @@ An exception during the preparation of the bundled Proton
+        //    environment will still propagate from through_own(). It is
+        //    unclear whether attempting to run the client under Wine in
+        //    this case would accomplish much, especially if the underlying
+        //    problem has to do with the game installation itself.
+        //
+        deps.log.info (own === "missing"
+          ? "no proton, so wine runs the client"
+          : "proton wouldn't start, so wine runs the client");
 
         return await through_wine (root, exe);
       }
