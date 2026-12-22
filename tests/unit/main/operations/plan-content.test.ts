@@ -7,6 +7,7 @@ import {
 import {
   try_parse_digest,
   try_parse_file_path,
+  try_parse_link_target,
   try_parse_removal,
 } from "../../../../xi/shared/content";
 
@@ -16,7 +17,9 @@ import {
 
 import type {
   file_path,
+  link_target,
   manifest_file,
+  manifest_link,
   removal_path,
   sha256_digest,
 } from "../../../../xi/shared/content";
@@ -69,6 +72,23 @@ file (path: string, d: string, executable = false): manifest_file
 }
 
 function
+lt (s: string): link_target
+{
+  const t = try_parse_link_target (s);
+
+  if (t === null)
+    throw new Error (`invalid target ${s}`);
+
+  return t;
+}
+
+function
+link (path: string, target: string): manifest_link
+{
+  return {path: fp (path), target: lt (target)};
+}
+
+function
 owned (path: string, d: string): owned_file
 {
   return {path: fp (path), size: 10, sha256: dg (d), mtime_ms: 1};
@@ -80,7 +100,10 @@ input (o: {readonly files?:   readonly manifest_file[];
            readonly removes?: readonly string[];
            readonly owned?:   readonly owned_file[];
            readonly disk?:    Readonly<Record<string, string | null>>;
-           readonly modes?:   Readonly<Record<string, boolean>>})
+           readonly modes?:   Readonly<Record<string, boolean>>;
+           readonly links?:       readonly manifest_link[];
+           readonly owned_links?: readonly manifest_link[];
+           readonly disk_links?:  Readonly<Record<string, string>>})
   : plan_input
 {
   return {
@@ -93,13 +116,17 @@ input (o: {readonly files?:   readonly manifest_file[];
       ([p, d]) => [fp (p), d === null ? null : dg (d)])),
     modes:   new Map (Object.entries (o.modes ?? {}).map (
       ([p, e]) => [fp (p), e])),
+    links:       o.links ?? [],
+    owned_links: o.owned_links ?? [],
+    disk_links:  new Map (Object.entries (o.disk_links ?? {}).map (
+      ([p, l]) => [fp (p), lt (l)])),
   };
 }
 
 function
 steps_of (x: plan_input): string[]
 {
-  return plan_content (x).steps.map ((s) =>
+  return plan_content (x).steps.map ((s): string =>
   {
     switch (s.kind)
     {
@@ -109,6 +136,8 @@ steps_of (x: plan_input): string[]
       case "place":            return `place ${s.sha256[0] ?? ""} ${s.to}`;
       case "copy":             return `copy ${s.from} ${s.to}`;
       case "mode":             return `mode ${s.to} ${String (s.executable)}`;
+      case "remove_link":      return `unlink ${s.path}`;
+      case "link":             return `link ${s.to} ${s.target}`;
     }
   });
 }
@@ -245,5 +274,95 @@ describe ("removals", () =>
                       disk:    {a: "1"}});
 
     expect (steps_of (x)).toEqual (["remove a", "place 2 a"]);
+  });
+});
+
+describe ("links", () =>
+{
+  test ("a missing link is made after the files", () =>
+  {
+    const x = input ({files: [file ("a/b", "1")],
+                      links: [link ("a/c", "b")],
+                      disk:  {"a/b": null}});
+
+    expect (steps_of (x)).toEqual (["place 1 a/b", "link a/c b"]);
+    expect (plan_content (x).links).toEqual ([link ("a/c", "b")]);
+  });
+
+  test ("a link that's right stays", () =>
+  {
+    const x = input ({links:      [link ("c", "b")],
+                      disk_links: {c: "b"}});
+
+    expect (steps_of (x)).toEqual ([]);
+  });
+
+  test ("a link to elsewhere is made again", () =>
+  {
+    const x = input ({links:      [link ("c", "b")],
+                      disk_links: {c: "d"}});
+
+    expect (steps_of (x)).toEqual (["link c b"]);
+  });
+
+  test ("an owned file that becomes a link is owned as one", () =>
+  {
+    const x = input ({links: [link ("c", "b")],
+                      owned: [owned ("c", "1")],
+                      disk:  {c: "1"}});
+
+    expect (steps_of (x)).toEqual (["link c b"]);
+    expect (plan_content (x).content).toEqual ([]);
+    expect (plan_content (x).links).toEqual ([link ("c", "b")]);
+  });
+
+  test ("an owned link that becomes a file is owned as one", () =>
+  {
+    const x = input ({files:       [file ("c", "1")],
+                      owned_links: [link ("c", "b")],
+                      disk:        {c: null},
+                      disk_links:  {c: "b"}});
+
+    expect (steps_of (x)).toEqual (["place 1 c"]);
+    expect (plan_content (x).links).toEqual ([]);
+  });
+
+  test ("a removal takes an owned link, and leaves another", () =>
+  {
+    const x = input ({removes:     ["c", "d"],
+                      owned_links: [link ("c", "b")]});
+
+    expect (steps_of (x)).toEqual (["unlink c"]);
+    expect (plan_content (x).links).toEqual ([]);
+  });
+
+  test ("a directory's removal takes the links under it", () =>
+  {
+    const x = input ({removes:     ["d/"],
+                      owned:       [owned ("d/a", "1")],
+                      owned_links: [link ("d/e/c", "../a")]});
+
+    expect (steps_of (x)).toEqual (["remove d/a", "unlink d/e/c",
+                                    "rmdir d/e/", "rmdir d/"]);
+  });
+
+  test ("an owned link on disk moves", () =>
+  {
+    const x = input ({moves:       [["c", "e"]],
+                      links:       [link ("e", "b")],
+                      owned_links: [link ("c", "b")],
+                      disk_links:  {c: "b"}});
+
+    expect (steps_of (x)).toEqual (["move c e"]);
+    expect (plan_content (x).links).toEqual ([link ("e", "b")]);
+  });
+
+  test ("a link that isn't on disk doesn't move", () =>
+  {
+    const x = input ({moves:       [["c", "e"]],
+                      links:       [link ("e", "b")],
+                      owned_links: [link ("c", "b")]});
+
+    expect (steps_of (x)).toEqual (["link e b"]);
   });
 });

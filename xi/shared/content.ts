@@ -124,6 +124,7 @@ export type sha256_digest = string & {readonly brand: "sha256_digest"};
 export type file_path      = string & {readonly brand: "file_path"};
 export type directory_path = string & {readonly brand: "directory_path"};
 export type removal_path   = file_path | directory_path;
+export type link_target    = string & {readonly brand: "link_target"};
 
 export interface content_index
 {
@@ -147,11 +148,23 @@ export interface manifest_file
   readonly executable: boolean;
 }
 
+// A symbolic link within the installation.
+//
+// The path is relative to the installation root. The target is the value
+// to be stored in the link itself and, if relative, is interpreted
+// relative to the directory containing the link.
+//
+export interface manifest_link
+{
+  readonly path:   file_path;
+  readonly target: link_target;
+}
+
 // A move of a file within the installation.
 //
-// Both paths are relative to the same installation root. The source need
-// not be a file that belongs to this build (a move can describe what is to
-// happen to a file left by an earlier build).
+// Both paths are relative to the same installation root. The source may
+// belong to a previous build since we may have to rearrange some of the
+// existing installation as part of updating it to this build.
 //
 export interface manifest_move
 {
@@ -178,6 +191,7 @@ export interface manifest
   readonly created_ms: number;
   readonly commit:     string | null;
   readonly files:      readonly manifest_file[];
+  readonly links:      readonly manifest_link[];
   readonly moves:      readonly manifest_move[];
   readonly removes:    readonly removal_path[];
 }
@@ -220,7 +234,8 @@ export interface history
 
 // The format of the documents that we know how to interpret.
 //
-const format = 1;
+const format        = 1;
+const linked_format = 2;
 
 // The limits of the format.
 //
@@ -625,8 +640,80 @@ try_parse_removal (v: unknown): removal_path | null
   return v.endsWith ("/") ? v as directory_path : v as file_path;
 }
 
-// Return true if the removal explicitly names a directory.
+// Try to interpret the value as a relative symbolic link target.
 //
+// Unlike an ordinary file path within the installation, a link target
+// may contain ".." components since it is interpreted relative to the
+// directory containing the link.
+//
+// Whether such a target stays within the installation depends on where
+// the link itself is located (see resolve_link() below).
+//
+export function
+try_parse_link_target (v: unknown): link_target | null
+{
+  // We make much the same restrictions on the individual path components
+  // as we do for ordinary file paths, with the exception of the parent
+  // directory component.
+  //
+  // Note that at this point we don't know where the link is going to
+  // reside within the installation. All we can establish here is that
+  // the target has a representation suitable for subsequent resolution.
+  //
+  if (typeof v !== "string" ||
+      v.length > max_path_length ||
+      v.startsWith ("/") ||
+      v.endsWith ("/") ||
+      !v.split ("/").every ((s) => s === ".." || valid_segment (s)))
+    return null;
+
+  return v as link_target;
+}
+
+// Resolve a symbolic link target relative to its location in the
+// installation. Return null if the resulting path cannot be represented
+// as a file path within the installation.
+//
+export function
+resolve_link (p: file_path, t: link_target): file_path | null
+{
+  // Start with the directory containing the link. Since p identifies
+  // the link itself, we have to discard its last component before we can
+  // start interpreting the components of the target.
+  //
+  const r = p.split ("/");
+  r.pop ();
+
+  // Resolve the target one component at a time. An ordinary component
+  // takes us further into the directory hierarchy and a ".." component
+  // takes us back up one level.
+  //
+  // If we have no components left, we are at the installation root.
+  // Encountering another ".." at this point would take us outside the
+  // installation, which is something we don't permit.
+  //
+  for (const s of t.split ("/"))
+  {
+    if (s !== "..")
+      r.push (s);
+    else if (r.pop () === undefined)
+      return null;
+  }
+
+  // We now have a path relative to the installation root with all the
+  // parent directory components accounted for.
+  //
+  // Note that the resulting path isn't necessarily a valid file_path.
+  // For example, combining the link's directory with its target may
+  // have produced a path exceeding the maximum permitted length.
+  //
+  // This is purely a lexical resolution. We don't look at the actual
+  // file system and, in particular, don't account for symbolic links
+  // that may themselves occur along the resulting path.
+  //
+  return try_parse_file_path (r.join ("/"));
+}
+
 export function
 is_directory_path (p: removal_path): p is directory_path
 {
@@ -985,6 +1072,151 @@ valid_objects (fs: readonly manifest_file[]): boolean
   return true;
 }
 
+// Return true if every link in the manifest can be resolved to a file
+// or a directory that will be present in the installation.
+//
+// A link may point to another link, in which case we follow the chain
+// until we find something that actually exists. The resolution is done
+// entirely in terms of the manifest, assuming its entries describe a
+// consistent directory hierarchy.
+//
+function
+valid_links (fs: readonly manifest_file[],
+             ls: readonly manifest_link[]): boolean
+{
+  // The general idea here is to be able to answer the question of what,
+  // if anything, will be installed at a particular path. As far as files
+  // are concerned, all we really need to know is whether there will be
+  // one at that path. For links we will need the target as well since
+  // finding a link may only get us part of the way there.
+  //
+  const files   = new Set<string> (fs.map ((f) => f.path));
+  const targets = new Map<string, link_target> (
+    ls.map ((l) => [l.path, l.target]));
+  const dirs    = new Set<string> ();
+
+  // Things are a little less obvious for directories since we don't
+  // actually have directory entries in the manifest. We do know, though,
+  // that if we are going to install something at a/b/c, then we will
+  // have to create both a and a/b in the process. So from the point of
+  // view of resolving a link, a and a/b are just as real as any of the
+  // entries in the manifest.
+  //
+  // Note that the entry at a/b/c could itself be a link. In fact, we
+  // could have a directory containing nothing other than links and we
+  // would still expect another link pointing to this directory to work.
+  //
+  for (const p of [...files, ...targets.keys ()])
+  {
+    const ss = p.split ("/");
+
+    // For a path with n components, each of the first n - 1 prefixes
+    // corresponds to a directory that will be present in the installation.
+    // The remaining prefix (the complete path) is the entry itself.
+    //
+    // @@ Should we treat the installation directory itself as a valid
+    //    destination? At the moment it is not represented in dirs.
+    //
+    for (let n = 1; n < ss.length; n++)
+      dirs.add (ss.slice (0, n).join ("/"));
+  }
+
+  // Now try to make sense of each link in the context of the installation
+  // we've pieced together above. In the most common case the target will
+  // correspond directly to one of the files (or directories) and there
+  // won't be much else for us to do.
+  //
+  // We may, though, end up at another link whose validity we can't really
+  // establish without seeing where it takes us. And so on until we either
+  // arrive somewhere definite or establish that we aren't going to.
+  //
+  // @@ We may end up resolving the same link quite a few times here if
+  //    several links refer to it. We could probably remember the result
+  //    of each resolution, though for the sort of manifests we expect to
+  //    deal with this seems hardly worth the trouble for now.
+  //
+  return ls.every ((l) =>
+  {
+    // Keep track of where we've been in the course of resolving this
+    // particular link. The distinction is somewhat important here since
+    // we may very well have been through one of these links when resolving
+    // an earlier entry and there is nothing wrong with that.
+    //
+    const seen = new Set<string> ();
+    let p: file_path = l.path;
+    let t: link_target = l.target;
+
+    for (;;)
+    {
+      // One possibility we have to account for is that we never actually
+      // get to a file or a directory. Say a points to b, b points to c,
+      // and c points back to a. At each step we find a perfectly good
+      // link and, without keeping track of this somewhere, we would keep
+      // going around indefinitely.
+      //
+      // Since the target of a link is fixed for the duration of this
+      // function, there is no point in trying to resolve a link that
+      // we've already encountered in the current chain. We would simply
+      // retrace the same steps that brought us here.
+      //
+      if (seen.has (p))
+        return false;
+
+      seen.add (p);
+
+      // Note that the target is interpreted relative to the directory
+      // containing the link we are currently resolving. Say we have
+      // bin/foo pointing to ../lib/foo and lib/foo pointing to foo.so.1.
+      // By the time we get to the second link, foo.so.1 is relative to
+      // lib/ and we expect to find it there.
+      //
+      // It is for this reason that we keep the path of the current link
+      // around along with its target.
+      //
+      const r = resolve_link (p, t);
+
+      // If we couldn't even arrive at a valid manifest path from the
+      // target, then looking for an entry corresponding to it would be
+      // pointless (see resolve_link() for what constitutes a valid
+      // resolution in this context).
+      //
+      if (r === null)
+        return false;
+
+      // This is where we hope to end up eventually. We've established
+      // above that these paths correspond to something that will exist
+      // in the installation and for which there is nothing further to
+      // resolve.
+      //
+      if (files.has (r) || dirs.has (r))
+        return true;
+
+      // The remaining possibility is that there will be a link at this
+      // path. If there isn't one, then as far as the manifest is concerned
+      // there simply won't be anything there for the current link to
+      // point to.
+      //
+      // Note that we look up the complete path here. We don't currently
+      // account for the possibility of a directory component in this path
+      // itself being a link (say, a/b where a is a link to a directory
+      // elsewhere in the installation).
+      //
+      const next = targets.get (r);
+
+      if (next === undefined)
+        return false;
+
+      // Pick up where this link leaves us. From here on its location
+      // serves as the basis for interpreting the next target. We will
+      // check whether we've been through it before at the beginning of
+      // the next iteration.
+      //
+      p = r;
+      t = next;
+    }
+  });
+}
+
 // Return true if the moves are independent as far as their content paths
 // are concerned.
 //
@@ -1211,6 +1443,49 @@ try_parse_file (v: unknown): manifest_file | null
   return {path, size, sha256, executable};
 }
 
+// Try to parse a link entry returning null if its representation is
+// invalid. Whether the link itself can be resolved is dealt with once
+// we have the rest of the manifest (see valid_links()).
+//
+function
+try_parse_link (v: unknown): manifest_link | null
+{
+  // Expect a plain object with the path and target members. For now we
+  // are fairly restrictive about what we accept here in that we don't
+  // allow the object to contain any other members.
+  //
+  // @@ If at some point we want to extend the manifest format in a way
+  //    that allows older implementations to consume it, we may have to
+  //    revisit this.
+  //
+  const o = try_plain (v);
+
+  if (o === null || !exact (o, ["path", "target"]))
+    return null;
+
+  // The path of the link is really no different from that of a file as
+  // far as its place in the installation is concerned. In fact, from the
+  // point of view of the containing directory, it is just another entry
+  // that will have to be created there.
+  //
+  // The target is a bit of a different story. Say we have a link
+  // bin/foo pointing to ../lib/foo. The parent directory component in
+  // the target is perfectly legitimate here and we cannot apply the
+  // same restrictions to it as we do to the path of the link itself.
+  //
+  const path   = try_parse_file_path (o["path"]);
+  const target = try_parse_link_target (o["target"]);
+
+  // Note that having parsed both paths successfully doesn't tell us much
+  // about whether we can actually install this link. For example, the
+  // target may refer to another link which we haven't parsed yet and
+  // whose own target may turn out to be problematic. So let's leave the
+  // whole business of resolving links until we have all the manifest
+  // entries at our disposal.
+  //
+  return path !== null && target !== null ? {path, target} : null;
+}
+
 function
 try_parse_move (v: unknown): manifest_move | null
 {
@@ -1328,13 +1603,44 @@ try_parse_manifest (v: unknown,
   //
   const o = try_plain (v);
 
-  if (o === null ||
+  // Before trying to make sense of the rest of the manifest, check that
+  // it describes the component we are expecting. A manifest for another
+  // component could otherwise be perfectly valid as far as the rest of
+  // the parsing logic is concerned.
+  //
+  if (o === null || o["component"] !== component)
+    return null;
+
+  // We currently have two versions of the manifest representation to
+  // deal with, the difference of interest here being the presence of
+  // the links member.
+  //
+  // Note that we establish which representation we are dealing with from
+  // the format member itself. Say we have a manifest in the format with
+  // link support but with the links member missing. We want to diagnose
+  // this as an invalid manifest for that format.
+  //
+  const linked = o["format"] === linked_format;
+
+  // The two representations have pretty much the same set of members,
+  // with links being part of the required set for the newer format. In
+  // particular, a manifest describing an installation without any links
+  // is still expected to have an empty links array in this format.
+  //
+  // The commit member is optional in either case since the component
+  // described by the manifest may not have an associated commit.
+  //
+  // @@ If the representations start to diverge more substantially, it
+  //    will probably make sense to have separate parsing functions for
+  //    each format. For now the differences seem small enough to deal
+  //    with here.
+  //
+  if (!(linked || o["format"] === format) ||
       !exact_optional (o,
                        ["format", "component", "version", "created",
-                        "files", "moves", "removes"],
-                       ["commit"]) ||
-      o["format"] !== format ||
-      o["component"] !== component)
+                        "files", "moves", "removes",
+                        ...(linked ? ["links"] : [])],
+                       ["commit"]))
     return null;
 
   // Decode the metadata of the manifest first. There is little point in
@@ -1352,27 +1658,50 @@ try_parse_manifest (v: unknown,
   if (version === null || created_ms === null || commit === undefined)
     return null;
 
-  // Decode the files.
-  //
-  // Having established that each of the files is individually valid,
-  // we need to establish that they make sense together. In particular,
-  // we need to be able to accommodate all the files in a single
-  // directory tree regardless of the case sensitivity of the file
-  // system on which they will be installed.
-  //
-  // There is a similar consistency requirement for the objects referred
-  // to by these files. If several files refer to the same object, they
-  // must agree on the size of that object.
-  //
-  // Note that both checks are limited to the files in this manifest.
-  // Other manifests selected for the installation can introduce
-  // conflicts that we will have to detect during resolution.
+  // Decode the files and, if we are dealing with the format that supports
+  // links, the links. For the original format we simply manufacture an
+  // empty array here so that from this point on there is very little that
+  // needs to know which representation we've parsed.
   //
   const files = try_parse_array (o["files"], try_parse_file);
+  const links = linked ? try_parse_array (o["links"], try_parse_link) : [];
 
+  // Note that we expect to see the newer format only in manifests that
+  // actually contain links. There is little sense in producing a manifest
+  // that requires support for the newer format if everything it describes
+  // can be expressed using the original one.
+  //
+  // Having established that each entry makes sense on its own, we now
+  // need to establish that we can make sense of all the entries taken
+  // together. Say we have a file at a/b and a link at a/b/c. Both paths
+  // are perfectly legitimate in isolation but there is no way we could
+  // accommodate both entries in the same directory tree. Much the same
+  // problem arises if the paths only differ in case and we happen to be
+  // installing on a case-insensitive filesystem.
+  //
+  // There is a similar consideration with the objects referred to by
+  // the files. We may have several files referring to the same object
+  // (for example, two copies of the same file installed in different
+  // locations). Since all of them will ultimately be materialized from
+  // the same object, they had better agree on its size.
+  //
+  // Finally, now that we know what the directory tree will look like,
+  // we can establish whether the links will actually point to something
+  // in it. Note that we do this after checking for path collisions since
+  // otherwise we could end up resolving a link to a directory whose path
+  // is occupied by a file.
+  //
+  // All of this is done in the context of a single manifest. We could
+  // still end up with two perfectly valid manifests that, taken together,
+  // describe an installation we cannot materialize. We will have to deal
+  // with that once we know which manifests make up the installation.
+  //
   if (files === null ||
-      collides (files.map ((f) => f.path)) ||
-      !valid_objects (files))
+      links === null ||
+      (linked && links.length === 0) ||
+      collides ([...files, ...links].map ((e) => e.path)) ||
+      !valid_objects (files) ||
+      !valid_links (files, links))
     return null;
 
   // Decode the moves and establish their independence.
@@ -1411,7 +1740,8 @@ try_parse_manifest (v: unknown,
   // We preserve the instructions in the form in which they were
   // decoded and leave establishing a coherent installation to resolution.
   //
-  return {component, version, created_ms, commit, files, moves, removes};
+  return {component, version, created_ms, commit, files, links, moves,
+          removes};
 }
 
 // Return the history encoded by the value and null if it is invalid.

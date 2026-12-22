@@ -462,7 +462,9 @@ make_resolve (
     //
     const size = check (ps.map ((p) => p.manifest));
 
-    if (size === null)
+    if (size === null ||
+        (deps.platform === "win32" &&
+         ps.some ((p) => p.manifest.links.length !== 0)))
       return fail ("XI-4005");
 
     // What we retain in the target is the identity of every build that
@@ -524,6 +526,7 @@ check (ms: readonly manifest[]): number | null
   // the purposes of the checks below.
   //
   const files = ms.flatMap ((m) => m.files);
+  const links = ms.flatMap ((m) => m.links);
 
   // Make sure every file has an unambiguous place in the installation.
   //
@@ -536,7 +539,7 @@ check (ms: readonly manifest[]): number | null
   // have the same digest. We still need to be able to establish who owns
   // the installed file when one of the components ceases to provide it.
   //
-  if (collides (files.map ((f) => f.path)))
+  if (collides ([...files, ...links].map ((f) => f.path)))
     return null;
 
   // There is another, somewhat less obvious, property that the paths in
@@ -562,6 +565,7 @@ check (ms: readonly manifest[]): number | null
   //
   const paths: removal_path[] = [
     ...files.map ((f) => f.path),
+    ...links.map ((l) => l.path),
     ...ms.flatMap ((m) => m.moves.flatMap ((v) => [v.from, v.to])),
     ...ms.flatMap ((m) => m.removes),
   ];

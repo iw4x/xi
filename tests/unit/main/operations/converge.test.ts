@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   rm,
   stat,
   utimes,
@@ -154,7 +155,8 @@ function
 make_manifest (files: Readonly<Record<string, string>>,
                moves: readonly (readonly [string, string])[] = [],
                removes: readonly string[] = [],
-               executables: readonly string[] = []): manifest
+               executables: readonly string[] = [],
+               links: readonly (readonly [string, string])[] = []): manifest
 {
   const c = try_parse_component ("client");
 
@@ -162,7 +164,7 @@ make_manifest (files: Readonly<Record<string, string>>,
     throw new Error ("invalid component");
 
   const m = try_parse_manifest ({
-    format:    1,
+    format:    links.length === 0 ? 1 : 2,
     component: "client",
     version:   "r1",
     created:   "2026-12-01T00:00:00.000Z",
@@ -172,6 +174,9 @@ make_manifest (files: Readonly<Record<string, string>>,
     })),
     moves:     moves.map (([from, to]) => ({from, to})),
     removes,
+    ...(links.length === 0
+      ? {}
+      : {links: links.map (([path, target]) => ({path, target}))}),
   }, c);
 
   if (m === null)
@@ -331,7 +336,7 @@ describe ("converge", () =>
     const c: unknown = JSON.parse (
       await readFile (join (root, ".xi/content.json"), "utf8"));
 
-    expect (c).toEqual ({version: 1, files: []});
+    expect (c).toEqual ({version: 2, files: [], links: []});
   });
 
   test ("a right file that lost its executable bit gets it back", async () =>
@@ -406,6 +411,43 @@ describe ("converge", () =>
 
     expect (await run (f, [make_manifest ({"a": "one"})])).toEqual (
       {kind: "failed", failure: {code: "XI-4002", class: "other"}});
+  });
+});
+
+describe ("links", () =>
+{
+  test ("links are made and recorded, and stay on a second run", async () =>
+  {
+    const m = make_manifest ({"lib/a.so.1": "one"}, [], [], [],
+                             [["lib/a.so", "a.so.1"], ["b", "lib"]]);
+
+    expect (await run (make_cdn (["one"]), [m])).toEqual ({kind: "done"});
+    expect (await readlink (join (root, "lib/a.so"))).toBe ("a.so.1");
+    expect (await readlink (join (root, "b"))).toBe ("lib");
+    expect (await readFile (join (root, "b/a.so"), "utf8")).toBe ("one");
+
+    const c: unknown = JSON.parse (
+      await readFile (join (root, ".xi/content.json"), "utf8"));
+
+    expect (c).toMatchObject ({version: 2,
+                               links:   [{path: "lib/a.so", target: "a.so.1"},
+                                         {path: "b", target: "lib"}]});
+
+    const f = make_cdn (["one"]);
+
+    expect (await run (f, [m])).toEqual ({kind: "done"});
+    expect (f.asked).toEqual ([]);
+    expect (await readlink (join (root, "lib/a.so"))).toBe ("a.so.1");
+  });
+
+  test ("an owned link goes with a removal", async () =>
+  {
+    await run (make_cdn (["one"]), [make_manifest (
+      {"lib/a.so.1": "one"}, [], [], [], [["lib/a.so", "a.so.1"]])]);
+
+    expect (await run (make_cdn (["one"]), [make_manifest (
+      {"lib/a.so.1": "one"}, [], ["lib/a.so"])])).toEqual ({kind: "done"});
+    expect (await readdir (join (root, "lib"))).toEqual (["a.so.1"]);
   });
 });
 
@@ -497,4 +539,23 @@ describe ("recover", () =>
     expect (await recover (make_tree ())).toEqual (
       {kind: "failed", failure: {code: "XI-3002", class: "other"}});
   });
+});
+
+test ("recovery makes a journal's link, again when need be", async () =>
+{
+  await mkdir (join (root, ".xi"), {recursive: true});
+  await writeFile (join (root, "a"), "one");
+  await writeFile (join (root, ".xi/commit.json"), JSON.stringify ({
+    version: 2,
+    done:    0,
+    steps:   [{kind: "link", to: "b", target: "a"}],
+    content: [{path: "a", size: 3, sha256: sha ("one")}],
+    links:   [{path: "b", target: "a"}],
+  }));
+
+  expect (await recover (make_tree ())).toEqual ({kind: "done"});
+  expect (await readlink (join (root, "b"))).toBe ("a");
+  expect (JSON.parse (await readFile (join (root, ".xi/content.json"),
+                                      "utf8"))).toMatchObject (
+    {links: [{path: "b", target: "a"}]});
 });

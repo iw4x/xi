@@ -49,6 +49,12 @@ interface file_spec
   readonly sha256: string;
 }
 
+interface link_spec
+{
+  readonly path:   string;
+  readonly target: string;
+}
+
 interface build_spec
 {
   readonly build:    string;
@@ -59,6 +65,7 @@ interface build_spec
   readonly files?:   readonly file_spec[];
   readonly moves?:   readonly {readonly from: string; readonly to: string}[];
   readonly removes?: readonly string[];
+  readonly links?:   readonly link_spec[];
 }
 
 const digest_a = "a".repeat (64);
@@ -161,7 +168,8 @@ make_cdn (histories: Readonly<Record<string, readonly build_spec[]>> = {},
       {
         const b = specs_of (c).find ((s) => s.build === at);
         const m = b === undefined ? null : try_parse_manifest ({
-          format:    1,
+          format:    b.links === undefined ? 1 : 2,
+          ...(b.links === undefined ? {} : {links: b.links}),
           component: c,
           version:   b.build,
           created:   b.date,
@@ -188,10 +196,11 @@ const stable: channel = "stable";
 async function
 resolve (f: fake,
          hold: history_entry | null = null,
-         sig = new AbortController ().signal)
+         sig = new AbortController ().signal,
+         platform: NodeJS.Platform = "linux")
   : Promise<resolve_value | failure | "cancelled">
 {
-  const r = make_resolve ({cdn: f.cdn, platform: "linux"});
+  const r = make_resolve ({cdn: f.cdn, platform});
   const o = await r ({channel: stable, hold}, sig, () => {});
 
   switch (o.kind)
@@ -351,6 +360,35 @@ describe ("failures", () =>
     });
 
     expect (code_of (await resolve (f))).toBe ("XI-4005");
+  });
+
+  test ("a link on Windows is XI-4005", async () =>
+  {
+    const linked: readonly build_spec[] = [
+      {build: "c1", date: "2026-11-01T00:00:00.000Z",
+       files: [{path: "iw4x.exe", size: 5, sha256: digest_a}],
+       links: [{path: "iw4x2.exe", target: "iw4x.exe"}]},
+    ];
+
+    expect (code_of (await resolve (
+      make_cdn ({client: linked}, components_of ("win32")),
+      null,
+      undefined,
+      "win32"))).toBe ("XI-4005");
+    expect (await resolve (make_cdn ({client: linked}))).toMatchObject (
+      {target: {version: "c1"}});
+  });
+
+  test ("a link where another component has a file is XI-4005", async () =>
+  {
+    const linked: readonly build_spec[] = [
+      {build: "r1", date: "2026-11-01T00:00:00.000Z",
+       files: [{path: "lib/a", size: 3, sha256: digest_a}],
+       links: [{path: "dlc.bin", target: "lib/a"}]},
+    ];
+
+    expect (code_of (await resolve (make_cdn ({rawfiles: linked}))))
+      .toBe ("XI-4005");
   });
 
   test ("a CDN failure is classified", async () =>

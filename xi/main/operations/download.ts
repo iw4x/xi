@@ -108,7 +108,9 @@ make_download (deps: download_deps): download
     // The IW4x engine still gets the manifests as published.
     //
     const files = ms.flatMap ((m) => m.files);
-    const skip  = new Set (files.map ((f) => f.path.toLowerCase ()));
+    const links = ms.flatMap ((m) => m.links);
+    const skip  = new Set ([...files, ...links].map (
+      (f) => f.path.toLowerCase ()));
 
     // From the user's point of view there is a single download in progress
     // and we would like the progress bar to reflect that. If we were to

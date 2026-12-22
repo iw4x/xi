@@ -6,6 +6,7 @@ import type {
   file_path,
   history,
   history_entry,
+  link_target,
   manifest,
   sha256_digest,
 } from "../../shared/content";
@@ -940,8 +941,8 @@ export interface cdn
 // what circumstances it is prepared to rely on this information.
 //
 // There may be things in the directory tree which are neither ordinary
-// files nor directories. We report these as other, subject to the
-// tree's rules concerning links.
+// files nor directories. We report a symbolic link with its target and
+// the rest as other, subject to the tree's rules concerning links.
 //
 export type tree_entry =
   | {readonly kind: "none"}
@@ -950,6 +951,7 @@ export type tree_entry =
      readonly mtime_ms:   number;
      readonly executable: boolean | null}
   | {readonly kind: "directory"}
+  | {readonly kind: "link"; readonly target: string}
   | {readonly kind: "other"};
 
 // Failures encountered in the installation's directory tree.
@@ -1171,6 +1173,10 @@ export interface tree
   //    are trying to recover it.
   //
   move (from: file_path, to: file_path): Promise<tree_result<null>>;
+
+  link (p: file_path, target: link_target): Promise<tree_result<null>>;
+
+  remove_link (p: file_path): Promise<tree_result<boolean>>;
 
   // Remove the file at p, returning whether there was a file to remove.
   //

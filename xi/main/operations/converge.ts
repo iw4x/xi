@@ -14,8 +14,13 @@ import {
   plan_content,
 } from "./plan-content";
 
+import {
+  try_parse_link_target,
+} from "../../shared/content";
+
 import type {
   file_path,
+  link_target,
   manifest,
   sha256_digest,
 } from "../../shared/content";
@@ -34,6 +39,7 @@ import type {
 
 import type {
   journal,
+  owned_content,
   owned_file,
   step,
 } from "./content-state";
@@ -218,7 +224,7 @@ fetch_manifests (c: cdn,
 // contents.
 //
 async function
-read_owned (t: tree, log: logger): Promise<owned_file[]>
+read_owned (t: tree, log: logger): Promise<owned_content>
 {
   const text = value_of (await t.read_state ("content.json"));
 
@@ -227,7 +233,7 @@ read_owned (t: tree, log: logger): Promise<owned_file[]>
   // of the game.
   //
   if (text === null)
-    return [];
+    return {files: [], links: []};
 
   const fs = try_parse_content (text);
 
@@ -247,7 +253,7 @@ read_owned (t: tree, log: logger): Promise<owned_file[]>
     // establishing that we put them there in the first place.
     //
     log.warn ("unable to decode the installation's content record");
-    return [];
+    return {files: [], links: []};
   }
 
   return fs;
@@ -267,6 +273,7 @@ interface surveyed
 {
   readonly disk:  Map<file_path, sha256_digest | null>;
   readonly modes: Map<file_path, boolean>;
+  readonly links: Map<file_path, link_target>;
 }
 
 async function
@@ -276,6 +283,7 @@ survey (t: tree,
 {
   const r     = new Map<file_path, sha256_digest | null> ();
   const modes = new Map<file_path, boolean> ();
+  const links = new Map<file_path, link_target> ();
 
   // We will potentially be looking up a record for every file in the
   // target. Index the records by their paths so that we don't have to
@@ -307,6 +315,12 @@ survey (t: tree,
     if (s.kind !== "file")
     {
       r.set (p, null);
+
+      const l = s.kind === "link" ? try_parse_link_target (s.target) : null;
+
+      if (l !== null)
+        links.set (p, l);
+
       continue;
     }
 
@@ -342,7 +356,7 @@ survey (t: tree,
       modes.set (p, s.executable);
   }
 
-  return {disk: r, modes};
+  return {disk: r, modes, links};
 }
 
 // Bring the IW4x files in the tree to the state described by the
@@ -380,8 +394,10 @@ converge (deps: converge_deps,
     //
     const owned = await read_owned (t, deps.log);
     const files = ms.flatMap ((m) => m.files);
+    const links = ms.flatMap ((m) => m.links);
     const moves = ms.flatMap ((m) => m.moves);
-    const mine  = new Set (owned.map ((o) => o.path.toLowerCase ()));
+    const mine  = new Set ([...owned.files, ...owned.links].map (
+      (o) => o.path.toLowerCase ()));
 
     // In addition to the paths of the files that the target wants us
     // to have, we need to examine the sources of the moves that it
@@ -411,8 +427,10 @@ converge (deps: converge_deps,
     // in a removal. Whether we are entitled to remove it can be
     // established from the ownership information.
     //
-    const {disk, modes} = await survey (
-      t, [...files.map ((f) => f.path), ...sources], owned);
+    const surveyed = await survey (
+      t,
+      [...files, ...links].map ((f) => f.path).concat (sources),
+      owned.files);
 
     // At this point we should have everything the planner needs to
     // figure out what to do with the installation.
@@ -429,10 +447,13 @@ converge (deps: converge_deps,
     //
     const p = plan_content ({files,
                              moves,
-                             removes: ms.flatMap ((m) => m.removes),
-                             owned,
-                             disk,
-                             modes});
+                             removes:     ms.flatMap ((m) => m.removes),
+                             owned:       owned.files,
+                             disk:        surveyed.disk,
+                             modes:       surveyed.modes,
+                             links,
+                             owned_links: owned.links,
+                             disk_links:  surveyed.links});
 
     // Obtain all the objects that we will need before doing anything
     // to the installation proper.
@@ -636,7 +657,10 @@ converge (deps: converge_deps,
     //    cancellation of an operation that requires no objects) need
     //    not be observed before we start committing.
     //
-    await commit (t, {done: 0, steps: p.steps, content: p.content});
+    await commit (t, {done:    0,
+                      steps:   p.steps,
+                      content: p.content,
+                      links:   p.links});
   });
 }
 
@@ -806,7 +830,9 @@ commit (t: tree, j: journal): Promise<void>
   // have no way of establishing that the ownership record still
   // needed to be written for the changes we have already made.
   //
-  value_of (await t.write_state ("content.json", format_content (content)));
+  value_of (await t.write_state ("content.json",
+                                 format_content ({files: content,
+                                                  links: j.links})));
 
   // Once the ownership record is in place we no longer need the
   // journal. Its absence is what tells recover() that there is no
@@ -853,7 +879,7 @@ carry_out (t: tree, s: step): Promise<void>
       //
       const from = value_of (await t.stat (s.from));
 
-      if (from.kind !== "file")
+      if (from.kind !== "file" && from.kind !== "link")
       {
         const to = value_of (await t.stat (s.to));
 
@@ -867,7 +893,7 @@ carry_out (t: tree, s: step): Promise<void>
         //    step so that we can establish that it is the file we
         //    moved there?
         //
-        if (to.kind === "file")
+        if (to.kind === "file" || to.kind === "link")
           return;
       }
 
@@ -890,6 +916,10 @@ carry_out (t: tree, s: step): Promise<void>
       // successfully.
       //
       value_of (await t.remove_file (s.path));
+      return;
+
+    case "remove_link":
+      value_of (await t.remove_link (s.path));
       return;
 
     case "remove_directory":
@@ -970,6 +1000,10 @@ carry_out (t: tree, s: step): Promise<void>
       // effect.
       //
       value_of (await t.set_mode (s.to, s.executable));
+      return;
+
+    case "link":
+      value_of (await t.link (s.to, s.target));
       return;
   }
 }

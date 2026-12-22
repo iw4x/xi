@@ -13,9 +13,11 @@ import {
   mkdir,
   open as open_file,
   readFile,
+  readlink,
   rename,
   rm,
   rmdir,
+  symlink,
   unlink,
 } from "node:fs/promises";
 
@@ -56,6 +58,7 @@ import type {
 import type {
   directory_path,
   file_path,
+  link_target,
   sha256_digest,
 } from "../../shared/content";
 
@@ -212,21 +215,44 @@ export class file_tree implements tree
       if (path === null)
         return {kind: "none"};
 
-      // Examine the last component separately. Here we are interested in
-      // what is at the requested path, so a symbolic link at this point
-      // is a perfectly valid answer.
+      // There is a slight difference in how we deal with the last
+      // component of the path. Up to this point we've been establishing
+      // that we can get to the requested entry through its containing
+      // directories. Here we are interested in the entry itself, which
+      // could very well be a symbolic link.
       //
-      // This is useful to the caller that is deciding what to do with the
-      // path. It may, for example, be able to replace the link with the
-      // regular file that is supposed to be there (see #replace()).
+      // Say we are installing a regular file and there happens to be a
+      // symbolic link left over from the previous installation at this
+      // path. We want to be able to tell the caller about the link so that
+      // it can decide whether to replace it with the file that is supposed
+      // to be there (see #replace()).
       //
-      const s = await lstat_of (join (path, segs.at (-1) ?? ""));
+      // Note that this works even for a link whose target no longer
+      // exists since lstat() only examines the link itself. As far as
+      // the caller is concerned, there is still something at this path
+      // that it may have to deal with.
+      //
+      const at = join (path, segs.at (-1) ?? "");
+      const s  = await lstat_of (at);
 
       if (s === null)
         return {kind: "none"};
 
+      // For now we only recognize symbolic links as an entry kind of
+      // their own on non-Windows platforms. On Windows we still want to
+      // convey the fact that there is something at this path but leave
+      // it classified as an entry we don't specifically cater for.
+      //
+      // Note that on the platforms where we do support links, we return
+      // the target as stored in the link. For example, if the link was
+      // created with ../lib/foo as its target, that is exactly what the
+      // caller gets back. There is no attempt to establish where the link
+      // actually leads us or whether there is anything at its destination.
+      //
       if (s.isSymbolicLink ())
-        return {kind: "other"};
+        return this.#platform === "win32"
+          ? {kind: "other"}
+          : {kind: "link", target: await readlink (at)};
 
       // For a regular file we return enough information for the caller
       // to make a preliminary determination as to whether the file is
@@ -571,7 +597,7 @@ export class file_tree implements tree
   {
     return this.#run (async () =>
     {
-      const src = await this.#existing (from);
+      const src = await this.#movable (from);
 
       // There is a somewhat peculiar case of moving a file to a path that
       // differs from its current path only in case.
@@ -621,6 +647,110 @@ export class file_tree implements tree
       }
 
       return null;
+    });
+  }
+
+  // Install a symbolic link with the specified target at p. The target
+  // is interpreted relative to the directory containing p once the link
+  // has been installed.
+  //
+  link (p: file_path, target: link_target): Promise<tree_result<null>>
+  {
+    return this.#run (async () =>
+    {
+      // For now we don't install symbolic links on Windows. Report the
+      // path as blocked so that an attempt to install such a manifest
+      // fails explicitly.
+      //
+      if (this.#platform === "win32")
+        refuse ("blocked", p);
+
+      // We handle the installation of a link much like that of a regular
+      // file in that we prepare the entry in the staging directory and
+      // then let #replace() arrange for it to end up at its intended
+      // location. This way the logic dealing with whatever happens to
+      // be there already is shared between the two cases.
+      //
+      // Note that we use a fixed name for the staged link. This relies
+      // on #run() serializing operations on this tree.
+      //
+      const tmp = join (
+        await this.#reach ([".xi", "staging"], true),
+        "link");
+
+      // There may still be something at this path from an earlier
+      // attempt that didn't get as far as completing the replacement.
+      // Get rid of it before trying to create the new link.
+      //
+      await rm (tmp, {force: true});
+
+      // There is a subtlety here in that the target is relative to the
+      // eventual location of the link. Say we are installing bin/foo
+      // pointing to ../lib/foo. At the moment the link is going to live
+      // under .xi/staging/ and its target may very well point to something
+      // that doesn't exist there.
+      //
+      // This is fine since at no point do we need to follow the staged
+      // link. Once it is installed under bin/, the same target will be
+      // interpreted in the context in which it was originally intended.
+      //
+      await symlink (target, tmp);
+      await this.#replace (tmp, p, null);
+
+      return null;
+    });
+  }
+
+  // Remove the symbolic link at p returning true if a link was removed.
+  // Leave any other kind of entry at this path alone.
+  //
+  remove_link (p: file_path): Promise<tree_result<boolean>>
+  {
+    return this.#run (async () =>
+    {
+      // Get to the directory containing the link first, much as we would
+      // when examining an entry in the tree. There is no point in creating
+      // any of the intervening directories here since, if one of them is
+      // missing, then there can't be anything for us to remove further
+      // down the path.
+      //
+      const segs = segments_of (p);
+      const dir  = await this.#reach (segs.slice (0, -1), false);
+
+      if (dir === null)
+        return false;
+
+      // We need to be somewhat careful about what we remove here. The
+      // path may have denoted a link when we last installed the component
+      // but the user may have since replaced it with a regular file of
+      // their own. As far as this operation is concerned, such a file
+      // should be left alone.
+      //
+      // Note that we use lstat() since we are interested in whether the
+      // entry itself is a link. In particular, we want to be able to
+      // remove a link whose target has already been removed, which is
+      // quite likely to happen during an uninstall.
+      //
+      const path = join (dir, segs.at (-1) ?? "");
+      const s    = await lstat_of (path);
+
+      if (s === null || !s.isSymbolicLink ())
+        return false;
+
+      // Having established that we are dealing with a symbolic link,
+      // unlink the entry itself. It is immaterial at this point whether
+      // the target is a file, a directory, or something that no longer
+      // exists.
+      //
+      // @@ There is a window between examining the entry above and
+      //    removing it here during which another process could replace
+      //    it with something else. This is presumably the same problem
+      //    we have with other operations on the installation tree and
+      //    something we would have to address at that level.
+      //
+      await unlink (path);
+
+      return true;
     });
   }
 
@@ -1135,10 +1265,58 @@ export class file_tree implements tree
     return path;
   }
 
-  // Examine the last component of a path that is going to be used as a
-  // regular file. Return its lstat(), or null if the name is available
-  // for creation.
+  // Return the filesystem path corresponding to p after establishing
+  // that the entry exists and can be used as the source of a move.
   //
+  // On non-Windows platforms the entry may be a symbolic link. Throw
+  // ENOENT if the source does not exist.
+  //
+  async #movable (p: file_path): Promise<string>
+  {
+    // Get to the directory containing the source without creating any
+    // of the intervening directories. If we find that one of them is
+    // missing, then for the purposes of the move this amounts to the
+    // same thing as the last component of the path not existing.
+    //
+    const segs = segments_of (p);
+    const dir  = await this.#reach (segs.slice (0, -1), false);
+    const path = dir === null ? null : join (dir, segs.at (-1) ?? "");
+    const s    = path === null ? null : await lstat_of (path);
+
+    // In either case there is no source entry for the caller to move.
+    // Report this as ENOENT, just as we would expect the underlying
+    // filesystem operation to do if we went ahead with the move.
+    //
+    if (path === null || s === null)
+      throw Object.assign (new Error (`${p} doesn't exist`),
+                           {code: "ENOENT"});
+
+    // A move operates on the directory entry itself, so there is no
+    // particular reason we can't move a symbolic link on the platforms
+    // where we install them. In fact, we should be able to move one even
+    // if its target no longer exists, which is why we've used lstat()
+    // above.
+    //
+    // Note that moving a link to another directory may change what it
+    // resolves to. Say we move bin/foo pointing to ../lib/foo to the
+    // staging directory. The target will still be ../lib/foo but will
+    // now be interpreted relative to its new location. Whether this
+    // matters depends on what the caller intends to do with the link
+    // afterwards.
+    //
+    if (s.isSymbolicLink () && this.#platform !== "win32")
+      return path;
+
+    // For everything else we expect the source to be a regular file.
+    // In particular, we don't want an operation intended to move a
+    // single installed entry to inadvertently move an entire directory
+    // that happens to occupy its path.
+    //
+    await this.#refuse_non_file (path);
+
+    return path;
+  }
+
   async #refuse_non_file (path: string): Promise<Stats | null>
   {
     const s = await lstat_of (path);

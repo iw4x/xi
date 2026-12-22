@@ -6,7 +6,9 @@ import {
 import type {
   directory_path,
   file_path,
+  link_target,
   manifest_file,
+  manifest_link,
   manifest_move,
   removal_path,
   sha256_digest,
@@ -43,6 +45,10 @@ export interface plan_input
   //
   readonly owned: readonly owned_file[];
 
+  readonly links:       readonly manifest_link[];
+  readonly owned_links: readonly manifest_link[];
+  readonly disk_links:  ReadonlyMap<file_path, link_target>;
+
   // What we found at the paths that we were interested in for the purposes
   // of this plan. A null digest means that there is no file at the path.
   // A path for which we have no entry is one for which we have no such
@@ -66,6 +72,7 @@ export interface plan
   readonly objects: readonly {readonly sha256: sha256_digest;
                               readonly size:   number}[];
   readonly content: readonly content_file[];
+  readonly links:   readonly manifest_link[];
 }
 
 function
@@ -111,6 +118,12 @@ plan_content (x: plan_input): plan
   const modes = new Map<string, boolean> (
     [...x.modes].map (([p, e]) => [key (p), e]));
 
+  const owned_links = new Map<string, manifest_link> (
+    x.owned_links.map ((l) => [key (l.path), l]));
+
+  const links = new Map<string, link_target> (
+    [...x.disk_links].map (([p, l]) => [key (p), l]));
+
   // Start with the moves. One use for these is to preserve a file across
   // a change in the layout of the installation without having to fetch
   // its contents again.
@@ -125,14 +138,68 @@ plan_content (x: plan_input): plan
     const d = disk.get (key (m.from));
 
     // There are two things we need to establish before we can arrange
-    // for this move to take place. The source must belong to us and we
-    // must have established that there is a file there to move.
+    // for this move to take place. The source must belong to us and there
+    // must actually be something on disk for us to move.
     //
-    // In particular, it is quite possible for the source to still be in
-    // the content record of an installation from which the user has
-    // manually removed some files. There is little we can do with such
-    // a move. If the destination is needed by the target, we will take
-    // care of populating it below.
+    // The distinction is somewhat important here since the content
+    // record tells us what was installed the last time around. The user
+    // may have removed some of the entries since then, in which case
+    // there is little we can do about moving them. If the destination
+    // is needed by the target installation, we will take care of
+    // populating it below.
+    //
+    // Since the source of a move could itself be a symbolic link, see
+    // if we have an installed link at this path for which we've found
+    // a corresponding link on disk.
+    //
+    const ol = owned_links.get (key (m.from));
+    const dl = links.get (key (m.from));
+
+    if (ol !== undefined && dl !== undefined)
+    {
+      steps.push ({kind: "move", from: ol.path, to: m.to});
+
+      // Account for the move in much the same way as if it had already
+      // taken place. From this point on, any consideration of either
+      // path during planning should reflect where the entry will be
+      // once the move has been executed.
+      //
+      // Note that we carry over the target we found on disk. The user
+      // may have changed the link since we recorded it and the move
+      // will naturally preserve whatever target the link currently has.
+      //
+      // There is another subtlety here in that moving a link to a
+      // different directory may change what its target resolves to.
+      // For the purposes of accounting for the move, though, we are
+      // interested in the target as stored in the link. We will have
+      // an opportunity to arrange for the desired link to be installed
+      // when dealing with the destination below.
+      //
+      owned_links.delete (key (m.from));
+      owned_links.set (key (m.to), {path: m.to, target: dl});
+
+      // If we previously had a regular file at the destination, then
+      // there won't be one there after the move. Forget any ownership
+      // information associated with that file.
+      //
+      owned.delete (key (m.to));
+
+      // Transfer our knowledge of the link's presence on disk to its
+      // new location. Note that we keep the link in links and account
+      // for the absence of a regular file at the destination in disk.
+      // The latter should reflect what a subsequent file examination
+      // of this path would yield after the move.
+      //
+      links.delete (key (m.from));
+      links.set (key (m.to), dl);
+      disk.set (key (m.to), null);
+
+      continue;
+    }
+
+    // Couldn't arrange for this to be a move of a link. See if we have
+    // enough information to arrange for it to be a move of a regular
+    // file instead.
     //
     if (o === undefined || d === undefined || d === null)
       continue;
@@ -161,6 +228,8 @@ plan_content (x: plan_input): plan
     //
     owned.delete (key (m.from));
     owned.set (key (m.to), {path: m.to, size: o.size, sha256: d});
+    owned_links.delete (key (m.to));
+    links.delete (key (m.to));
 
     // There is no longer going to be a file at the source and there is
     // going to be a file with the surveyed digest at the destination.
@@ -202,6 +271,16 @@ plan_content (x: plan_input): plan
         disk.set (key (r), null);
       }
 
+      const l = owned_links.get (key (r));
+
+      if (l !== undefined)
+      {
+        steps.push ({kind: "remove_link", path: l.path});
+
+        owned_links.delete (key (r));
+        links.delete (key (r));
+      }
+
       continue;
     }
 
@@ -221,17 +300,27 @@ plan_content (x: plan_input): plan
     const prefix = key (r);
     const under  = [...owned.values ()].filter (
       (o) => key (o.path).startsWith (prefix));
+    const under_links = [...owned_links.values ()].filter (
+      (l) => key (l.path).startsWith (prefix));
 
     const dirs = new Set<string> ();
 
-    for (const o of under)
+    const gone = [
+      ...under.map ((o) => ({path: o.path, link: false})),
+      ...under_links.map ((l) => ({path: l.path, link: true})),
+    ];
+
+    for (const o of gone)
     {
       // Deal with the file in much the same way as we did with an
       // individual file removal above.
       //
-      steps.push ({kind: "remove_file", path: o.path});
+      steps.push ({kind: o.link ? "remove_link" : "remove_file",
+                   path: o.path});
       owned.delete (key (o.path));
+      owned_links.delete (key (o.path));
       disk.set (key (o.path), null);
+      links.delete (key (o.path));
 
       // Having arranged for this file to be removed, we may now be in a
       // position to remove its containing directory. And if we manage
@@ -355,6 +444,7 @@ plan_content (x: plan_input): plan
     // path by the time the commit is complete.
     //
     owned.set (key (f.path), {path: f.path, size: f.size, sha256: f.sha256});
+    owned_links.delete (key (f.path));
 
     // Bail out early if we already expect the file to have the right
     // contents. Note that the file may not actually be at this path
@@ -439,22 +529,69 @@ plan_content (x: plan_input): plan
   }
 
   // Note that there may still be entries in the owned map that did not
-  // come from the target's files. We retain ownership of such files until
-  // a manifest explicitly asks us to remove them (or move them elsewhere).
+  // come from the target's files. This is quite intentional in that we
+  // retain ownership of an entry until a manifest asks us to remove it
+  // or move it somewhere else.
   //
-  // In particular, the absence of a file from the target is insufficient
-  // grounds for removing it from the installation. We may need the
-  // ownership information for a removal in some future release.
+  // Say we installed a file in one release, stopped distributing it in
+  // the next release, and decided to remove it altogether in a later
+  // release. We will still need to know at that point that the file
+  // belongs to us, which is why we carry its ownership information
+  // through the intervening releases.
   //
-  // The caller can now arrange for the objects to be staged and use the
-  // steps as the basis for the commit journal. The new content record
-  // describes the state that we expect to have once the journal has been
-  // worked through successfully.
+  // Now deal with the links that the target installation is supposed
+  // to have.
+  //
+  for (const l of x.links)
+  {
+    // It is perfectly possible for something that used to be a regular
+    // file in an earlier release to become a symbolic link in the
+    // target. Say we used to distribute two copies of a library under
+    // different names and now distribute a single copy with a link
+    // under the other name.
+    //
+    // From the point of view of the new content record, we will own
+    // a link at this path once the installation is complete. So forget
+    // any ownership information pertaining to a regular file there and
+    // record the link in its place.
+    //
+    owned.delete (key (l.path));
+    owned_links.set (key (l.path), l);
+
+    // See if there is actually anything for us to do on disk. We may
+    // already have a link with the desired target at this path, in
+    // which case recording its ownership above is sufficient.
+    //
+    // Note that we compare the targets as they are stored in the
+    // links. We are interested in whether the link has been created
+    // as described by the manifest. Whether two different targets
+    // happen to resolve to the same file at the moment is immaterial
+    // here.
+    //
+    // In particular, the destination of an otherwise correct link may
+    // not exist yet and will only come into existence as a result of
+    // working through some of the other steps we've accumulated.
+    // There is nothing about the link itself that we need to change
+    // in this case.
+    //
+    if (links.get (key (l.path)) !== l.target)
+      steps.push ({kind: "link", to: l.path, target: l.target});
+  }
+
+  // At this point the caller has enough information to arrange for
+  // the necessary objects to be staged and to construct the commit
+  // journal from the steps we've accumulated.
+  //
+  // Note that the new content record describes the installation as
+  // we expect it to look once the entire journal has been worked
+  // through successfully. It will only become the actual record of
+  // installed content once the commit has completed.
   //
   return {
     steps,
     objects: [...objects].map (([sha256, size]) => ({sha256, size})),
     content: [...owned.values ()],
+    links:   [...owned_links.values ()],
   };
 }
 

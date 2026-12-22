@@ -3,6 +3,7 @@ import {
   try_parse_array,
   try_parse_digest,
   try_parse_file_path,
+  try_parse_link_target,
   try_parse_removal,
 } from "../../shared/content";
 
@@ -15,6 +16,8 @@ import {
 import type {
   directory_path,
   file_path,
+  link_target,
+  manifest_link,
   sha256_digest,
 } from "../../shared/content";
 
@@ -97,6 +100,7 @@ export type step =
   // Remove an individual file from the installation.
   //
   | {readonly kind: "remove_file"; readonly path: file_path}
+  | {readonly kind: "remove_link"; readonly path: file_path}
 
   // Remove a directory. Note that we preserve the distinction between a
   // file and a directory in the journal since the removal of the latter
@@ -131,7 +135,10 @@ export type step =
 
   | {readonly kind:       "mode";
      readonly to:         file_path;
-     readonly executable: boolean};
+     readonly executable: boolean}
+  | {readonly kind:   "link";
+     readonly to:     file_path;
+     readonly target: link_target};
 
 // The description of a commit that is in progress.
 //
@@ -167,6 +174,14 @@ export interface journal
   // installation and there may be no corresponding step for them.
   //
   readonly content: readonly content_file[];
+
+  readonly links: readonly manifest_link[];
+}
+
+export interface owned_content
+{
+  readonly files: readonly owned_file[];
+  readonly links: readonly manifest_link[];
 }
 
 // The version of the on-disk format understood by this implementation.
@@ -179,7 +194,8 @@ export interface journal
 // @@ If the two formats start evolving independently, then we will probably
 //    want to have a separate version number for each.
 //
-const version = 1;
+const version          = 2;
+const linkless_version = 1;
 
 function
 try_count (v: unknown): number | null
@@ -275,11 +291,89 @@ try_owned_file (v: unknown): owned_file | null
     : {...f, mtime_ms};
 }
 
-// Return the ownership record from the contents of content.json or null if
-// we cannot decode it.
+// Try to decode the ownership information for a single symbolic link
+// from the contents of content.json. Return null if the entry cannot
+// be decoded.
 //
+function
+try_link (v: unknown): manifest_link | null
+{
+  // We retain pretty much the same information about a link in the
+  // content record as we have in the manifest. In particular, we want
+  // to know what was installed at the path the last time around, which
+  // includes the target of the link as it was supplied at the time.
+  //
+  const o = try_plain (v);
+
+  if (o === null || !exact (o, ["path", "target"]))
+    return null;
+
+  // Since these values will eventually be used when dealing with entries
+  // in the installation tree, subject them to the same restrictions as
+  // their counterparts in the manifest.
+  //
+  // Note that there is no attempt here to establish whether the target
+  // actually resolves to something in the installation. The content
+  // record is our recollection of what we've installed and the state
+  // of the installation may have changed quite considerably since then.
+  // We still want to be able to recover the ownership information in
+  // such cases.
+  //
+  const path   = try_parse_file_path (o["path"]);
+  const target = try_parse_link_target (o["target"]);
+
+  return path === null || target === null ? null : {path, target};
+}
+
+// Decode the link ownership information according to the version of
+// the content record. The fields argument describes the members common
+// to both versions, excluding links.
+//
+// Return an empty array for a valid record predating link support and
+// null if the record cannot be decoded.
+//
+function
+try_links (o: Readonly<Record<string, unknown>>,
+           fields: readonly string[]): manifest_link[] | null
+{
+  // We may be reading a content record written by a version of the
+  // installer that had no notion of link ownership. There may still
+  // be quite a bit of useful ownership information in such a record,
+  // so we want to be able to carry it forward without requiring the
+  // user to start with a new installation.
+  //
+  // From the point of view of the rest of the code, this amounts to
+  // having an installation in which we don't currently own any links.
+  // Represent this with an empty array so that the distinction between
+  // the two versions doesn't have to propagate beyond the decoding
+  // of the record.
+  //
+  // Note that we still expect the object to conform to the older
+  // representation. In particular, a links member in a record claiming
+  // to be of this version is grounds for failing to decode it.
+  //
+  if (o["version"] === linkless_version)
+    return exact (o, fields) ? [] : null;
+
+  // For the current version we expect the link ownership information
+  // to be present in the record. Say we install an update that removes
+  // the last link owned by the installation. We may now have no links
+  // to record, but this is still a perfectly legitimate content record
+  // of the current version with an empty links array.
+  //
+  // @@ If we end up accumulating more versions of the content record,
+  //    it will probably make sense to deal with their conversion in
+  //    one place before attempting to decode the individual members.
+  //    For now the differences are small enough to accommodate here.
+  //
+  if (o["version"] !== version || !exact (o, [...fields, "links"]))
+    return null;
+
+  return try_parse_array (o["links"], try_link);
+}
+
 export function
-try_parse_content (text: string): owned_file[] | null
+try_parse_content (text: string): owned_content | null
 {
   // There is a possibility that we find a content record whose contents
   // aren't valid JSON (for example, the user may have tried to edit it by
@@ -307,8 +401,12 @@ try_parse_content (text: string): owned_file[] | null
   //
   const o = try_plain (v);
 
-  if (o === null || !exact (o, ["version", "files"]) ||
-      o["version"] !== version)
+  if (o === null)
+    return null;
+
+  const links = try_links (o, ["version", "files"]);
+
+  if (links === null)
     return null;
 
   // Either we get back a complete description of the owned content or we
@@ -318,11 +416,13 @@ try_parse_content (text: string): owned_file[] | null
   //
   // Note that an empty array is a valid description of owned content.
   //
-  return try_parse_array (o["files"], try_owned_file);
+  const files = try_parse_array (o["files"], try_owned_file);
+
+  return files === null ? null : {files, links};
 }
 
 export function
-format_content (fs: readonly owned_file[]): string
+format_content (c: owned_content): string
 {
   // Spell out the members of the file entry that make up the on-disk
   // representation.
@@ -338,10 +438,11 @@ format_content (fs: readonly owned_file[]): string
   //
   return JSON.stringify ({
     version,
-    files: fs.map ((f) => ({path:     f.path,
-                            size:     f.size,
-                            sha256:   f.sha256,
-                            mtime_ms: f.mtime_ms})),
+    files: c.files.map ((f) => ({path:     f.path,
+                                 size:     f.size,
+                                 sha256:   f.sha256,
+                                 mtime_ms: f.mtime_ms})),
+    links: c.links.map ((l) => ({path: l.path, target: l.target})),
   }) + "\n";
 }
 
@@ -429,6 +530,15 @@ try_step (v: unknown): step | null
 
       return exact (o, ["kind", "path"]) && p !== null
         ? {kind: "remove_file", path: p}
+        : null;
+    }
+
+    case "remove_link":
+    {
+      const p = path ("path");
+
+      return exact (o, ["kind", "path"]) && p !== null
+        ? {kind: "remove_link", path: p}
         : null;
     }
 
@@ -547,6 +657,17 @@ try_step (v: unknown): step | null
         : null;
     }
 
+    case "link":
+    {
+      const to     = path ("to");
+      const target = try_parse_link_target (o["target"]);
+
+      return exact (o, ["kind", "to", "target"]) &&
+             to !== null && target !== null
+        ? {kind: "link", to, target}
+        : null;
+    }
+
     default:
     {
       // We have no way of establishing what changes this step is
@@ -601,8 +722,12 @@ try_parse_journal (text: string): journal | null
   //
   const o = try_plain (v);
 
-  if (o === null || !exact (o, ["version", "done", "steps", "content"]) ||
-      o["version"] !== version)
+  if (o === null)
+    return null;
+
+  const links = try_links (o, ["version", "done", "steps", "content"]);
+
+  if (links === null)
     return null;
 
   // Decode the entire sequence of steps, including the ones that the
@@ -639,9 +764,11 @@ try_parse_journal (text: string): journal | null
   //    we establish this again when reading it back?
   //
   return done === null || steps === null || content === null ||
-         done > steps.length
+         done > steps.length ||
+         (o["version"] === linkless_version &&
+          steps.some ((s) => s.kind === "link"))
     ? null
-    : {done, steps, content};
+    : {done, steps, content, links};
 }
 
 export function
@@ -667,5 +794,6 @@ format_journal (j: journal): string
   return JSON.stringify ({version,
                           done:    j.done,
                           steps:   j.steps,
-                          content: j.content}) + "\n";
+                          content: j.content,
+                          links:   j.links}) + "\n";
 }

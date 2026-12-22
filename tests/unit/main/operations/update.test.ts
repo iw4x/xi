@@ -444,5 +444,5 @@ test ("recover finishes a journal and gives the installation", async () =>
     i, sig, () => {}))).toBe (i);
   expect (JSON.parse (await readFile (join (root, ".xi/content.json"),
                                       "utf8"))).toEqual (
-    {version: 1, files: []});
+    {version: 2, files: [], links: []});
 });

@@ -140,6 +140,7 @@ test ("a manifest decodes", () =>
                   size:       5826560,
                   sha256:     digest,
                   executable: false}],
+    links:      [],
     moves:      [],
     removes:    [],
   });
@@ -210,7 +211,10 @@ const bad_manifests: readonly entry[] = [
    value: make_manifest ({files: [
      {path: "a.iwd", size: 100, sha256: digest},
      {path: "b.iwd", size: 200, sha256: digest}]})},
-  {name: "another format",     value: make_manifest ({format: 2})},
+  {name: "another format",     value: make_manifest ({format: 3})},
+  {name: "format 2 without links", value: make_manifest ({format: 2})},
+  {name: "links in format 1",
+   value: make_manifest ({links: [{path: "a", target: "iw4x.dll"}]})},
   {name: "another component",  value: make_manifest ({component: "dlc"})},
   {name: "an extra field",     value: make_manifest ({extra: 1})},
   {name: "an empty version",   value: make_manifest ({version: ""})},
@@ -648,4 +652,79 @@ test.each ([
 ]) ("$paths spell their directories alike: $alike", (e) =>
 {
   expect (spells_alike (removals (e.paths))).toBe (e.alike);
+});
+
+function
+make_linked_manifest (links: readonly unknown[],
+                      files: readonly string[] = ["lib/libz.so.1.3",
+                                                  "bin/wine"]): record
+{
+  return make_manifest ({
+    format: 2,
+    files:  files.map ((path) => ({path, size: 1, sha256: digest})),
+    links,
+  });
+}
+
+test ("a manifest with links decodes", () =>
+{
+  const m = try_parse_manifest (make_linked_manifest ([
+    {path: "lib/libz.so.1", target: "libz.so.1.3"},
+    {path: "lib/libz.so",   target: "libz.so.1"},
+    {path: "bin/msidb",     target: "wine"},
+    {path: "share/lib",     target: "../lib"},
+  ]), client);
+
+  expect (m?.links).toEqual ([
+    {path: "lib/libz.so.1", target: "libz.so.1.3"},
+    {path: "lib/libz.so",   target: "libz.so.1"},
+    {path: "bin/msidb",     target: "wine"},
+    {path: "share/lib",     target: "../lib"},
+  ]);
+});
+
+test ("a link to a directory of links decodes", () =>
+{
+  expect (try_parse_manifest (make_linked_manifest ([
+    {path: "pfx/system32/a.dll", target: "../../bin/wine"},
+    {path: "dosdevices",         target: "pfx/system32"},
+  ]), client)?.links.length).toBe (2);
+});
+
+interface links_entry
+{
+  readonly name:  string;
+  readonly value: readonly unknown[];
+}
+
+const bad_links: readonly links_entry[] = [
+  {name: "no links",            value: []},
+  {name: "an absolute target",  value: [{path: "a", target: "/bin/wine"}]},
+  {name: "a target above the root",
+   value: [{path: "a", target: "../bin/wine"}]},
+  {name: "a target with a dot", value: [{path: "bin/a", target: "./wine"}]},
+  {name: "an empty segment",    value: [{path: "bin/a", target: "x//wine"}]},
+  {name: "a trailing slash",    value: [{path: "a", target: "bin/"}]},
+  {name: "a dangling target",   value: [{path: "bin/a", target: "nothing"}]},
+  {name: "a target of another case",
+   value: [{path: "bin/a", target: "WINE"}]},
+  {name: "a target into .xi",   value: [{path: "a", target: ".xi/x"}]},
+  {name: "a cycle",
+   value: [{path: "a", target: "b"}, {path: "b", target: "a"}]},
+  {name: "a link to itself",    value: [{path: "a", target: "a"}]},
+  {name: "a link where a file is",
+   value: [{path: "bin/wine", target: "../lib/libz.so.1.3"}]},
+  {name: "a file under a link",
+   value: [{path: "bin", target: "lib"}]},
+  {name: "two links of one path ignoring case",
+   value: [{path: "a", target: "bin/wine"}, {path: "A", target: "bin/wine"}]},
+  {name: "an extra field",
+   value: [{path: "a", target: "bin/wine", x: 1}]},
+  {name: "a non-string target", value: [{path: "a", target: 1}]},
+];
+
+test.each (bad_links) ("links with $name are refused", (e) =>
+{
+  expect (try_parse_manifest (make_linked_manifest (e.value), client))
+    .toBeNull ();
 });

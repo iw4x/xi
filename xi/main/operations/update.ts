@@ -129,7 +129,7 @@ game_complete (t: tree,
 
   for (const m of ms)
   {
-    for (const f of m.files)
+    for (const f of [...m.files, ...m.links])
       files.add (f.path.toLowerCase ());
 
     for (const v of m.moves)
