@@ -420,21 +420,21 @@ test ("the bar follows a switch of channel", async () =>
 
     await page.evaluate (() =>
     {
-      const widths: number[] = [];
+      const percents: number[] = [];
 
-      Reflect.set (window, "widths", widths);
+      Reflect.set (window, "percents", percents);
 
       new MutationObserver (() =>
       {
-        const f = document.querySelector<HTMLElement> (".track .fill");
-        const w = parseFloat (f?.style.width ?? "");
+        const t = document.querySelector<HTMLElement> (".track");
+        const v = Number (t?.getAttribute ("aria-valuenow") ?? "NaN");
 
-        if (!Number.isNaN (w) && widths.at (-1) !== w)
-          widths.push (w);
+        if (!Number.isNaN (v) && percents.at (-1) !== v)
+          percents.push (v);
       }).observe (document.body, {subtree:         true,
                                   childList:       true,
                                   attributes:      true,
-                                  attributeFilter: ["style"]});
+                                  attributeFilter: ["aria-valuenow"]});
     });
 
     await page.getByRole ("button", {name: /^Updates/}).click ();
@@ -445,10 +445,10 @@ test ("the bar follows a switch of channel", async () =>
     await expect (page.getByText ("Updating IW4x")).toBeHidden ({
       timeout: 30_000});
 
-    const widths = await series_of (page, "widths");
+    const percents = await series_of (page, "percents");
 
-    expect (Math.max (...widths)).toBeGreaterThan (50);
-    expect (widths).toEqual (widths.toSorted ((a, b) => a - b));
+    expect (Math.max (...percents)).toBeGreaterThan (50);
+    expect (percents).toEqual (percents.toSorted ((a, b) => a - b));
   });
 });
 
