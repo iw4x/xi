@@ -1,0 +1,395 @@
+{
+  "nested": {
+    "CAuthentication_AccessToken_GenerateForApp_Request": {
+      "edition": "proto2",
+      "fields": {
+        "refresh_token": {
+          "type": "string",
+          "id": 1
+        },
+        "steamid": {
+          "type": "fixed64",
+          "id": 2
+        },
+        "renewal_type": {
+          "type": ".ETokenRenewalType",
+          "id": 3,
+          "options": {
+            "default": "k_ETokenRenewalType_None"
+          }
+        }
+      }
+    },
+    "CAuthentication_AccessToken_GenerateForApp_Response": {
+      "edition": "proto2",
+      "fields": {
+        "access_token": {
+          "type": "string",
+          "id": 1
+        },
+        "refresh_token": {
+          "type": "string",
+          "id": 2
+        }
+      }
+    },
+    "CAuthentication_AllowedConfirmation": {
+      "edition": "proto2",
+      "fields": {
+        "confirmation_type": {
+          "type": ".EAuthSessionGuardType",
+          "id": 1,
+          "options": {
+            "default": "k_EAuthSessionGuardType_Unknown"
+          }
+        },
+        "associated_message": {
+          "type": "string",
+          "id": 2
+        }
+      }
+    },
+    "CAuthentication_BeginAuthSessionViaCredentials_Request": {
+      "edition": "proto2",
+      "fields": {
+        "device_friendly_name": {
+          "type": "string",
+          "id": 1
+        },
+        "account_name": {
+          "type": "string",
+          "id": 2
+        },
+        "encrypted_password": {
+          "type": "string",
+          "id": 3
+        },
+        "encryption_timestamp": {
+          "type": "uint64",
+          "id": 4
+        },
+        "remember_login": {
+          "type": "bool",
+          "id": 5
+        },
+        "platform_type": {
+          "type": ".EAuthTokenPlatformType",
+          "id": 6,
+          "options": {
+            "default": "k_EAuthTokenPlatformType_Unknown"
+          }
+        },
+        "persistence": {
+          "type": ".ESessionPersistence",
+          "id": 7,
+          "options": {
+            "default": "k_ESessionPersistence_Persistent"
+          }
+        },
+        "website_id": {
+          "type": "string",
+          "id": 8,
+          "options": {
+            "default": "Unknown"
+          }
+        },
+        "device_details": {
+          "type": ".CAuthentication_DeviceDetails",
+          "id": 9
+        },
+        "guard_data": {
+          "type": "string",
+          "id": 10
+        },
+        "language": {
+          "type": "uint32",
+          "id": 11
+        },
+        "qos_level": {
+          "type": "int32",
+          "id": 12,
+          "options": {
+            "default": 2
+          }
+        }
+      }
+    },
+    "CAuthentication_BeginAuthSessionViaCredentials_Response": {
+      "edition": "proto2",
+      "fields": {
+        "client_id": {
+          "type": "uint64",
+          "id": 1
+        },
+        "request_id": {
+          "type": "bytes",
+          "id": 2
+        },
+        "interval": {
+          "type": "float",
+          "id": 3
+        },
+        "allowed_confirmations": {
+          "rule": "repeated",
+          "type": ".CAuthentication_AllowedConfirmation",
+          "id": 4
+        },
+        "steamid": {
+          "type": "uint64",
+          "id": 5
+        },
+        "weak_token": {
+          "type": "string",
+          "id": 6
+        },
+        "agreement_session_url": {
+          "type": "string",
+          "id": 7
+        },
+        "extended_error_message": {
+          "type": "string",
+          "id": 8
+        }
+      }
+    },
+    "CAuthentication_BeginAuthSessionViaQR_Request": {
+      "edition": "proto2",
+      "fields": {
+        "device_friendly_name": {
+          "type": "string",
+          "id": 1
+        },
+        "platform_type": {
+          "type": ".EAuthTokenPlatformType",
+          "id": 2,
+          "options": {
+            "default": "k_EAuthTokenPlatformType_Unknown"
+          }
+        },
+        "device_details": {
+          "type": ".CAuthentication_DeviceDetails",
+          "id": 3
+        },
+        "website_id": {
+          "type": "string",
+          "id": 4,
+          "options": {
+            "default": "Unknown"
+          }
+        }
+      }
+    },
+    "CAuthentication_BeginAuthSessionViaQR_Response": {
+      "edition": "proto2",
+      "fields": {
+        "client_id": {
+          "type": "uint64",
+          "id": 1
+        },
+        "challenge_url": {
+          "type": "string",
+          "id": 2
+        },
+        "request_id": {
+          "type": "bytes",
+          "id": 3
+        },
+        "interval": {
+          "type": "float",
+          "id": 4
+        },
+        "allowed_confirmations": {
+          "rule": "repeated",
+          "type": ".CAuthentication_AllowedConfirmation",
+          "id": 5
+        },
+        "version": {
+          "type": "int32",
+          "id": 6
+        }
+      }
+    },
+    "CAuthentication_DeviceDetails": {
+      "edition": "proto2",
+      "fields": {
+        "device_friendly_name": {
+          "type": "string",
+          "id": 1
+        },
+        "platform_type": {
+          "type": ".EAuthTokenPlatformType",
+          "id": 2,
+          "options": {
+            "default": "k_EAuthTokenPlatformType_Unknown"
+          }
+        },
+        "os_type": {
+          "type": "int32",
+          "id": 3
+        },
+        "gaming_device_type": {
+          "type": "uint32",
+          "id": 4
+        },
+        "client_count": {
+          "type": "uint32",
+          "id": 5
+        },
+        "machine_id": {
+          "type": "bytes",
+          "id": 6
+        }
+      }
+    },
+    "CAuthentication_GetPasswordRSAPublicKey_Request": {
+      "edition": "proto2",
+      "fields": {
+        "account_name": {
+          "type": "string",
+          "id": 1
+        }
+      }
+    },
+    "CAuthentication_GetPasswordRSAPublicKey_Response": {
+      "edition": "proto2",
+      "fields": {
+        "publickey_mod": {
+          "type": "string",
+          "id": 1
+        },
+        "publickey_exp": {
+          "type": "string",
+          "id": 2
+        },
+        "timestamp": {
+          "type": "uint64",
+          "id": 3
+        }
+      }
+    },
+    "CAuthentication_PollAuthSessionStatus_Request": {
+      "edition": "proto2",
+      "fields": {
+        "client_id": {
+          "type": "uint64",
+          "id": 1
+        },
+        "request_id": {
+          "type": "bytes",
+          "id": 2
+        },
+        "token_to_revoke": {
+          "type": "fixed64",
+          "id": 3
+        }
+      }
+    },
+    "CAuthentication_PollAuthSessionStatus_Response": {
+      "edition": "proto2",
+      "fields": {
+        "new_client_id": {
+          "type": "uint64",
+          "id": 1
+        },
+        "new_challenge_url": {
+          "type": "string",
+          "id": 2
+        },
+        "refresh_token": {
+          "type": "string",
+          "id": 3
+        },
+        "access_token": {
+          "type": "string",
+          "id": 4
+        },
+        "had_remote_interaction": {
+          "type": "bool",
+          "id": 5
+        },
+        "account_name": {
+          "type": "string",
+          "id": 6
+        },
+        "new_guard_data": {
+          "type": "string",
+          "id": 7
+        },
+        "agreement_session_url": {
+          "type": "string",
+          "id": 8
+        }
+      }
+    },
+    "CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request": {
+      "edition": "proto2",
+      "fields": {
+        "client_id": {
+          "type": "uint64",
+          "id": 1
+        },
+        "steamid": {
+          "type": "fixed64",
+          "id": 2
+        },
+        "code": {
+          "type": "string",
+          "id": 3
+        },
+        "code_type": {
+          "type": ".EAuthSessionGuardType",
+          "id": 4,
+          "options": {
+            "default": "k_EAuthSessionGuardType_Unknown"
+          }
+        }
+      }
+    },
+    "CAuthentication_UpdateAuthSessionWithSteamGuardCode_Response": {
+      "edition": "proto2",
+      "fields": {
+        "agreement_session_url": {
+          "type": "string",
+          "id": 7
+        }
+      }
+    },
+    "EAuthSessionGuardType": {
+      "edition": "proto2",
+      "values": {
+        "k_EAuthSessionGuardType_Unknown": 0,
+        "k_EAuthSessionGuardType_None": 1,
+        "k_EAuthSessionGuardType_EmailCode": 2,
+        "k_EAuthSessionGuardType_DeviceCode": 3,
+        "k_EAuthSessionGuardType_DeviceConfirmation": 4,
+        "k_EAuthSessionGuardType_EmailConfirmation": 5,
+        "k_EAuthSessionGuardType_MachineToken": 6,
+        "k_EAuthSessionGuardType_LegacyMachineAuth": 7
+      }
+    },
+    "EAuthTokenPlatformType": {
+      "edition": "proto2",
+      "values": {
+        "k_EAuthTokenPlatformType_Unknown": 0,
+        "k_EAuthTokenPlatformType_SteamClient": 1,
+        "k_EAuthTokenPlatformType_WebBrowser": 2,
+        "k_EAuthTokenPlatformType_MobileApp": 3
+      }
+    },
+    "ESessionPersistence": {
+      "edition": "proto2",
+      "values": {
+        "k_ESessionPersistence_Invalid": -1,
+        "k_ESessionPersistence_Ephemeral": 0,
+        "k_ESessionPersistence_Persistent": 1
+      }
+    },
+    "ETokenRenewalType": {
+      "edition": "proto2",
+      "values": {
+        "k_ETokenRenewalType_None": 0,
+        "k_ETokenRenewalType_Allow": 1
+      }
+    }
+  }
+}

@@ -1,49 +1,11 @@
 {
-	"name": "steam-session",
-	"version": "1.9.4",
-	"description": "Enables authenticating with Steam",
-	"keywords": [
-		"steam"
-	],
-	"homepage": "https://github.com/DoctorMcKay/node-steam-session",
-	"bugs": {
-		"url": "https://github.com/DoctorMcKay/node-steam-session/issues"
-	},
-	"license": "MIT",
-	"author": {
-		"name": "Alex Corn",
-		"email": "mckay@doctormckay.com",
-		"url": "https://www.doctormckay.com"
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/DoctorMcKay/node-steam-session.git"
-	},
-	"main": "src/index.ts",
-	"files": [
-		"/dist",
-		"/src"
-	],
-	"scripts": {
-		"build": "node scripts/delete-dist.js && tsc --outDir dist",
-		"lint": "npx eslint . --ext .js,.jsx,.ts,.tsx",
-		"test": "jest",
-		"generate-enums": "node scripts/generate-enums.js",
-		"generate-protos": "node scripts/generate-protos.js"
-	},
-	"dependencies": {
-		"@doctormckay/stdlib": "^2.9.0",
-		"@doctormckay/user-agents": "^1.0.0",
-		"debug": "^4.3.4",
-		"kvparser": "^1.0.1",
-		"node-bignumber": "^1.2.2",
-		"protobufjs": "^7.1.0",
-		"socks-proxy-agent": "^7.0.0",
-		"steamid": "^2.0.0",
-		"tiny-typed-emitter": "^2.1.0",
-		"websocket13": "^4.0.0"
-	},
-	"engines": {
-		"node": ">=12.22.0"
-	}
+  "name": "steam-session",
+  "version": "1.9.4",
+  "private": true,
+  "description": "Xi's client of Steam's authentication service, from DoctorMcKay's steam-session 1.9.4",
+  "license": "MIT",
+  "main": "src/index.ts",
+  "dependencies": {
+    "protobufjs": "7.6.6"
+  }
 }

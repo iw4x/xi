@@ -26,7 +26,7 @@
   "scripts": {
     "start": "XI_BUILD=release electron-forge start",
     "package": "npm run typecheck && XI_BUILD=release electron-forge package",
-    "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.shared.json && tsc -p tsconfig.tools.json",
+    "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.shared.json && tsc -p tsconfig.tools.json && tsc -p tsconfig.vendor.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
     "test": "vitest run",
     "e2e": "node tools/e2e.mts",
@@ -71,20 +71,15 @@
     "webpack": "5.113.0"
   },
   "overrides": {
-    "adm-zip": "0.6.1",
     "css-what": "8.1.0",
     "node-gyp": "13.2.0",
     "sockjs": {
       "uuid": "11.1.1",
       "websocket-driver": "0.8.3"
-    },
-    "steam-appticket": {
-      "protobufjs": "7.6.6"
     }
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "protobufjs@6.11.6": false,
     "protobufjs@7.6.6": false
   }
 }

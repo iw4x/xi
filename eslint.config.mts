@@ -50,8 +50,6 @@ const root = import.meta.dirname;
 const shared   = ["xi/shared/**/*.ts"];
 const main     = ["xi/xi.ts",
                   "xi/preload.ts",
-                  "xi/steam-user.d.ts",
-                  "xi/steam-user-lzma.ts",
                   "xi/main/**/*.ts",
                   "xi/testing/**/*.ts"];
 const renderer = ["xi/renderer/**/*.ts",
@@ -60,7 +58,9 @@ const renderer = ["xi/renderer/**/*.ts",
 const tools    = ["*.ts", "*.mts", "eslint/**/*.mts", "tools/**/*.mts",
                   "tests/**/*.ts"];
 
-const source = [...shared, ...main, ...renderer];
+const vendor   = ["vendor/*/src/**/*.ts"];
+
+const source = [...shared, ...main, ...renderer, ...vendor];
 
 export default defineConfig (
   {
@@ -77,7 +77,8 @@ export default defineConfig (
     //
     ignores: [
       "node_modules/",
-      "vendor/",
+      "vendor/*/*",
+      "!vendor/*/src/",
       ".webpack/",
       "out/",
       "test-results/",
@@ -159,6 +160,21 @@ export default defineConfig (
     files: renderer,
     languageOptions: {parserOptions: {project: "tsconfig.renderer.json",
                                       tsconfigRootDir: root}},
+  },
+  {
+    files: vendor,
+    languageOptions: {
+      parserOptions: {project: "tsconfig.vendor.json",
+                      tsconfigRootDir: root},
+      globals: globals.node,
+    },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {patterns: [{regex: "(^|/)xi(/|$)",
+                     message: "the Steam libraries may not import Xi"}]},
+      ],
+    },
   },
   {
     files: tools,
@@ -959,8 +975,8 @@ export default defineConfig (
     },
   },
   {
-    // The declarations of the facilities from steam-user and lzma
-    // that we make use of in the application.
+    // The declarations of the facilities from lzma that steam-user
+    // makes use of.
     //
     // Note that in writing these declarations we are describing
     // entities that already exist in the implementations of the
@@ -968,16 +984,11 @@ export default defineConfig (
     // a method in a declaration wouldn't have any effect on the
     // name under which the method is actually available at runtime.
     //
-    // We have deliberately confined knowledge of these interfaces to
-    // a small part of the application. It is in the composition root
-    // that we map the libraries' interfaces onto the interfaces
-    // expected by the rest of Xi.
-    //
-    // So leave the names as they are spelled by the libraries in
+    // So leave the names as they are spelled by the library in
     // these declarations and continue to check the spelling of the
     // names in the interfaces we introduce ourselves.
     //
-    files: ["xi/steam-user.d.ts"],
+    files: ["vendor/*/src/**/*.d.ts"],
     rules: {
       "@typescript-eslint/naming-convention": "off",
     },

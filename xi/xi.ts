@@ -19,6 +19,7 @@ import {
 
 import {
   homedir,
+  hostname,
 } from "node:os";
 
 import {
@@ -49,7 +50,15 @@ import {
 
 import gsap from "gsap";
 
-import SteamUser from "steam-user";
+import {
+  steam_client as steam_user,
+  directory_files,
+  web_socket,
+} from "steam-user";
+
+import type {
+  sign_in as steam_sign_in,
+} from "steam-user";
 
 import {
   HttpSource,
@@ -1051,102 +1060,73 @@ function
 make_steam_client (o: steam_client_options,
                    on: steam_client_events): steam_client
 {
-  // Note that the service specifies the options with which to construct
-  // each client. It is tempting to supply some of these values directly
-  // here since we know how Xi uses Steam, but we want the configuration
-  // of a session to be apparent from the code that establishes it.
-  //
-  const u = new SteamUser ({
-    dataDirectory:      o.data_directory,
-    enablePicsCache:    o.enable_pics_cache,
-    autoRelogin:        o.auto_relogin,
-    renewRefreshTokens: o.renew_refresh_tokens,
+  const stop = new AbortController ();
+  const sig  = stop.signal;
+
+  const forward = (e: unknown): void =>
+  {
+    if (!sig.aborted)
+      on.error (e);
+  };
+
+  const c = new steam_user ({
+    files:   directory_files (o.data_directory),
+    socket:  web_socket,
+    fetch:   (url, s): Promise<Response> => fetch (url, {signal: s}),
+    clock:   {
+      now_ms: (): number => Date.now (),
+      every:  (ms, f): (() => void) =>
+      {
+        const t = setInterval (f, ms);
+        return (): void => {clearInterval (t);};
+      },
+      sleep:  (ms, s): Promise<void> => sleep (ms, undefined, {signal: s}),
+    },
+    random:  Math.random,
+    host:    hostname (),
+    os_type: process.platform === "win32" ? 16 : -203,
+    renew:   o.renew_refresh_tokens,
+  }, {
+    guard:  (g, wrong, answer): void =>
+    {
+      on.steam_guard (g.kind === "email" ? g.domain ?? "" : null,
+                      answer,
+                      wrong);
+    },
+    token:  (t): void => {on.refresh_token (t);},
+    qr:     (): void => {},
+    closed: forward,
   });
 
-  // Arrange to forward the events before returning the client to the
-  // service, which can then proceed with logging on.
-  //
-  // Note in particular the distinction that steam-user makes between
-  // having logged on and having obtained the account's ownership
-  // information. We preserve it here since the service needs to know
-  // when it can start making ownership queries.
-  //
-  // The callback supplied with a Steam Guard challenge is similarly
-  // something we pass on to the service. The answer to the challenge
-  // will become available in a subsequent turn of the machine, long
-  // after the event handler below has returned.
-  //
-  u.on ("loggedOn",        () => {on.logged_on ();});
-  u.on ("ownershipCached", () => {on.ownership_cached ();});
-  u.on ("error",           (e) => {on.error (e);});
-  u.on ("refreshToken",    (t) => {on.refresh_token (t);});
-  u.on ("steamGuard",      (d, cb, w) => {on.steam_guard (d, cb, w);});
-
-  // The object returned here keeps the SteamUser instance alive through
-  // the closures implementing its interface. There is no need for the
-  // service to have access to the instance itself.
-  //
   return {
     log_on: (d): void =>
     {
-      // There are two ways in which we establish a Steam session.
-      // Initially we may have the credentials supplied by the user,
-      // in which case steam-user will take us through the Steam
-      // authentication procedure. Once we have obtained a refresh
-      // token, we can use it to establish another session.
-      //
-      // The service has already decided which of the two it wants to
-      // do. All we have to do here is construct the corresponding
-      // argument to logOn().
-      //
-      // Note that the completion of logOn() itself says nothing about
-      // the outcome of authentication. That will come to us by way of
-      // the event handlers above.
-      //
-      u.logOn ("token" in d
-        ? {refreshToken: d.token}
-        : {accountName: d.account, password: d.password});
+      const x: steam_sign_in = "token" in d
+        ? {kind: "token", token: d.token}
+        : {kind: "password", account: d.account, password: d.password};
+
+      c.sign_in (x, sig)
+        .then (async () =>
+        {
+          on.logged_on ();
+          await c.ownership (sig);
+          on.ownership_cached ();
+        })
+        .catch (forward);
     },
 
-    // These have essentially the semantics of the corresponding
-    // steam-user functions. In particular, it is up to the service to
-    // establish that the ownership information is available before
-    // asking about a particular app or depot.
-    //
-    log_off:    (): void => {u.logOff ();},
-    owns_app:   (id) => u.ownsApp (id),
-    owns_depot: (id) => u.ownsDepot (id),
-
-    licenses: () => u.licenses.map ((l) =>
+    log_off: (): void =>
     {
-      const p = u.picsCache.packages[String (l.package_id)]?.packageinfo;
+      stop.abort ();
+      c.sign_off ();
+    },
 
-      return {
-        package:   l.package_id,
-        flags:     l.flags,
-        territory: l.territory_code,
-        country:   l.purchase_country_code,
-        apps:      p ? p.appids ?? [] : null,
-        depots:    p ? p.depotids ?? [] : null,
-      };
-    }),
+    owns_app:   (id) => c.owns_app (id),
+    owns_depot: (id) => c.owns_depot (id),
+    licenses:   () => c.licenses (),
 
-    // We install the game from the public branch. By the time we get
-    // here, the service has established which manifest it wants from
-    // the depot.
-    //
-    // The branch argument here is Steam's branch and has nothing to
-    // do with the Xi channel that the user chooses for IW4x.
-    //
-    manifest: async (a, d, gid) =>
-      (await u.getManifest (a, d, gid, "public")).manifest,
-
-    // There is no additional information in the downloadChunk()
-    // result that the service needs. Give it the chunk itself and
-    // let the operation consuming it deal with the contents.
-    //
-    chunk: async (a, d, sha) =>
-      (await u.downloadChunk (a, d, sha)).chunk,
+    manifest: (a, d, gid) => c.manifest (a, d, gid, "public", sig),
+    chunk:    (a, d, sha) => c.chunk (a, d, sha, sig),
   };
 }
 

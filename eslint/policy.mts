@@ -375,33 +375,6 @@ export const xi: policy = {
       dynamic:      false,
     },
 
-    // The LZMA decoder that the bundle gives steam-user in place of the
-    // one it can't find (see the file).
-    //
-    {
-      name:         "steam-user-lzma",
-      path:         "xi/steam-user-lzma.ts",
-      tsconfig:     "tsconfig.main.json",
-      imports:      [],
-      type_imports: [],
-      packages:     ["lzma"],
-      builtins:     false,
-      dynamic:      false,
-    },
-
-    // The steam-user declarations, which import nothing.
-    //
-    {
-      name:         "steam-user",
-      path:         "xi/steam-user.d.ts",
-      tsconfig:     "tsconfig.main.json",
-      imports:      [],
-      type_imports: [],
-      packages:     [],
-      builtins:     false,
-      dynamic:      false,
-    },
-
     // The preload script, which runs in the page's process with access
     // to Electron's IPC and exposes the page's only way to the main
     // process. It needs Electron, which is why it is a zone of its own

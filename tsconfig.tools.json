@@ -69,5 +69,5 @@
   // can be used in the environment in which it normally runs.
   //
   "include": ["*.ts", "*.mts", "eslint/**/*.mts", "tools/**/*.mts",
-              "tests/**/*.ts"]
+              "tests/**/*.ts", "vendor/*/src/**/*.d.ts"]
 }
