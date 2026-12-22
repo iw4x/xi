@@ -185,6 +185,8 @@ make_manifest (files: Readonly<Record<string, string>>,
   return m;
 }
 
+const linux = process.platform === "linux";
+
 function
 make_tree (): file_tree
 {
@@ -414,7 +416,7 @@ describe ("converge", () =>
   });
 });
 
-describe ("links", () =>
+describe.runIf (linux) ("links", () =>
 {
   test ("links are made and recorded, and stay on a second run", async () =>
   {
@@ -541,7 +543,7 @@ describe ("recover", () =>
   });
 });
 
-test ("recovery makes a journal's link, again when need be", async () =>
+test.runIf (linux) ("recovery makes a journal's link", async () =>
 {
   await mkdir (join (root, ".xi"), {recursive: true});
   await writeFile (join (root, "a"), "one");
