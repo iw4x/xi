@@ -12,83 +12,375 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CDN_URL: https://cdn.iw4x.io/
+  CDN_HOST: ${{ vars.CDN_HOST }}
+  CDN_PORT: ${{ vars.CDN_PORT }}
+  CDN_USER: ${{ vars.CDN_USER }}
+  CDN_ROOT: ${{ vars.CDN_ROOT }}
+
 jobs:
   publish:
-    name: Publish Proton to the CDN
+    name: Publish ${{ matrix.component }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: umu-proton
+            directory: linux/proton
+          - component: steam-runtime-sniper
+            directory: linux/runtime
+    env:
+      COMPONENT: ${{ matrix.component }}
+      DIRECTORY: ${{ matrix.directory }}
     steps:
+      - name: Check out files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up SSH
+        env:
+          CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}
+          CDN_KNOWN_HOSTS: ${{ vars.CDN_KNOWN_HOSTS }}
+        run: |
+          for v in CDN_HOST CDN_USER CDN_ROOT CDN_SSH_KEY CDN_KNOWN_HOSTS; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v is not set"
+              exit 1
+            fi
+          done
+
+          d="$RUNNER_TEMP/ssh"
+          mkdir -m 700 "$d"
+          (umask 077 && printf '%s\n' "$CDN_SSH_KEY" | sed '/^[[:space:]]*$/d' > "$d/key")
+          printf '%s\n' "$CDN_KNOWN_HOSTS" > "$d/known_hosts"
+
+          echo "RSYNC_RSH=ssh -p ${CDN_PORT:-22} -i $d/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$d/known_hosts" >> "$GITHUB_ENV"
+
       - name: Get UMU-Proton
+        if: matrix.component == 'umu-proton'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p cdn/proton work
+          mkdir work
           cd work
-          tag=$(gh api repos/Open-Wine-Components/umu-proton/releases/latest \
-                  --jq .tag_name)
-          name="$tag-x86_64.tar.gz"
+
+          tag="$(gh api repos/Open-Wine-Components/umu-proton/releases/latest --jq .tag_name)"
           gh release download "$tag" \
             --repo Open-Wine-Components/umu-proton \
-            --pattern "$name" --pattern "$tag-x86_64.sha512sum"
+            --pattern "$tag-x86_64.tar.gz" --pattern "$tag-x86_64.sha512sum"
           sha512sum -c "$tag-x86_64.sha512sum"
-          mv "$name" ../cdn/proton/
-          echo "PROTON=$name" >> "$GITHUB_ENV"
+
+          echo "BUILD=$tag" >> "$GITHUB_ENV"
+          echo "ARCHIVE=work/$tag-x86_64.tar.gz" >> "$GITHUB_ENV"
 
       - name: Get the Steam Linux Runtime
+        if: matrix.component == 'steam-runtime-sniper'
         run: |
           base=https://repo.steampowered.com/steamrt3/images
-          v=$(curl -fsSL --proto =https "$base/latest-public-stable.txt")
-          case "$v" in
-            ""|*[!0-9.]*)
-              echo "error: unexpected runtime version '$v'" >&2
-              exit 1
-              ;;
-          esac
+          v="$(curl -fsSL --proto =https "$base/latest-public-stable.txt")"
+
+          if [[ ! "$v" =~ ^[0-9][0-9.]*$ ]]; then
+            echo "::error::Unexpected runtime version '$v'"
+            exit 1
+          fi
+
+          mkdir work
           cd work
+
           a=SteamLinuxRuntime_sniper.tar.xz
           curl -fsSL --proto =https -O "$base/$v/SHA256SUMS"
           curl -fsSL --proto =https -O "$base/$v/$a"
           grep " \\*$a\$" SHA256SUMS | sha256sum -c
-          name="SteamLinuxRuntime_sniper-$v.tar.xz"
-          mv "$a" "../cdn/proton/$name"
-          echo "RUNTIME=$name" >> "$GITHUB_ENV"
 
-      - name: Write the index
+          echo "BUILD=$v" >> "$GITHUB_ENV"
+          echo "ARCHIVE=work/$a" >> "$GITHUB_ENV"
+
+      - name: See if the build is published
+        id: published
         run: |
-          cd cdn/proton
-          entry () {
-            jq -n --arg path "proton/$1" \
-                  --argjson size "$(stat -c %s "$1")" \
-                  --arg sha256 "$(sha256sum "$1" | cut -d ' ' -f 1)" \
-                  '{path: $path, size: $size, sha256: $sha256}'
+          if [[ ! "$BUILD" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid build name $BUILD"
+            exit 1
+          fi
+
+          code="$(curl --silent --show-error --user-agent proton \
+            --output /dev/null --write-out '%{http_code}' \
+            "${CDN_URL}components/$COMPONENT/builds/$BUILD.json?nocache=$(date +%s%N)")"
+
+          case "$code" in
+            200)
+              echo "$BUILD is already published"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::${CDN_URL}components/$COMPONENT/builds/$BUILD.json answered HTTP $code"
+              exit 1
+              ;;
+          esac
+
+      - name: Unpack the build
+        if: steps.published.outputs.skip == 'false'
+        run: |
+          tops="$(tar -tf "$ARCHIVE" | cut -d / -f 1 | LC_ALL=C sort -u)"
+
+          if [ "$(printf '%s\n' "$tops" | wc -l)" -ne 1 ]; then
+            echo "::error::$ARCHIVE has more than one top directory"
+            exit 1
+          fi
+
+          mkdir -p "dist/$DIRECTORY"
+          tar -xf "$ARCHIVE" -C "dist/$DIRECTORY" --strip-components=1 --no-same-owner
+          rm -rf work
+
+          odd="$(cd dist && find . ! -type f ! -type l ! -type d -printf '%P\n')"
+
+          if [ -n "$odd" ]; then
+            echo "::error::Neither a file nor a link: $odd"
+            exit 1
+          fi
+
+      - name: Check the links
+        if: steps.published.outputs.skip == 'false'
+        run: |
+          bad=0
+
+          while IFS= read -r -d '' f; do
+            t="$(readlink "dist/$f")"
+            d="$(dirname "$f")"
+            r="$d"
+            ok=true
+
+            if [[ -z "$t" || "$t" == /* || "$t" == */ || "$t" == *//* || ${#t} -gt 4096 ]]; then
+              ok=false
+            else
+              IFS=/ read -r -a ss <<< "$t"
+
+              for s in "${ss[@]}"; do
+                case "$s" in
+                  .)
+                    ok=false
+                    ;;
+                  ..)
+                    if [ "$r" = . ]; then
+                      ok=false
+                    elif [[ "$r" == */* ]]; then
+                      r="${r%/*}"
+                    else
+                      r=.
+                    fi
+                    ;;
+                  *)
+                    if [ "$r" = . ]; then r="$s"; else r="$r/$s"; fi
+                    ;;
+                esac
+              done
+
+              if [ "$ok" = true ] && [ "$r" = . ]; then
+                ok=false
+              fi
+
+              if [ "$ok" = true ] && [[ "$r" != "$DIRECTORY"/* ]]; then
+                ok=false
+              fi
+
+              if [ "$ok" = true ] && [ ! -e "dist/$f" ]; then
+                ok=false
+              fi
+            fi
+
+            if [ "$ok" = false ]; then
+              echo "::error::$f links to '$t'"
+              bad=1
+            fi
+          done < <(cd dist && find . -type l -printf '%P\0')
+
+          exit "$bad"
+
+      - name: Stage the build
+        if: steps.published.outputs.skip == 'false'
+        run: |
+          list="$RUNNER_TEMP/entries"
+          : > "$list"
+
+          while IFS= read -r -d '' f; do
+            if [[ "$f" == *$'\t'* || "$f" == *$'\n'* ]]; then
+              echo "::error::$f has a tab or a newline"
+              exit 1
+            fi
+
+            p="dist/$f"
+
+            if [ -L "$p" ]; then
+              printf 'link\t%s\t%s\n' "$f" "$(readlink "$p")" >> "$list"
+              continue
+            fi
+
+            sha256="$(sha256sum "$p" | cut -d ' ' -f 1)"
+            size="$(stat -c %s "$p")"
+
+            mkdir -p "objects/objects/${sha256:0:2}"
+            ln -f "$p" "objects/objects/${sha256:0:2}/$sha256"
+
+            executable=false
+            if [ -x "$p" ]; then
+              executable=true
+            fi
+
+            printf 'file\t%s\t%s\t%s\t%s\n' "$f" "$size" "$sha256" "$executable" >> "$list"
+          done < <(cd dist && find . \( -type f -o -type l \) -printf '%P\0' | LC_ALL=C sort -z)
+
+          mkdir -p "manifests/components/$COMPONENT/builds"
+          m="manifests/components/$COMPONENT/builds/$BUILD.json"
+
+          jq -R -s \
+            --arg component "$COMPONENT" \
+            --arg version "$BUILD" \
+            --arg created "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" \
+            '[split("\n")[] | select(. != "") | split("\t")] as $es
+             | {format: 2, component: $component, version: $version,
+                created: $created,
+                files: [$es[] | select(.[0] == "file")
+                        | {path: .[1], size: (.[2] | tonumber), sha256: .[3]}
+                          + (if .[4] == "true" then {executable: true} else {} end)],
+                links: [$es[] | select(.[0] == "link")
+                        | {path: .[1], target: .[2]}],
+                moves: [], removes: []}' "$list" > "$m"
+
+          for c in devel nightly stable; do
+            cp "$m" "manifests/components/$COMPONENT/$c.json"
+          done
+
+          jq -c '{version, files: (.files | length), links: (.links | length)}' "$m"
+
+      - name: Set up Node
+        if: steps.published.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+
+      - name: Decode the manifests as Xi does
+        if: steps.published.outputs.skip == 'false'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx esbuild xi/shared/content.ts --bundle --format=esm --platform=node \
+            --log-level=warning --outfile="$RUNNER_TEMP/content.mjs"
+
+          node --input-type=module - "$RUNNER_TEMP/content.mjs" manifests/components/"$COMPONENT"/builds/*.json <<'EOF'
+          import {readFileSync} from "node:fs";
+          import {pathToFileURL} from "node:url";
+
+          const [lib, ...ms] = process.argv.slice (2);
+          const {try_parse_component, try_parse_manifest} =
+            await import (pathToFileURL (lib).href);
+
+          for (const f of ms)
+          {
+            const m = JSON.parse (readFileSync (f, "utf8"));
+
+            if (try_parse_manifest (m, try_parse_component (m.component)) === null)
+            {
+              console.log (`::error::Xi refuses ${f}`);
+              process.exitCode = 1;
+            }
           }
-          jq -n --argjson proton "$(entry "$PROTON")" \
-                --argjson runtime "$(entry "$RUNTIME")" \
-                '{proton: $proton, runtime: $runtime}' > index.json
-          cat index.json
+          EOF
 
-      - name: Upload to the CDN
-        env:
-          CDN_HOST: ${{ vars.CDN_HOST }}
-          CDN_PORT: ${{ vars.CDN_PORT }}
-          CDN_USER: ${{ vars.CDN_USER }}
-          CDN_ROOT: ${{ vars.CDN_ROOT }}
-          CDN_KNOWN_HOSTS: ${{ vars.CDN_KNOWN_HOSTS }}
-          CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}
+      - name: Upload objects
+        if: steps.published.outputs.skip == 'false'
         run: |
-          umask 077
-          printf '%s\n' "$CDN_SSH_KEY" > "$RUNNER_TEMP/key"
-          printf '%s\n' "$CDN_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          rsync --recursive --times --omit-dir-times --chmod=D755,F644 \
+            --ignore-existing \
+            objects/ "$CDN_USER@$CDN_HOST:$CDN_ROOT/"
 
-          ssh="ssh -p $CDN_PORT -i $RUNNER_TEMP/key -o IdentitiesOnly=yes"
-          ssh="$ssh -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
-          ssh="$ssh -o StrictHostKeyChecking=yes"
-          dest="$CDN_USER@$CDN_HOST:$CDN_ROOT/"
+      - name: Upload manifests
+        if: steps.published.outputs.skip == 'false'
+        run: |
+          rsync --recursive --times --omit-dir-times --chmod=D755,F644 \
+            --ignore-times --itemize-changes \
+            manifests/ "$CDN_USER@$CDN_HOST:$CDN_ROOT/"
 
-          rsync -rt --ignore-existing --omit-dir-times --chmod=D755,F644 \
-            -e "$ssh" --exclude='index.json' cdn/ "$dest"
+          echo "Published ${CDN_URL}components/$COMPONENT/builds/$BUILD.json" >> "$GITHUB_STEP_SUMMARY"
 
-          rsync -rt --omit-dir-times --chmod=D755,F644 -e "$ssh" \
-            --include='*/' --include='index.json' --exclude='*' \
-            cdn/ "$dest"
+      - name: Add to the devel history
+        if: steps.published.outputs.skip == 'false'
+        uses: ./.github/actions/cdn-history
+        with:
+          component: ${{ matrix.component }}
+          channel: devel
+          build: ${{ env.BUILD }}
+          version: ${{ env.BUILD }}
 
-          rm -f "$RUNNER_TEMP/key"
+      - name: Add to the nightly history
+        if: steps.published.outputs.skip == 'false'
+        uses: ./.github/actions/cdn-history
+        with:
+          component: ${{ matrix.component }}
+          channel: nightly
+          build: ${{ env.BUILD }}
+          version: ${{ env.BUILD }}
+
+      - name: Add to the stable history
+        if: steps.published.outputs.skip == 'false'
+        uses: ./.github/actions/cdn-history
+        with:
+          component: ${{ matrix.component }}
+          channel: stable
+          build: ${{ env.BUILD }}
+          version: ${{ env.BUILD }}
+
+  index:
+    name: Add to the index
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Set up SSH
+        env:
+          CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}
+          CDN_KNOWN_HOSTS: ${{ vars.CDN_KNOWN_HOSTS }}
+        run: |
+          for v in CDN_HOST CDN_USER CDN_ROOT CDN_SSH_KEY CDN_KNOWN_HOSTS; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v is not set"
+              exit 1
+            fi
+          done
+
+          d="$RUNNER_TEMP/ssh"
+          mkdir -m 700 "$d"
+          (umask 077 && printf '%s\n' "$CDN_SSH_KEY" | sed '/^[[:space:]]*$/d' > "$d/key")
+          printf '%s\n' "$CDN_KNOWN_HOSTS" > "$d/known_hosts"
+
+          echo "RSYNC_RSH=ssh -p ${CDN_PORT:-22} -i $d/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$d/known_hosts" >> "$GITHUB_ENV"
+
+      - name: Add the components
+        run: |
+          mkdir out
+          curl -fsS --user-agent proton --output index.json \
+            "${CDN_URL}components.json?nocache=$(date +%s%N)"
+
+          if ! jq -e '.format == 1 and (.components | type == "array")' index.json > /dev/null; then
+            echo "::error::Unexpected components.json"
+            exit 1
+          fi
+
+          jq '.components += (["umu-proton", "steam-runtime-sniper"] - .components)' \
+            index.json > out/components.json
+
+          if cmp -s <(jq -c . index.json) <(jq -c . out/components.json); then
+            echo "components.json already lists both"
+            exit 0
+          fi
+
+          rsync --recursive --times --omit-dir-times --chmod=D755,F644 \
+            --ignore-times --itemize-changes \
+            out/ "$CDN_USER@$CDN_HOST:$CDN_ROOT/"
+
+          echo "Added the components to ${CDN_URL}components.json" >> "$GITHUB_STEP_SUMMARY"
