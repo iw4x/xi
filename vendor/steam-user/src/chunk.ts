@@ -101,9 +101,9 @@ lzma (data: Uint8Array): Promise<Uint8Array>
   //
   return new Promise ((resolve, reject) =>
   {
-    worker.LZMA_WORKER.decompress (data, (result, error) =>
+    worker.LZMA_WORKER.decompress (data, (result) =>
     {
-      if (error !== null && error !== undefined)
+      if (result === null)
         reject (new steam_error ("vzip: lzma failed"));
 
       // One of the things we may get back is an ordinary JavaScript array
