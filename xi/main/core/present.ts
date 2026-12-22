@@ -182,6 +182,26 @@ present (s: state): view | null
         : {kind: p.kind, wrong_code: p.wrong_code, method: c.method};
     }
 
+    // The renderer only needs to know whether we have a challenge to
+    // display and, if so, whether the user has scanned it. In particular,
+    // the lifetime of the authentication session is managed entirely on
+    // our side, so there is no need to expose its ID in the view.
+    //
+    case "signing_in_qr":      return {kind:      p.kind,
+                                       challenge: p.challenge,
+                                       scanned:   p.scanned};
+
+    // By the time we get here there is no longer a challenge for the
+    // renderer to display. All we need to communicate is what happened
+    // to the sign-in attempt so that the renderer can come up with the
+    // appropriate explanation for the user.
+    //
+    // Use the same representation of the failure as we do for regular
+    // sign-in.
+    //
+    case "qr_failed":          return {kind:    p.kind,
+                                       failure: copy_reason (p.failure)};
+
     // The account name is sufficient to tell the user which session
     // we are attempting to restore. Everything required to actually
     // restore the session belongs to the main process.
@@ -440,9 +460,12 @@ copy_failure (f: failure): failure
 function
 copy_sign_in_failure (f: sign_in_failure | null): sign_in_failure | null
 {
-  if (f === null)
-    return null;
+  return f === null ? null : copy_reason (f);
+}
 
+function
+copy_reason (f: sign_in_failure): sign_in_failure
+{
   // For most of the sign-in failures we know enough about what happened
   // to provide the renderer with a reason that it can explain directly
   // to the user.

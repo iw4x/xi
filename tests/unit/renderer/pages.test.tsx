@@ -50,6 +50,7 @@ import type {
 
 import type {
   ready_fields,
+  sign_in_failure,
   view,
 } from "../../../xi/shared/view";
 
@@ -238,6 +239,10 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
                        method:     "email",
                        domain:     "example.com",
                        wrong_code: false},
+  signing_in_qr:      {kind:      "signing_in_qr",
+                       challenge: "https://s.team/q/1/1",
+                       scanned:   false},
+  qr_failed:          {kind: "qr_failed", failure: {reason: "expired"}},
   checking_ownership: {kind: "checking_ownership"},
   no_game:            {kind: "no_game", account: "soap"},
   channel:            {kind: "channel", selected: null},
@@ -460,6 +465,102 @@ describe ("signing in", () =>
 
     r.click (r.button ("Hide password"));
     expect (p.getAttribute ("type")).toBe ("password");
+  });
+});
+
+describe ("signing in with a QR code", () =>
+{
+  test ("the form offers the QR code", () =>
+  {
+    const r = render (samples.sign_in);
+
+    r.click (r.button ("Sign in with a QR code"));
+    expect (r.sent).toEqual ([{kind: "sign_in_qr"}]);
+  });
+
+  test ("the divider slides with the page", () =>
+  {
+    const r = render (samples.sign_in);
+
+    expect (r.find (".alternative").hasAttribute ("data-content")).toBe (true);
+  });
+
+  test ("draws the challenge, with the steps", () =>
+  {
+    const r = render (samples.signing_in_qr);
+    const c = r.find ("svg.qr-code");
+
+    expect (c.getAttribute ("aria-label"))
+      .toBe ("QR code for signing in to Steam");
+    expect (r.find ("svg.qr-code path").getAttribute ("d")).not.toBe ("");
+    expect (r.text ()).toContain ("Scan a QR code");
+  });
+
+  test ("a new challenge redraws the code", () =>
+  {
+    const r = render (samples.signing_in_qr);
+    const d = r.find ("svg.qr-code path").getAttribute ("d");
+
+    r.update ({kind:      "signing_in_qr",
+               challenge: "https://s.team/q/1/2-another",
+               scanned:   false});
+
+    expect (r.find ("svg.qr-code path").getAttribute ("d")).not.toBe (d);
+  });
+
+  test ("waits for the first challenge", () =>
+  {
+    const r = render ({kind: "signing_in_qr", challenge: null, scanned: false});
+
+    expect (r.find (".qr-tile .spinner")).toBeDefined ();
+  });
+
+  test ("once scanned, asks to approve in the app", () =>
+  {
+    const r = render ({...samples.signing_in_qr, scanned: true});
+
+    expect (r.find ("h1").textContent).toBe ("Approve in the Steam app");
+    expect (r.text ()).toContain ("Approve");
+    expect (r.find (".qr-tile.scanned .qr-disc")).toBeDefined ();
+  });
+
+  test ("the password goes back to the form", () =>
+  {
+    const r = render (samples.signing_in_qr);
+
+    r.click (r.button ("Use account name and password"));
+    r.click (r.button ("Back"));
+    expect (r.sent).toEqual ([{kind: "go_back"}, {kind: "go_back"}]);
+  });
+
+  test ("an expired code refreshes from the code itself", () =>
+  {
+    const r = render (samples.qr_failed);
+
+    expect (r.text ()).toContain ("Code expired");
+    r.click (r.button ("Refresh the code"));
+    expect (r.sent).toEqual ([{kind: "retry"}]);
+  });
+
+  test.each ([
+    {f: {reason: "declined"} satisfies sign_in_failure,
+     says: "Sign-in denied"},
+    {f: {reason: "network"} satisfies sign_in_failure,
+     says: "No connection"},
+    {f: {reason:  "other",
+         failure: {code: "XI-2000", class: "network"}} as const,
+     says: "No connection"},
+    {f: {reason:  "other",
+         failure: {code: "XI-1009", class: "other"}} as const,
+     says: "XI-1009"},
+  ]) ("a failure says $says, and tries again", ({f, says}) =>
+  {
+    const r = render ({kind: "qr_failed", failure: f});
+
+    expect (r.text ()).toContain (says);
+    r.click (r.button ("Try again"));
+    r.click (r.button ("Use account name and password"));
+    expect (r.sent).toEqual ([{kind: "retry"}, {kind: "go_back"}]);
   });
 });
 

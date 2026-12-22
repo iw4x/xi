@@ -565,7 +565,8 @@ export interface ready_fields
 // still have been able to classify the underlying failure (see failure).
 //
 export type sign_in_failure =
-  | {readonly reason: "credentials" | "attempts" | "network"}
+  | {readonly reason: "credentials" | "attempts" | "network" |
+                      "expired" | "declined"}
   | {readonly reason: "other"; readonly failure: failure};
 
 // The Steam Guard challenge that we are currently dealing with.
@@ -781,6 +782,12 @@ export type main_view =
   //
   | ({readonly kind:       "steam_guard";
       readonly wrong_code: boolean} & steam_guard_challenge)
+
+  | {readonly kind:      "signing_in_qr";
+     readonly challenge: string | null;
+     readonly scanned:   boolean}
+
+  | {readonly kind: "qr_failed"; readonly failure: sign_in_failure}
 
   // Having obtained authorization from Steam, we still need to establish
   // that we can obtain the game using the authorized account.

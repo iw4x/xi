@@ -14,6 +14,11 @@ import {
 } from "./play";
 
 import {
+  QrFailed,
+  SignInQr,
+} from "./qr";
+
+import {
   Ready,
 } from "./ready";
 
@@ -75,6 +80,8 @@ App ({v, send}: {readonly v: view; readonly send: send}): ReactNode
     case "welcome":            return <Welcome v={v} send={send} />;
     case "sign_in":            return <SignIn v={v} send={send} />;
     case "steam_guard":        return <SteamGuard v={v} send={send} />;
+    case "signing_in_qr":      return <SignInQr v={v} send={send} />;
+    case "qr_failed":          return <QrFailed v={v} send={send} />;
     case "no_game":            return <NoGame v={v} send={send} />;
     case "channel":            return <Channel v={v} send={send} />;
     case "location":           return <Location v={v} send={send} />;

@@ -30,6 +30,8 @@
   --card-shadow:  0 0 0 1px rgb(242 242 240 / 0.06),
                   0 1px 3px 1px rgb(0 0 6 / 0.20);
   --accent:       #8fd629;
+  --link:         #8fd629;
+  --disc:         #121312;
   --banner:       #24301a;
   --select:       #8fd629;
   --selection:    rgb(143 214 41 / 0.35);
@@ -77,6 +79,7 @@
                     0 1px 3px 1px rgb(0 0 6 / 0.07),
                     0 2px 6px 2px rgb(0 0 6 / 0.03);
     --select:       #4d8a00;
+    --link:         #3d7300;
     --banner:       #e3eed3;
     --selection:    rgb(77 138 0 / 0.25);
     --track:        #dcddd9;
@@ -512,6 +515,207 @@ a:focus-visible
   background: transparent;
   font: 500 14px var(--font);
   color: var(--muted);
+}
+
+/* The other way to sign in, at the bottom of the sign-in pages. */
+
+.alternative
+{
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.or
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 400px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--faint);
+}
+
+.or span
+{
+  flex: 1;
+  height: 1px;
+  background: var(--input-border);
+}
+
+.flat
+{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: 600 14px var(--font);
+  white-space: nowrap;
+}
+
+.flat .small-icon
+{
+  stroke-width: 1.5;
+}
+
+/* The QR code sign-in. */
+
+.qr-card
+{
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--input-border);
+  border-radius: 12px;
+  background: var(--input);
+  text-align: left;
+}
+
+.qr-tile
+{
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 128px;
+  height: 128px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--disc);
+}
+
+button.qr-tile
+{
+  cursor: pointer;
+}
+
+.qr-code
+{
+  display: block;
+  width: 110px;
+  height: 110px;
+}
+
+.qr-code path
+{
+  fill: var(--disc);
+  stroke: none;
+}
+
+.qr-tile.scanned .qr-code
+{
+  opacity: 0.12;
+}
+
+.qr-tile.failed .qr-code
+{
+  opacity: 0.08;
+}
+
+.qr-disc
+{
+  position: absolute;
+  left: 27px;
+  top: 27px;
+  width: 72px;
+  height: 72px;
+}
+
+.qr-disc .disc
+{
+  fill: var(--disc);
+  stroke: none;
+}
+
+.qr-disc .mark
+{
+  stroke: #8fd629;
+  stroke-width: 6;
+}
+
+.qr-disc .mark.head
+{
+  fill: #8fd629;
+  stroke-width: 3;
+}
+
+.qr-steps
+{
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.qr-steps li
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.qr-steps li > span[aria-hidden]
+{
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--raised);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 24px;
+  text-align: center;
+}
+
+.qr-text
+{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.qr-text p
+{
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.qr-text .qr-title
+{
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--text);
+}
+
+.qr-text .code
+{
+  white-space: nowrap;
 }
 
 /* The fields. */

@@ -18,6 +18,7 @@ import {
 } from "./icons";
 
 import {
+  Alternative,
   Head,
   Note,
   Page,
@@ -172,6 +173,10 @@ sign_in_text (f: sign_in_failure): string
       return "Steam is limiting sign-ins for now. Try again later.";
     case "network":
       return "Xi couldn't reach Steam. Check your internet connection.";
+    case "expired":
+      return "The QR code ran out before your phone scanned it.";
+    case "declined":
+      return "The sign-in was denied in the Steam app.";
     case "other":
       return "Something went wrong signing in.";
   }
@@ -257,7 +262,12 @@ SignIn ({v, send}: props<"sign_in">): ReactNode
       layout="form"
       width={400}
       back
-      next={{form: "sign-in", disabled: !filled}}>
+      next={{form: "sign-in", disabled: !filled}}
+      bottom={
+        <Alternative icon="qr"
+          label="Sign in with a QR code"
+          press={() => {send ({kind: "sign_in_qr"});}} />
+      }>
       <Head icon="person"
         title="Sign in to Steam"
         lead="Use the Steam account that has Modern Warfare 2." />

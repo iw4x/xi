@@ -1094,21 +1094,19 @@ make_steam_client (o: steam_client_options,
                       wrong);
     },
     token:  (t): void => {on.refresh_token (t);},
-    qr:     (): void => {},
+    qr:     (e): void => {on.qr (e);},
     closed: forward,
   });
 
   return {
     log_on: (d): void =>
     {
-      const x: steam_sign_in = "token" in d
-        ? {kind: "token", token: d.token}
-        : {kind: "password", account: d.account, password: d.password};
+      const x: steam_sign_in = d;
 
       c.sign_in (x, sig)
-        .then (async () =>
+        .then (async (r) =>
         {
-          on.logged_on ();
+          on.logged_on (r.account);
           await c.ownership (sig);
           on.ownership_cached ();
         })
@@ -1695,6 +1693,8 @@ main (): Promise<void>
       // under (see tokens.save() below).
       //
       token: (ss, token): void => {dispatch ({kind: "token", op: ss, token});},
+
+      qr: (ss, r): void => {dispatch ({kind: "qr", op: ss, report: r});},
     },
   });
 

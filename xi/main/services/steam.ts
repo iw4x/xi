@@ -13,6 +13,7 @@ import type {
 import type {
   clock,
   logger,
+  qr_report,
   session_id,
   steam,
   steam_credentials,
@@ -57,15 +58,19 @@ import type {
 // manifest of the public branch.
 //
 export type steam_log_on =
-  | {readonly account: string; readonly password: string}
-  | {readonly token: string};
+  | {readonly kind:     "password";
+     readonly account:  string;
+     readonly password: string}
+  | {readonly kind: "token"; readonly token: string}
+  | {readonly kind: "qr"};
 
 export interface steam_client_events
 {
-  logged_on (): void;
+  logged_on (account: string | null): void;
   error (e: unknown): void;
   refresh_token (token: string): void;
   ownership_cached (): void;
+  qr (r: qr_report): void;
 
   steam_guard (
     domain:          string | null,
@@ -273,6 +278,47 @@ sign_in_failure_of (e: unknown): sign_in_failure
   }
 }
 
+function
+log_on_of (x: steam_sign_in): steam_log_on
+{
+  // The distinction between steam_sign_in and steam_log_on is primarily
+  // in how we represent the credentials. Up to this point we have been
+  // able to pass the credentials around in their wrapped form. The Steam
+  // client, presumably, will need their actual values to initiate the
+  // authentication session.
+  //
+  // So unwrap them here, as part of constructing the log-on parameters.
+  // Note that the resulting object contains the credentials in plain text
+  // and should only be retained for as long as necessary to pass them to
+  // the Steam client.
+  //
+  // @@ If we ever find ourselves retaining the log-on parameters beyond
+  //    the initial call to the client, it will probably make sense to
+  //    move the unwrapping into the client implementation itself.
+  //
+  switch (x.kind)
+  {
+    case "password":
+      return {kind:     "password",
+              account:  x.account,
+              password: x.password.reveal ()};
+
+    case "token":
+      return {kind: "token", token: x.token.reveal ()};
+
+    // With QR authentication there are no credentials for us to supply
+    // at this point. We ask Steam to establish an authentication session
+    // and subsequently receive the challenge which we present to the
+    // user.
+    //
+    // The account associated with the session will become known once
+    // the user authorizes it.
+    //
+    case "qr":
+      return {kind: "qr"};
+  }
+}
+
 // The state associated with a SteamUser from the time we start signing in
 // until the runtime is done with the session.
 //
@@ -313,8 +359,8 @@ interface session
   // sometime during the sign-in. If we already have a token, it may get
   // replaced with a renewed one in the course of signing in.
   //
-  readonly account: string;
-  token:            secret | null;
+  account: string | null;
+  token:   secret | null;
 
   // Whether steam-user has obtained enough information from Steam for
   // us to ask it about ownership.
@@ -430,7 +476,7 @@ export class steam_sessions implements steam
         asked:     null,
         submitted: null,
         restart:   arm,
-        account:   x.account,
+        account:   x.kind === "qr" ? null : x.account,
         token:     x.kind === "token" ? x.token : null,
         owned:     false,
         on_owned:  [],
@@ -455,17 +501,56 @@ export class steam_sessions implements steam
         auto_relogin:         false,
         renew_refresh_tokens: x.kind === "token",
       }, {
-        logged_on: () =>
+        logged_on: (account) =>
         {
-          // This is as far as the sign-in operation needs to take us.
-          // We leave the session in the map for whoever needs to make
-          // further requests using this account.
+          // This is as far as the sign-in operation needs to take us. We
+          // now have an authenticated Steam session which we leave in the
+          // map for subsequent operations to use.
           //
-          // In particular, there is no need to wait for the ownership
-          // information here. The operation that needs this information
-          // will take care of waiting for it.
+          // In particular, we don't have to wait for Steam to finish
+          // supplying the ownership information. The operation that needs
+          // this information will wait for it if it hasn't arrived by the
+          // time we get there.
           //
-          settle ({kind: "done", account: x.account});
+          // Depending on how we got here, we may already know the account
+          // associated with the session. With QR authentication, for
+          // example, we don't know which account the user is going to use
+          // when we initiate the sign-in. So if we don't have an account
+          // recorded in the session yet, use the one supplied by the
+          // client.
+          //
+          // @@ Should we check that the two accounts agree in case both
+          //    are available? Currently we give preference to the one
+          //    already recorded in the session.
+          //
+          const a = s.account ?? account;
+
+          // It is somewhat peculiar to have successfully logged on without
+          // knowing which account we logged on to. In any case, we cannot
+          // return a successful result from this operation without the
+          // account, so treat this as a sign-in failure.
+          //
+          if (a === null)
+          {
+            settle ({kind:    "failed",
+                     failure: {reason:  "other",
+                               failure: {code: "XI-2000", class: "other"}}});
+            return;
+          }
+
+          // Record the account before completing the operation. The caller
+          // may proceed to use the session as soon as it receives the
+          // result and should find the account information available at
+          // that point, irrespective of how we authenticated.
+          //
+          const held = s.account === null && s.token !== null;
+
+          s.account = a;
+
+          if (held && s.token !== null)
+            this.#deps.events.token (ss, s.token);
+
+          settle ({kind: "done", account: a});
         },
 
         error: (e) =>
@@ -523,12 +608,52 @@ export class steam_sessions implements steam
           // a credential.
           //
           s.token = new secret (t);
-          this.#deps.events.token (ss, s.token);
+
+          if (s.account !== null)
+            this.#deps.events.token (ss, s.token);
 
           // @@ We rely on the runtime recognizing the session id if this
           //    event happens to arrive after the session was disconnected.
           //    The handler itself doesn't check whether the session is
           //    still in the map.
+        },
+
+        qr: (r) =>
+        {
+          // We could still get a notification from the client after the
+          // sign-in operation has completed (for example, as a result of
+          // some interaction with the session that was already in progress
+          // when we settled the operation). Ignore such notifications.
+          //
+          if (settled)
+            return;
+
+          // The timer here pertains to the challenge currently presented
+          // to the user. Every time we receive a challenge from Steam,
+          // including a replacement for the previous one, arm the timer
+          // again.
+          //
+          // Once the user has scanned the code we are waiting for them to
+          // approve the sign-in on their phone. At this point there is
+          // little sense in timing out the challenge that they have already
+          // scanned, so cancel the timer.
+          //
+          // @@ Do we want a separate timeout for the period between
+          //    scanning the code and approving the sign-in? For now we
+          //    appear to be relying on the Steam client to tell us if
+          //    this part of the authentication doesn't go anywhere.
+          //
+          if (r.kind === "challenge")
+            arm ();
+          else
+            cancel ();
+
+          // Pass the notification on once we have dealt with the timer.
+          // The recipient can then act on the change in the authentication
+          // state with the corresponding timer already in place (or
+          // canceled, as the case may be).
+          //
+          this.#deps.events.qr (ss, r);
         },
 
         steam_guard: (domain, callback, last_code_wrong) =>
@@ -625,9 +750,7 @@ export class steam_sessions implements steam
       //    will turn it into a rejection without going through settle(),
       //    leaving the cleanup to the timer or a subsequent abort.
       //
-      s.client.log_on (x.kind === "password"
-        ? {account: x.account, password: x.password.reveal ()}
-        : {token: x.token.reveal ()});
+      s.client.log_on (log_on_of (x));
     });
   }
 
@@ -778,7 +901,7 @@ export class steam_sessions implements steam
     // for this account, including any renewal that may have happened
     // since we started signing in.
     //
-    return s?.token === undefined || s.token === null
+    return s === undefined || s.token === null || s.account === null
       ? null
       : {account: s.account, token: s.token};
   }

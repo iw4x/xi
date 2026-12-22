@@ -48,9 +48,14 @@ make_fake (result: steam_sign_in_result,
   const asked: [session_id, string][] = [];
 
   const describe = (w: steam_sign_in): string =>
-    w.kind === "password"
-      ? `${w.account}:${w.password.reveal ()}`
-      : `${w.account}+${w.token.reveal ()}`;
+  {
+    switch (w.kind)
+    {
+      case "password": return `${w.account}:${w.password.reveal ()}`;
+      case "token":    return `${w.account}+${w.token.reveal ()}`;
+      case "qr":       return "qr";
+    }
+  };
 
   const op = make_sign_in ({
     credentials: {
@@ -83,6 +88,18 @@ test ("a password signs in under the operation's id", async () =>
                         password: new secret ("pw")}))
     .toEqual ({kind: "done", value: {account: "user"}});
   expect (f.asked).toEqual ([[ss, "user:pw"]]);
+});
+
+test ("a QR code signs in without the store, as Steam's account", async () =>
+{
+  const saved: credentials_load = {kind:    "saved",
+                                   account: "saved",
+                                   token:   new secret ("tk")};
+  const f = make_fake ({kind: "done", account: "soap"}, saved);
+
+  expect (await f.run ({kind: "qr"}))
+    .toEqual ({kind: "done", value: {account: "soap"}});
+  expect (f.asked).toEqual ([[ss, "qr"]]);
 });
 
 test ("the saved token signs in with its account", async () =>

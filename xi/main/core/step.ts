@@ -212,6 +212,7 @@ step (s: state, e: event): transition
     case "progress":        return step_progress (s, e);
     case "guard":           return step_guard (s, e);
     case "token":           return step_token (s, e);
+    case "qr":              return step_qr (s, e);
     case "tick":            return step_tick (s, e);
 
     // A close originating from the runtime is independent of what we are
@@ -549,16 +550,94 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
                                          resume:  p.resume}, [started.effect]);
       }
 
-      // Going back to welcome means that the user wishes to choose
-      // the account themselves. In particular, we don't want to
-      // immediately try the saved token again when they click Begin.
+      // Let the user switch to QR authentication, retaining whatever
+      // information brought us to the sign-in page. In particular, if we
+      // are here as part of resuming an installation, we will still need
+      // to resume that same installation once the sign-in completes.
       //
-      // We only offer this during the initial installation flow.
-      // In the case of a resumed installation there is already an
-      // installation record which we need to continue dealing with.
+      if (it.kind === "sign_in_qr")
+        return sign_in_qr (s, p.account, p.resume);
+
+      // If we have ended up on the sign-in page after trying a saved token
+      // and the user now goes back to the welcome page, presumably they
+      // want to choose the account themselves.
+      //
+      // In this case we should forget about the saved account as far as
+      // the welcome page is concerned. Otherwise, pressing Begin would
+      // get us back to trying the same token and potentially back to the
+      // same sign-in page.
+      //
+      // We only allow this during the initial installation. If we are
+      // resuming an installation, there is already an installation record
+      // associated with the operation and we have to get back to dealing
+      // with it once we have authenticated.
       //
       if (it.kind === "go_back" && p.resume === null)
         return go (s, s.counters, {kind: "welcome", saved: null}, []);
+
+      return stay (s);
+    }
+    case "signing_in_qr":
+    {
+      // At this point we have a QR authentication operation in progress.
+      // There is nothing for the user to do on our side to advance it
+      // since the remaining interaction takes place in the Steam app.
+      //
+      // The one thing they can still do here is change their mind about
+      // authenticating with a QR code and go back to the regular sign-in
+      // page.
+      //
+      if (it.kind !== "go_back")
+        return stay (s);
+
+      // Note that going back from this page means abandoning the current
+      // authentication operation. The user may already have scanned the
+      // challenge and could conceivably approve it after we have returned
+      // to the sign-in page.
+      //
+      // So abandon the operation as part of the transition. We retain the
+      // account information we had before initiating QR authentication
+      // since this is what we would have presented to the user had they
+      // stayed on the sign-in page in the first place.
+      //
+      // There is no previous failure to report here. As far as we know,
+      // nothing went wrong with the authentication; the user simply chose
+      // to discontinue it.
+      //
+      return go (s, s.counters, {kind:             "sign_in",
+                                 account:          p.account,
+                                 previous_failure: null,
+                                 resume:           p.resume},
+                 [{kind: "abandon", op: p.op}]);
+    }
+    case "qr_failed":
+    {
+      // Regardless of how we got here (an expired challenge, a declined
+      // sign-in, etc), trying again amounts to starting another QR
+      // authentication operation.
+      //
+      // Note that there is no attempt to recover the previous challenge.
+      // We go through the same process of establishing an authentication
+      // session and obtaining a challenge as we did initially.
+      //
+      if (it.kind === "retry")
+        return sign_in_qr (s, p.account, p.resume);
+
+      // This is similar to going back from signing_in_qr above except
+      // that the authentication operation has already completed with a
+      // failure, so there is no outstanding operation for us to abandon
+      // here.
+      //
+      // We don't carry the failure over to the regular sign-in page since
+      // it pertains to the QR authentication which the user has now
+      // decided to give up on. The credentials they are about to specify
+      // have yet to be tried.
+      //
+      if (it.kind === "go_back")
+        return go (s, s.counters, {kind:             "sign_in",
+                                   account:          p.account,
+                                   previous_failure: null,
+                                   resume:           p.resume}, []);
 
       return stay (s);
     }
@@ -1078,6 +1157,7 @@ step_outcome (s: state, e: Extract<event, {kind: "outcome"}>): transition
     }
     case "signing_in":
     case "steam_guard":
+    case "signing_in_qr":
     case "restoring":
     {
       // A sign-in can settle at any point during the exchange with
@@ -3085,7 +3165,7 @@ retry (s: state, r: retry): transition
 function
 settle_sign_in (s: state,
                 p: Extract<phase, {kind: "signing_in" | "steam_guard" |
-                                    "restoring"}>,
+                                    "signing_in_qr" | "restoring"}>,
                 o: outcome<sign_in_value, sign_in_failure>): transition
 {
   // Normalize the information about an installation to resume.
@@ -3139,6 +3219,12 @@ settle_sign_in (s: state,
     }
 
     case "failed":
+      if (p.kind === "signing_in_qr")
+        return go (s, s.counters, {kind:    "qr_failed",
+                                   account: p.account,
+                                   failure: to_sign_in_failure (o.failure),
+                                   resume}, []);
+
       // We couldn't establish a session. Return to the form with
       // the account we attempted to sign in with and the reason
       // the attempt failed.
@@ -3215,6 +3301,107 @@ step_guard (s: state, e: Extract<event, {kind: "guard"}>): transition
                              resume:     p.resume}, []);
 }
 
+function
+sign_in_qr (s: state,
+            account: string | null,
+            resume: installation | null): transition
+{
+  // As with the other means of signing in, the authentication operation
+  // is disposable. The user may decide to go back to the sign-in page
+  // at any point, including after having scanned the challenge but before
+  // approving the sign-in.
+  //
+  // Note that we don't pass the account to the operation. We retain it
+  // for the purposes of reconstructing the sign-in page if the user
+  // decides to go back to password authentication. The account we actually
+  // end up signing in to will depend on which account the user is using
+  // in the Steam app.
+  //
+  const started = launch (s.counters, "disposable", {
+    operation: "sign_in",
+    input:     {kind: "qr"},
+  });
+
+  // At this point we can present the QR sign-in page but we don't yet
+  // have anything to display in the place of the actual QR code. The
+  // challenge will come from the operation in a separate notification
+  // once the Steam client has established the authentication session.
+  //
+  // Keep the operation ID in the phase so that we can associate the
+  // subsequent notifications with this particular attempt at signing in.
+  //
+  // Note that we carry the installation to be resumed through this phase
+  // just as we do through password authentication. Initiating a new
+  // authentication session has no bearing on which installation we are
+  // trying to resume.
+  //
+  return go (s, started.counters, {kind:      "signing_in_qr",
+                                   op:        started.op,
+                                   account,
+                                   challenge: null,
+                                   scanned:   false,
+                                   resume}, [started.effect]);
+}
+
+function
+step_qr (s: state, e: Extract<event, {kind: "qr"}>): transition
+{
+  const p = s.phase;
+
+  // By the time a notification gets here we may no longer be interested
+  // in the authentication operation that produced it. For example, the
+  // user could have gone back to the sign-in page just as we received
+  // another challenge from Steam.
+  //
+  // Checking the phase alone is insufficient here. Consider the case
+  // where the user goes back and then immediately starts another QR
+  // sign-in. We are once again in the signing_in_qr phase but the
+  // notification may belong to the previous operation.
+  //
+  // So only process notifications pertaining to the operation associated
+  // with the current phase.
+  //
+  if (p.kind !== "signing_in_qr" || p.op !== e.op)
+    return stay (s);
+
+  const r = e.report;
+
+  switch (r.kind)
+  {
+    // We may receive several challenges over the course of a single
+    // authentication operation. As far as the renderer is concerned,
+    // each of them supersedes whatever challenge it is currently
+    // displaying.
+    //
+    // Reset scanned here since we haven't been told that the user has
+    // scanned this particular challenge. In the usual case it will
+    // already be false.
+    //
+    // @@ We identify the authentication operation in these notifications
+    //    but not the individual challenge within the operation. So we
+    //    rely on the client reporting the challenges and their scanning
+    //    in the appropriate order.
+    //
+    case "challenge":
+      return go (s, s.counters, {...p, challenge: r.url, scanned: false}, []);
+
+    // Having scanned the challenge, the user still has to approve the
+    // sign-in in the Steam app. All we need to do here is let the
+    // renderer know that we have reached this point so that it can
+    // replace the scanning instructions with the approval instructions.
+    //
+    // Note that we retain the challenge for now since it is still used
+    // in rendering the page. The sign-in operation itself remains
+    // outstanding and its completion will be dealt with separately.
+    //
+    case "scanned":
+      return go (s, s.counters, {...p, scanned: true}, []);
+
+    default:
+      return unreachable (r);
+  }
+}
+
 // Steam has supplied a token associated with a session.
 //
 // This can happen as part of signing in with a password or as part of
@@ -3243,6 +3430,7 @@ step_token (s: state, e: Extract<event, {kind: "token"}>): transition
 
     case "signing_in":
     case "steam_guard":
+    case "signing_in_qr":
       // The session is in the process of being established by
       // the sign-in we own. Steam may supply the token before
       // the outcome of the sign-in reaches us.
@@ -3656,6 +3844,7 @@ ownership_of (p: phase): ownership
     case "starting":
     case "signing_in":
     case "steam_guard":
+    case "signing_in_qr":
     case "restoring":
     case "checking_ownership":
       // Each of these phases owns one disposable operation.
@@ -3750,6 +3939,7 @@ ownership_of (p: phase): ownership
     case "handover_failed":
     case "welcome":
     case "sign_in":
+    case "qr_failed":
     case "channel":
     case "location":
     case "shortcuts":

@@ -107,6 +107,7 @@ type command =
   | {readonly kind: "progress"; readonly pick: number}
   | {readonly kind: "guard"; readonly pick: number; readonly wrong: boolean}
   | {readonly kind: "token"; readonly pick: number}
+  | {readonly kind: "qr"; readonly pick: number; readonly scanned: boolean}
   | {readonly kind: "tick"; readonly at_ms: number}
   | {readonly kind: "close"}
   | {readonly kind: "second_instance"};
@@ -127,6 +128,9 @@ const command_arb: fc.Arbitrary<command> = fc.oneof (
                                      wrong: fc.boolean ()})},
   {weight: 3, arbitrary: fc.record ({kind: fc.constant ("token"),
                                      pick: fc.nat ()})},
+  {weight: 3, arbitrary: fc.record ({kind:    fc.constant ("qr"),
+                                     pick:    fc.nat (),
+                                     scanned: fc.boolean ()})},
   {weight: 3, arbitrary: fc.record ({kind:  fc.constant ("tick"),
                                      at_ms: fc.nat (10000)})},
   {weight: 1, arbitrary: fc.constant<command> ({kind: "close"})},
@@ -143,8 +147,10 @@ const accepted: {readonly [k in phase["kind"]]?: readonly string[]} = {
   install_xi:      ["install_xi"],
   handover_failed: ["repair_xi"],
   welcome:         ["begin"],
-  sign_in:         ["sign_in", "go_back"],
+  sign_in:         ["sign_in", "sign_in_qr", "go_back"],
   steam_guard:     ["submit_code", "go_back"],
+  signing_in_qr:   ["go_back"],
+  qr_failed:       ["retry", "go_back"],
   no_game:         ["go_back"],
   channel:         ["choose_channel", "go_back"],
   resolving:       ["go_back"],
@@ -332,6 +338,7 @@ make_intent (p: phase,
     {kind: "repair_xi"},
     {kind: "sign_in", account: "user", password: new secret (password)},
     {kind: "submit_code", code: new secret ("ABCDE")},
+    {kind: "sign_in_qr"},
     {kind: "choose_channel", channel: c},
     {kind:  "choose_location",
      drive: drives[f % Math.max (drives.length, 1)]?.id ?? make_drive_id (f)},
@@ -446,6 +453,20 @@ make_event (w: world, cmd: command): event | null
       return {kind:  "token",
               op:    make_op_id<"disposable"> (op),
               token: new secret ("a-token")};
+    }
+    case "qr":
+    {
+      const live = w.ss.filter ((n) => w.live.has (n));
+      const op   = live[cmd.pick % Math.max (live.length, 1)];
+
+      if (op === undefined)
+        return null;
+
+      return {kind:   "qr",
+              op:     make_op_id<"disposable"> (op),
+              report: cmd.scanned
+                ? {kind: "scanned"}
+                : {kind: "challenge", url: "https://s.team/q/1/1"}};
     }
     case "tick":            return {kind: "tick", at_ms: cmd.at_ms};
     case "close":           return {kind: "close"};
@@ -614,6 +635,7 @@ test ("random interleavings reach every state", () =>
                    "failed", "closing", "unreadable", "unsupported",
                    "damaged", "install_xi", "installing_xi", "handing_over",
                    "handover_failed", "removing", "starting", "repairing",
-                   "repair_pausing", "repair_paused"])
+                   "repair_pausing", "repair_paused", "signing_in_qr",
+                   "qr_failed"])
     expect (reached).toContain (k);
 });

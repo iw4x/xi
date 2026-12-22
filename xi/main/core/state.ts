@@ -533,7 +533,7 @@ export type phase =
   // Steam wants something more from the user before it will let us sign
   // in.
   //
-  // We keep the id of the session in which this happened so that when
+  // We keep the ID of the session in which this happened so that when
   // the user supplies the code, we can pass it to that session. There
   // is no need to start the sign-in from the beginning.
   //
@@ -547,6 +547,48 @@ export type phase =
      readonly challenge:  steam_guard_challenge;
      readonly wrong_code: boolean;
      readonly resume:     installation | null}
+
+  // We have initiated QR authentication with Steam and are waiting for
+  // it to complete.
+  //
+  // Initially we don't have a challenge to present to the user. Once
+  // we receive one, challenge contains the URL from which the renderer
+  // can generate the QR code. Note that this URL may change several
+  // times over the lifetime of the authentication operation.
+  //
+  // Scanning the code doesn't complete the sign-in. We record this
+  // separately so that we can tell the user what to do once they have
+  // scanned it and are waiting to approve the sign-in on their phone.
+  //
+  // Note that account here is the account we had before initiating QR
+  // authentication, if any. In particular, there is nothing preventing
+  // the user from scanning the code with a different account. We retain
+  // this primarily for the purposes of returning to the regular sign-in
+  // page.
+  //
+  | {readonly kind:      "signing_in_qr";
+     readonly op:        session_id;
+     readonly account:   string | null;
+     readonly challenge: string | null;
+     readonly scanned:   boolean;
+     readonly resume:    installation | null}
+
+  // The QR authentication operation has completed unsuccessfully.
+  //
+  // Note the absence of the operation ID and the challenge here. At this
+  // point neither is of much use to us since trying again involves
+  // establishing another authentication session and obtaining another
+  // challenge from Steam.
+  //
+  // We retain the failure so that we can explain to the user what
+  // happened to the previous attempt. The account and installation
+  // information are retained for much the same reason as above: the
+  // user may still decide to go back to the regular sign-in page.
+  //
+  | {readonly kind:    "qr_failed";
+     readonly account: string | null;
+     readonly failure: sign_in_failure;
+     readonly resume:  installation | null}
 
   // We have an installation that needs access to Steam and a saved token
   // with which we are attempting to establish a session for it.

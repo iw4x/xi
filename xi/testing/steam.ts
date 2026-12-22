@@ -89,11 +89,21 @@ make_test_steam (t: test_steam): (o:  steam_client_options,
   };
 
   return (_o, on) => ({
-    log_on: (): void =>
+    log_on: (d): void =>
     {
+      if (d.kind === "qr")
+      {
+        setTimeout (() =>
+        {
+          on.qr ({kind: "challenge", url: "https://s.team/q/1/1"});
+        }, 0);
+
+        return;
+      }
+
       setTimeout (() =>
       {
-        on.logged_on ();
+        on.logged_on (null);
         on.refresh_token ("test-token");
         on.ownership_cached ();
       }, 0);

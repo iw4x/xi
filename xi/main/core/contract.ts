@@ -387,7 +387,8 @@ export type sign_in_input =
   | {readonly kind:     "password";
      readonly account:  string;
      readonly password: secret}
-  | {readonly kind: "token"};
+  | {readonly kind: "token"}
+  | {readonly kind: "qr"};
 
 // What the machine needs to know about a successful sign-in.
 //
@@ -1390,7 +1391,12 @@ export type steam_sign_in =
      readonly password: secret}
   | {readonly kind:    "token";
      readonly account: string;
-     readonly token:   secret};
+     readonly token:   secret}
+  | {readonly kind: "qr"};
+
+export type qr_report =
+  | {readonly kind: "challenge"; readonly url: string}
+  | {readonly kind: "scanned"};
 
 // Failures we can distinguish in the course of communicating with
 // Steam through an established session.
@@ -1563,6 +1569,8 @@ export interface steam_events
   // to the machinery responsible for saving the credentials.
   //
   token (ss: session_id, token: secret): void;
+
+  qr (ss: session_id, r: qr_report): void;
 }
 
 // The Steam functionality used by Xi (see services/steam.ts).

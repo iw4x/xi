@@ -1053,6 +1053,7 @@ play_step (s: play_state, e: event): play_transition
 
     case "guard":
     case "token":
+    case "qr":
     case "tick":
     {
       // There is no operation in play mode that initiates a Steam sign-in

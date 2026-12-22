@@ -78,10 +78,18 @@ export interface page_props
   // know anything about what is in it in order to submit it.
   //
   readonly next?:    {readonly form: string; readonly disabled: boolean};
+
+  readonly bottom?:  ReactNode;
 }
 
 export function
-Page ({send, children, layout, width, back, next}: page_props): ReactNode
+Page ({send,
+       children,
+       layout,
+       width,
+       back,
+       next,
+       bottom}: page_props): ReactNode
 {
   // The availability of an Xi update is something we need to cater for
   // on every page of the installer. From the point of view of the
@@ -186,6 +194,7 @@ Page ({send, children, layout, width, back, next}: page_props): ReactNode
       <div className={`column w${String (width ?? 560)}`} data-content="">
         {children}
       </div>
+      {bottom}
       <p className="footer">Xi · IW4x Installer</p>
     </div>
   );
@@ -193,6 +202,26 @@ Page ({send, children, layout, width, back, next}: page_props): ReactNode
 
 // The IW4x wordmark as text.
 //
+export function
+Alternative ({icon,
+              label,
+              press}: {readonly icon:  "qr" | "person";
+                       readonly label: string;
+                       readonly press: () => void}): ReactNode
+{
+  return (
+    <div className="alternative" data-content="">
+      <div className="or" aria-hidden="true">
+        <span />or<span />
+      </div>
+      <button type="button" className="flat" onClick={press}>
+        <SmallIcon icon={icon} />
+        {label}
+      </button>
+    </div>
+  );
+}
+
 export function
 Wordmark ({size}: {readonly size?: "small"}): ReactNode
 {

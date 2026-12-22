@@ -142,6 +142,7 @@ export type intent =
   | {readonly kind:     "sign_in";
      readonly account:  string;
      readonly password: string}
+  | {readonly kind: "sign_in_qr"}
   | {readonly kind: "submit_code"; readonly code: string}
   | {readonly kind: "choose_channel"; readonly channel: channel}
   | {readonly kind: "choose_location"; readonly drive: drive_id}
@@ -275,6 +276,7 @@ try_parse_intent (v: unknown): intent | null
     case "retry":
     case "install_xi":
     case "repair_xi":
+    case "sign_in_qr":
     case "pause":
     case "resume":
     case "change_location":

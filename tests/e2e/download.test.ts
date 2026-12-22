@@ -225,6 +225,17 @@ with_xi (name: string, f: body): Promise<void>
 }
 
 async function
+below (page: Page, over: string, under: string): Promise<boolean>
+{
+  const bottom = await page.locator (over).evaluate ((e) =>
+    e.getBoundingClientRect ().bottom);
+  const top    = await page.locator (under).evaluate ((e) =>
+    e.getBoundingClientRect ().top);
+
+  return bottom <= top;
+}
+
+async function
 onboard (page: Page): Promise<void>
 {
   const next = page.getByRole ("button", {name: "Next"});
@@ -250,6 +261,20 @@ onboard (page: Page): Promise<void>
 
   await page.getByRole ("button", {name: "Back"}).click ();
   await continue_.click ();
+  await expect (account).toHaveValue ("test");
+  await expect (password).toHaveValue ("test");
+
+  expect (await below (page, "#sign-in", ".alternative .or")).toBe (true);
+
+  await page.getByRole ("button", {name: "Sign in with a QR code"}).click ();
+  await expect (page.getByRole ("img",
+                                {name: "QR code for signing in to Steam"}))
+    .toBeVisible ();
+  await expect (page.getByText ("Scan a QR code")).toBeVisible ();
+  expect (await below (page, ".qr-card", ".alternative .or")).toBe (true);
+
+  await page.getByRole ("button", {name: "Use account name and password"})
+    .click ();
   await expect (account).toHaveValue ("test");
   await expect (password).toHaveValue ("test");
 

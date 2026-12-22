@@ -58,6 +58,7 @@ import type {
 const steps: readonly (readonly view["kind"][])[] = [
   ["welcome"],
   ["sign_in"],
+  ["signing_in_qr", "qr_failed"],
   ["steam_guard"],
   ["channel"],
   ["location"],
@@ -93,7 +94,8 @@ const pages: readonly (readonly view["kind"][])[] = [
 // the next view may have an entirely different arrangement of controls.
 //
 const forms: readonly view["kind"][] = [
-  "sign_in", "steam_guard", "channel", "location", "shortcuts",
+  "sign_in", "signing_in_qr", "qr_failed", "steam_guard", "channel",
+  "location", "shortcuts",
 ];
 
 function

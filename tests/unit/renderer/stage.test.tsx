@@ -104,6 +104,7 @@ test.each ([
   {from: "play_checking", to: "launching"},
   {from: "repairing",     to: "repair_paused"},
   {from: "failed",        to: "failed"},
+  {from: "signing_in_qr", to: "qr_failed"},
 ] as const) ("$from to $to changes in place", (c) =>
 {
   expect (direction (c.from, c.to)).toBe (0);
@@ -129,6 +130,15 @@ test.each ([
 ] as const) ("from $origin, $from to $to moves $d", (c) =>
 {
   expect (direction (c.from, c.to, c.origin)).toBe (c.d);
+});
+
+test.each ([
+  {from: "sign_in",       to: "signing_in_qr", d:  1},
+  {from: "signing_in_qr", to: "sign_in",       d: -1},
+  {from: "qr_failed",     to: "sign_in",       d: -1},
+] as const) ("$from to $to moves $d", (c) =>
+{
+  expect (direction (c.from, c.to)).toBe (c.d);
 });
 
 test ("a sign-in slides out the way it went", () =>

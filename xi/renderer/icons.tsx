@@ -57,7 +57,7 @@ const eye_path =
 // a failure (see HeadIcon()).
 //
 export type head_icon =
-  | "person" | "shield" | "updates" | "drive" | "shortcuts"
+  | "person" | "shield" | "updates" | "drive" | "shortcuts" | "qr"
   | "error" | "offline" | "full";
 
 export function
@@ -116,6 +116,24 @@ head_paths (icon: head_icon): ReactNode
         <>
           <circle cx="32" cy="22" r="11" />
           <path d="M12 56c1.5-11 9.5-18 20-18s18.5 7 20 18" />
+        </>
+      );
+
+    case "qr":
+      return (
+        <>
+          <rect x="6" y="6" width="20" height="20" rx="4" />
+          <path className="fill" d="M13 13h6v6h-6z" />
+          <rect x="38" y="6" width="20" height="20" rx="4" />
+          <path className="fill" d="M45 13h6v6h-6z" />
+          <rect x="6" y="38" width="20" height="20" rx="4" />
+          <path className="fill" d="M13 45h6v6h-6z" />
+          <path className="fill" d="M36 36h6v6h-6z" />
+          <path className="fill" d="M48 36h6v6h-6z" />
+          <path className="fill" d="M42 42h6v6h-6z" />
+          <path className="fill" d="M36 48h6v6h-6z" />
+          <path className="fill" d="M54 48h6v6h-6z" />
+          <path className="fill" d="M48 54h6v6h-6z" />
         </>
       );
 
@@ -318,7 +336,7 @@ ChoiceIcon ({icon}: {readonly icon: choice_icon}): ReactNode
 //
 export type small_icon =
   | "info" | "warning" | "error" | "close" | "back" | "next" | "chevron"
-  | "eye" | "eye_off" | "row_updates" | "row_shortcuts";
+  | "eye" | "eye_off" | "row_updates" | "row_shortcuts" | "qr" | "person";
 
 export function
 SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
@@ -432,6 +450,47 @@ SmallIcon ({icon}: {readonly icon: small_icon}): ReactNode
           <path d={eye_path} />
           <circle cx="10" cy="10" r="2.5" />
           {icon === "eye_off" && <path d="M3.5 3.5l13 13" />}
+        </svg>
+      );
+
+    case "qr":
+      // Draw something resembling a QR code on the smaller coordinate
+      // grid used for icons in the form controls.
+      //
+      // At this size we can probably get away with drawing the three
+      // characteristic position markers and filling in some of the space
+      // in the remaining corner. Trying to reproduce the rest of the
+      // structure of a QR code here would result in fairly fine detail
+      // which we would have difficulty preserving at the rendered size.
+      //
+      // Note that there is no actual information encoded in this drawing.
+      // The QR code displayed during authentication is generated separately
+      // from the challenge received from Steam.
+      //
+      return (
+        <svg className="small-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="1.75" y="1.75" width="5" height="5" rx="1" />
+          <rect x="9.25" y="1.75" width="5" height="5" rx="1" />
+          <rect x="1.75" y="9.25" width="5" height="5" rx="1" />
+          <path d="M9.5 9.5h2v2M14 9.5v1M9.5 14h4.5v-1.5" />
+        </svg>
+      );
+
+    case "person":
+      // We currently use this for the alternative to signing in with a QR
+      // code. The accompanying text describes the actual authentication
+      // method so there is no need to try to convey the distinction here
+      // between entering one's account name and signing in by some other
+      // means.
+      //
+      // Keep the drawing on the same coordinate grid as the QR icon above
+      // since the two may appear in place of one another depending on which
+      // sign-in page we are displaying.
+      //
+      return (
+        <svg className="small-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="5.5" r="2.75" />
+          <path d="M3 14c.5-3 2.5-4.75 5-4.75S12.5 11 13 14" />
         </svg>
       );
 

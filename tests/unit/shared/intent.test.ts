@@ -40,6 +40,7 @@ const fixtures = {
   remove_xi:        {kind: "remove_xi", settings: false},
   play_anyway:      {kind: "play_anyway"},
   play:             {kind: "play"},
+  sign_in_qr:       {kind: "sign_in_qr"},
 } satisfies {
   [k in intent["kind"]]: {readonly kind: k} & Readonly<Record<string, unknown>>
 };

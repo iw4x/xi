@@ -54,7 +54,9 @@ import type {
   internal_failure,
   load_value,
   op_id,
+  qr_report,
   record,
+  session_id,
 } from "../../../../xi/main/core/contract";
 
 import type {
@@ -324,6 +326,28 @@ describe ("intents", () =>
   });
 });
 
+const signing_in_qr: Extract<phase, {kind: "signing_in_qr"}> = {
+  kind:      "signing_in_qr",
+  op:        ss,
+  account:   "user",
+  challenge: null,
+  scanned:   false,
+  resume:    null,
+};
+
+const qr_failed: Extract<phase, {kind: "qr_failed"}> = {
+  kind:    "qr_failed",
+  account: "user",
+  failure: {reason: "expired"},
+  resume:  null,
+};
+
+function
+qr (p: phase, op: session_id, r: qr_report): transition
+{
+  return step (make_state (p), {kind: "qr", op, report: r});
+}
+
 describe ("signing in", () =>
 {
   const password = "hunter2";
@@ -517,6 +541,206 @@ describe ("signing in", () =>
   });
 });
 
+describe ("signing in with a QR code", () =>
+{
+  const challenge: qr_report = {kind: "challenge", url: "https://s.team/q/1/1"};
+
+  test ("the form's QR code starts a QR sign-in", () =>
+  {
+    const s  = make_state ({...sign_in, account: "user"});
+    const tr = step (s, intent (s, {kind: "sign_in_qr"}));
+
+    expect (tr.state.phase).toEqual ({...signing_in_qr, op: next});
+    expect (tr.effects).toEqual ([{
+      kind:    "start",
+      op:      next,
+      request: {operation: "sign_in", input: {kind: "qr"}},
+    }]);
+    expect (advanced (s, tr)).toBe (true);
+  });
+
+  test ("a resumed installation keeps its installation", () =>
+  {
+    const s  = make_state ({...sign_in, resume: installation});
+    const tr = step (s, intent (s, {kind: "sign_in_qr"}));
+
+    expect (tr.state.phase).toEqual (
+      {...signing_in_qr, op: next, account: null, resume: installation});
+  });
+
+  test ("a challenge is shown in place, and replaces the last", () =>
+  {
+    const s  = make_state (signing_in_qr);
+    const tr = qr (signing_in_qr, ss, challenge);
+
+    expect (tr.state.phase).toEqual (
+      {...signing_in_qr, challenge: "https://s.team/q/1/1"});
+    expect (tr.effects).toEqual ([]);
+    expect (advanced (s, tr)).toBe (false);
+
+    const tr2 = step (tr.state, {kind:   "qr",
+                                 op:     ss,
+                                 report: {kind: "challenge",
+                                          url:  "https://s.team/q/1/2"}});
+
+    expect (tr2.state.phase).toEqual (
+      {...signing_in_qr, challenge: "https://s.team/q/1/2"});
+  });
+
+  test ("the scan is shown until Steam gives a new challenge", () =>
+  {
+    const tr = qr ({...signing_in_qr, challenge: "https://s.team/q/1/1"},
+                   ss,
+                   {kind: "scanned"});
+
+    expect (tr.state.phase).toEqual (
+      {...signing_in_qr, challenge: "https://s.team/q/1/1", scanned: true});
+
+    const tr2 = step (tr.state, {kind:   "qr",
+                                 op:     ss,
+                                 report: {kind: "challenge",
+                                          url:  "https://s.team/q/1/2"}});
+
+    expect (tr2.state.phase).toEqual (
+      {...signing_in_qr, challenge: "https://s.team/q/1/2", scanned: false});
+  });
+
+  test.each ([
+    {what: "another session", p: signing_in_qr,
+     op:   make_op_id<"disposable"> (99)},
+    {what: "a password sign-in", p: signing_in, op: ss},
+    {what: "the failure", p: qr_failed, op: ss},
+  ]) ("a report to $what is dropped", ({p, op}) =>
+  {
+    const s = make_state (p);
+
+    expect (step (s, {kind: "qr", op, report: challenge}).state).toBe (s);
+  });
+
+  test ("back abandons the QR sign-in and keeps the account", () =>
+  {
+    const s  = make_state (signing_in_qr);
+    const tr = step (s, intent (s, {kind: "go_back"}));
+
+    expect (tr.state.phase).toEqual ({...sign_in, account: "user"});
+    expect (tr.effects).toEqual ([{kind: "abandon", op: ss}]);
+  });
+
+  test ("a QR sign-in refuses everything but back", () =>
+  {
+    const s = make_state (signing_in_qr);
+
+    expect (step (s, intent (s, {kind: "sign_in_qr"})).state).toBe (s);
+    expect (step (s, intent (s, {kind: "retry"})).state).toBe (s);
+    expect (step (s, intent (s, {kind:     "sign_in",
+                                 account:  "user",
+                                 password: new secret ("pw")})).state)
+      .toBe (s);
+  });
+
+  test ("a QR sign-in checks ownership for Steam's account", () =>
+  {
+    const s  = make_state (signing_in_qr);
+    const tr = step (s, outcome (ss, {
+      operation: "sign_in",
+      outcome:   {kind: "done", value: {account: "soap"}},
+    }));
+
+    expect (tr.state.phase).toEqual ({
+      kind:    "checking_ownership",
+      op:      next,
+      session: ss,
+      account: "soap",
+    });
+    expect (tr.effects).toEqual (
+      [{kind: "start", op: next, request: {operation: "plan", session: ss}}]);
+  });
+
+  test ("a QR sign-in that resumes an installation downloads", () =>
+  {
+    const s  = make_state ({...signing_in_qr, resume: installation});
+    const tr = step (s, outcome (ss, {
+      operation: "sign_in",
+      outcome:   {kind: "done", value: {account: "soap"}},
+    }));
+
+    expect (tr.state.phase).toEqual ({...downloading, op: next});
+  });
+
+  test.each ([
+    {what:  "an expired code",
+     given: {reason: "expired"} satisfies sign_in_failure,
+     shown: {reason: "expired"}},
+    {what:  "a denial",
+     given: {reason: "declined"} satisfies sign_in_failure,
+     shown: {reason: "declined"}},
+    {what:  "an internal failure",
+     given: {kind: "internal"} satisfies internal_failure,
+     shown: {reason: "other", failure: {code: "XI-0002", class: "other"}}},
+  ]) ("$what goes to the QR failure", ({given, shown}) =>
+  {
+    const s  = make_state ({...signing_in_qr, resume: installation});
+    const tr = step (s, outcome (ss, {
+      operation: "sign_in",
+      outcome:   {kind: "failed", failure: given},
+    }));
+
+    expect (tr.state.phase).toEqual (
+      {...qr_failed, failure: shown, resume: installation});
+    expect (tr.effects).toEqual ([]);
+  });
+
+  test ("a cancelled QR sign-in goes to the form", () =>
+  {
+    const s  = make_state (signing_in_qr);
+    const tr = step (s, outcome (ss, {
+      operation: "sign_in",
+      outcome:   {kind: "cancelled"},
+    }));
+
+    expect (tr.state.phase).toEqual ({...sign_in, account: "user"});
+  });
+
+  test ("retry asks Steam for a new code", () =>
+  {
+    const s  = make_state ({...qr_failed, resume: installation});
+    const tr = step (s, intent (s, {kind: "retry"}));
+
+    expect (tr.state.phase).toEqual (
+      {...signing_in_qr, op: next, resume: installation});
+    expect (tr.effects).toEqual ([{
+      kind:    "start",
+      op:      next,
+      request: {operation: "sign_in", input: {kind: "qr"}},
+    }]);
+  });
+
+  test ("back from the failure goes to the form", () =>
+  {
+    const s  = make_state (qr_failed);
+    const tr = step (s, intent (s, {kind: "go_back"}));
+
+    expect (tr.state.phase).toEqual ({...sign_in, account: "user"});
+    expect (tr.effects).toEqual ([]);
+  });
+
+  test ("the failure refuses another QR sign-in", () =>
+  {
+    const s = make_state (qr_failed);
+
+    expect (step (s, intent (s, {kind: "sign_in_qr"})).state).toBe (s);
+  });
+
+  test ("closing abandons the QR sign-in", () =>
+  {
+    const s  = make_state (signing_in_qr);
+    const tr = step (s, {kind: "close"});
+
+    expect (tr.effects).toEqual (
+      [{kind: "abandon", op: ss}, {kind: "quit"}]);
+  });
+});
+
 describe ("tokens", () =>
 {
   const token = new secret ("a-token");
@@ -536,6 +760,7 @@ describe ("tokens", () =>
                                      resume: installation} satisfies phase},
     {what: "a first sign-in",    p: signing_in},
     {what: "Steam Guard",        p: steam_guard},
+    {what: "a QR sign-in",       p: signing_in_qr},
     {what: "checking ownership", p: {kind:    "checking_ownership",
                                      op:      make_op_id<"disposable"> (4),
                                      session: ss,
@@ -558,6 +783,7 @@ describe ("tokens", () =>
                                    session: ss,
                                    account: "user",
                                    op:      null} satisfies phase},
+    {what: "the QR failure",   p: qr_failed},
     {what: "another session",  p: {...downloading,
                                    session: make_op_id<"disposable"> (99)}},
   ]) ("$what drops the token", ({p}) =>

@@ -21,6 +21,7 @@ import type {
   clock,
   log_fields,
   logger,
+  qr_report,
   session_id,
   steam_sign_in,
   steam_sign_in_result,
@@ -51,6 +52,7 @@ interface fake
   readonly clients:  client_record[];
   readonly guards:   [session_id, steam_guard_challenge, boolean][];
   readonly tokens:   [session_id, string][];
+  readonly qr:       [session_id, qr_report][];
   readonly owned:    {apps: number[]; depots: number[]};
   readonly held:     PromiseWithResolvers<unknown>;
   readonly logs:     [string, string, log_fields | undefined][];
@@ -64,6 +66,7 @@ make_fake (): fake
   const clients: client_record[] = [];
   const guards: fake["guards"]   = [];
   const tokens: fake["tokens"]   = [];
+  const qr: fake["qr"]           = [];
   const timers: {at_ms: number; f: () => void; live: boolean}[] = [];
   const owned: fake["owned"]     = {apps: [10190], depots: [10182]};
   const held = Promise.withResolvers<unknown> ();
@@ -91,6 +94,7 @@ make_fake (): fake
     clients,
     guards,
     tokens,
+    qr,
     owned,
     held,
     advance: (ms): void =>
@@ -111,6 +115,7 @@ make_fake (): fake
       events:      {
         guard: (ss, ch, wrong): void => {guards.push ([ss, ch, wrong]);},
         token: (ss, t): void => {tokens.push ([ss, t.reveal ()]);},
+        qr:    (ss, r): void => {qr.push ([ss, r]);},
       },
       make_client: (options, on): steam_client =>
       {
@@ -183,10 +188,12 @@ describe ("signing in", () =>
                                  enable_pics_cache:    true,
                                  auto_relogin:         false,
                                  renew_refresh_tokens: false});
-    expect (c.log_ons).toEqual ([{account: "user", password: "hunter2"}]);
+    expect (c.log_ons).toEqual ([{kind:     "password",
+                                  account:  "user",
+                                  password: "hunter2"}]);
 
     c.on.refresh_token ("t1");
-    c.on.logged_on ();
+    c.on.logged_on (null);
 
     expect (await s.result).toEqual ({kind: "done", account: "user"});
     expect (f.tokens).toEqual ([[ss, "t1"]]);
@@ -202,9 +209,9 @@ describe ("signing in", () =>
     const c = client_of (f);
 
     expect (c.options.renew_refresh_tokens).toBe (true);
-    expect (c.log_ons).toEqual ([{token: "t0"}]);
+    expect (c.log_ons).toEqual ([{kind: "token", token: "t0"}]);
 
-    c.on.logged_on ();
+    c.on.logged_on (null);
     expect ((await s.result).kind).toBe ("done");
   });
 
@@ -245,6 +252,116 @@ describe ("signing in", () =>
 
     expect (await s.result).toEqual ({kind: "cancelled"});
     expect (client_of (f).logged_off).toBe (true);
+  });
+});
+
+describe ("QR code", () =>
+{
+  const qr: steam_sign_in = {kind: "qr"};
+
+  test ("the challenges and the scan reach the runtime", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, qr);
+    const c = client_of (f);
+
+    expect (c.log_ons).toEqual ([{kind: "qr"}]);
+
+    c.on.qr ({kind: "challenge", url: "https://s.team/q/1/1"});
+    c.on.qr ({kind: "scanned"});
+    c.on.refresh_token ("t1");
+    c.on.logged_on ("soap");
+
+    expect (await s.result).toEqual ({kind: "done", account: "soap"});
+    expect (f.qr).toEqual ([
+      [ss, {kind: "challenge", url: "https://s.team/q/1/1"}],
+      [ss, {kind: "scanned"}],
+    ]);
+    expect (f.sessions.current (ss)?.account).toBe ("soap");
+  });
+
+  test ("the token waits for the account Steam names", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, qr);
+    const c = client_of (f);
+
+    c.on.refresh_token ("t1");
+    expect (f.tokens).toEqual ([]);
+
+    c.on.logged_on ("soap");
+    expect (f.tokens).toEqual ([[ss, "t1"]]);
+    expect (f.sessions.current (ss)?.account).toBe ("soap");
+    expect (f.sessions.current (ss)?.token.reveal ()).toBe ("t1");
+    expect (await s.result).toEqual ({kind: "done", account: "soap"});
+
+    c.on.refresh_token ("t2");
+    expect (f.tokens).toEqual ([[ss, "t1"], [ss, "t2"]]);
+  });
+
+  test ("each challenge gives Steam another timeout", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, qr);
+    const c = client_of (f);
+
+    for (let i = 0; i < 5; i++)
+    {
+      f.advance (20_000);
+      c.on.qr ({kind: "challenge", url: `https://s.team/q/1/${String (i)}`});
+    }
+
+    await Promise.resolve ();
+    expect (s.state.settled).toBeNull ();
+
+    f.advance (45_000);
+    expect (await s.result).toEqual (
+      {kind: "failed", failure: {reason: "network"}});
+  });
+
+  test ("the scan stops the timeout while the user decides", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, qr);
+    const c = client_of (f);
+
+    c.on.qr ({kind: "scanned"});
+    f.advance (60 * 60_000);
+    await Promise.resolve ();
+    expect (s.state.settled).toBeNull ();
+
+    c.on.logged_on ("soap");
+    expect (await s.result).toEqual ({kind: "done", account: "soap"});
+  });
+
+  test ("nothing is reported once the sign-in has settled", async () =>
+  {
+    const f = make_fake ();
+    const a = new AbortController ();
+    const s = start (f, qr, a.signal);
+    const c = client_of (f);
+
+    a.abort ();
+    expect (await s.result).toEqual ({kind: "cancelled"});
+
+    c.on.qr ({kind: "challenge", url: "https://s.team/q/1/2"});
+    expect (f.qr).toEqual ([]);
+  });
+
+  test ("a sign-in without an account fails", async () =>
+  {
+    const f = make_fake ();
+    const s = start (f, qr);
+
+    client_of (f).on.refresh_token ("t1");
+    expect (f.sessions.current (ss)).toBeNull ();
+
+    client_of (f).on.logged_on (null);
+    expect (f.tokens).toEqual ([]);
+    expect (await s.result).toEqual ({
+      kind:    "failed",
+      failure: {reason: "other", failure: {code: "XI-2000", class: "other"}},
+    });
   });
 });
 
@@ -358,7 +475,7 @@ signed_in (f: fake): Promise<void>
 {
   const s = start (f);
 
-  client_of (f).on.logged_on ();
+  client_of (f).on.logged_on (null);
   expect ((await s.result).kind).toBe ("done");
 }
 
@@ -506,7 +623,7 @@ test ("disconnecting logs off once", async () =>
   const f = make_fake ();
   const s = start (f);
 
-  client_of (f).on.logged_on ();
+  client_of (f).on.logged_on (null);
   await s.result;
 
   f.sessions.disconnect (ss);

@@ -58,7 +58,7 @@ make_sign_in (deps: sign_in_deps): (ss: session_id) => sign_in
     //
     let w: steam_sign_in;
 
-    if (x.kind === "password")
+    if (x.kind === "password" || x.kind === "qr")
       w = x;
     else
     {

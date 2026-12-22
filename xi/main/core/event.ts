@@ -30,6 +30,7 @@ import type {
   op_id,
   outcome,
   plan_value,
+  qr_report,
   resolve_value,
   session_id,
   sign_in_value,
@@ -386,6 +387,8 @@ export type event =
   // what to do with the token to have access to its contents.
   //
   | {readonly kind: "token"; readonly op: session_id; readonly token: secret}
+
+  | {readonly kind: "qr"; readonly op: session_id; readonly report: qr_report}
 
   // An indication of the current time, expressed in milliseconds.
   //
