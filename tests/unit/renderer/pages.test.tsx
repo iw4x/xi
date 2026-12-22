@@ -1106,6 +1106,38 @@ test ("the download estimates the time left once it has seen enough", () =>
   }
 });
 
+test ("the IW4x files start the estimate and the speed again", () =>
+{
+  vi.useFakeTimers ({now: 0});
+
+  try
+  {
+    const mb = 1_000_000;
+    const v  = {kind:  "downloading",
+                phase: "depots",
+                done:  0,
+                total: 16 * gb} as const;
+
+    const r = render (v);
+
+    vi.setSystemTime (50_000);
+    r.update ({...v, done: 950 * mb});
+
+    vi.setSystemTime (51_000);
+    r.update ({...v, phase: "iw4x", done: 14 * gb});
+    expect (r.text ()).toContain ("Installing IW4x");
+
+    vi.setSystemTime (61_000);
+    r.update ({...v, phase: "iw4x", done: 14 * gb + 190 * mb});
+    expect (r.text ()).toContain ("About 2 minutes left");
+    expect (r.text ()).toContain ("· 19 MB/s");
+  }
+  finally
+  {
+    vi.useRealTimers ();
+  }
+});
+
 describe ("the download's speed", () =>
 {
   const v = {kind:  "downloading",

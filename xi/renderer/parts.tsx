@@ -434,6 +434,7 @@ interface sample
   readonly done:  number;
   readonly total: number;
   readonly at_ms: number;
+  readonly phase: string;
 }
 
 // Estimate the number of seconds remaining at the average rate of progress
@@ -444,7 +445,9 @@ interface sample
 // is established by the main process.
 //
 export function
-useEstimate (p: progress | null, now_ms: () => number): number | null
+useEstimate (p: progress | null,
+             now_ms: () => number,
+             phase = ""): number | null
 {
   // What we need to know is how much work has been done over a period of
   // time. Since the progress we receive is cumulative, we only need to
@@ -495,9 +498,12 @@ useEstimate (p: progress | null, now_ms: () => number): number | null
   //    Perhaps the presentation should eventually identify the sequence
   //    of progress to which a value belongs.
   //
-  if (f === null || f.total !== p.total || p.done < f.done)
+  if (f === null ||
+      f.total !== p.total ||
+      p.done < f.done ||
+      f.phase !== phase)
   {
-    first.current = {done: p.done, total: p.total, at_ms: t};
+    first.current = {done: p.done, total: p.total, at_ms: t, phase};
     return null;
   }
 
@@ -557,7 +563,9 @@ format_speed (bytes_per_second: number): string
 // progress to come up with a meaningful figure.
 //
 export function
-useSpeed (p: progress | null, now_ms: () => number): number | null
+useSpeed (p: progress | null,
+          now_ms: () => number,
+          phase = ""): number | null
 {
   // For the purposes of showing the download speed, what we would like
   // to know is roughly how fast the download has been going as of late.
@@ -610,7 +618,8 @@ useSpeed (p: progress | null, now_ms: () => number): number | null
   const ss = samples.current;
   const l  = ss.at (-1);
 
-  if (l !== undefined && (l.total !== p.total || p.done < l.done))
+  if (l !== undefined &&
+      (l.total !== p.total || p.done < l.done || l.phase !== phase))
     ss.length = 0;
 
   // Record the progress even if the amount done hasn't changed since
@@ -618,7 +627,7 @@ useSpeed (p: progress | null, now_ms: () => number): number | null
   // no progress is still part of the time over which we want to measure
   // its speed.
   //
-  ss.push ({done: p.done, total: p.total, at_ms: t});
+  ss.push ({done: p.done, total: p.total, at_ms: t, phase});
 
   // Get rid of the samples that we no longer need for calculating the
   // rate. Note that we look at the second sample when deciding whether

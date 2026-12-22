@@ -64,8 +64,12 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
   // We still call the hook in these states since a change in the kind of the
   // view can result in another render of this component.
   //
-  const left  = useEstimate (v.kind === "downloading" ? v : null, Date.now);
-  const speed = useSpeed (v.kind === "downloading" ? v : null, Date.now);
+  const left  = useEstimate (v.kind === "downloading" ? v : null,
+                             Date.now,
+                             v.phase);
+  const speed = useSpeed (v.kind === "downloading" ? v : null,
+                          Date.now,
+                          v.phase);
 
   // Normally we would like to tell the user how much longer they have to
   // wait. We may have to observe the download for some time before we have
