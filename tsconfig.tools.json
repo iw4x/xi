@@ -33,6 +33,7 @@
     // Node APIs in the development tools.
     //
     "types": ["node"],
+    "resolveJsonModule": true,
 
     // Some of the declarations that come with the development tools
     // fail to type check with this configuration. In particular,
