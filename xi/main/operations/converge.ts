@@ -38,6 +38,10 @@ import type {
   step,
 } from "./content-state";
 
+import type {
+  plan,
+} from "./plan-content";
+
 // The IW4x engine which brings the IW4x portion of an installation to
 // a target and which can finish doing so after an interrupted commit.
 //
@@ -85,6 +89,8 @@ export type converge_result =
   | {readonly kind: "done"}
   | {readonly kind: "cancelled"}
   | {readonly kind: "failed"; readonly failure: failure};
+
+const objects_at_once = 64;
 
 // An exception used to bail out of the engine with a result that we
 // already know how to deal with at the operation boundary.
@@ -474,10 +480,9 @@ converge (deps: converge_deps,
       report (n, total);
     };
 
-    // Hand all the objects to the CDN, which arranges for a suitable
-    // number of downloads to be in progress at any one time.
+    // Hand the objects to the CDN, objects_at_once of them at a time.
     //
-    await Promise.all (p.objects.map (async (o): Promise<void> =>
+    const fetch_object = async (o: plan["objects"][number]): Promise<void> =>
     {
       const d = o.sha256;
 
@@ -543,7 +548,69 @@ converge (deps: converge_deps,
         flight.delete (d);
         first.failed ??= e instanceof Error ? e : new Error (String (e));
       }
-    }));
+    };
+
+    // Make a copy of the objects that are left for us to fetch. We will
+    // gradually consume this copy as the objects get assigned to the
+    // download operations, leaving the plan itself intact.
+    //
+    const queue = [...p.objects];
+
+    // The objects can vary quite considerably in size, so statically
+    // dividing them among a fixed number of download operations could
+    // result in a fairly uneven distribution of work. Say one operation
+    // gets through all its objects relatively quickly and another happens
+    // to have been assigned several particularly large objects. We would
+    // end up waiting for the latter with part of the download capacity
+    // sitting idle.
+    //
+    // So have each operation take another object from a common queue as
+    // soon as it finishes fetching its current object.
+    //
+    const drain = async (): Promise<void> =>
+    {
+      // Check for a failure before taking another object from the queue.
+      // Note that by the time one of the downloads fails, there may be
+      // several others already in progress. We leave those operations
+      // to finish and prevent them from picking up any more work once
+      // the failure has been recorded.
+      //
+      while (first.failed === null)
+      {
+        // Note that there is no suspension point between checking for
+        // failure and taking the object out of the queue. By the time
+        // we get to the await below, the object has already been removed
+        // and another invocation of drain() will get the next one.
+        //
+        // @@ If we end up dealing with a large enough number of objects,
+        //    it may make sense to maintain an index into the original
+        //    array to avoid the cost of repeatedly shifting its contents.
+        //
+        const o = queue.shift ();
+
+        if (o === undefined)
+          return;
+
+        await fetch_object (o);
+      }
+    };
+
+    // Start as many invocations of drain() as we are prepared to have
+    // concurrent object downloads. If there are fewer objects than that,
+    // then there is little sense in starting operations that will find
+    // an empty queue as soon as they get going.
+    //
+    // Each invocation may fetch any number of objects over its lifetime
+    // but will have at most one fetch in progress at any given time. In
+    // other words, it is the number of drain() invocations that gives
+    // us the upper bound on the number of concurrent object downloads.
+    //
+    // Assuming fetch_object() records its failures in first.failed,
+    // waiting for all the invocations to finish here means that there
+    // won't be any outstanding downloads by the time we proceed.
+    //
+    await Promise.all (Array.from (
+      {length: Math.min (objects_at_once, queue.length)}, drain));
 
     // Now that all the downloads have returned, we can propagate the
     // failure without having to worry about any of them still using

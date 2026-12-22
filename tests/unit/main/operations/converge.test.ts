@@ -214,7 +214,7 @@ describe ("converge", () =>
       ["content.json"]);
   });
 
-  test ("every object is staged at once", {timeout: 30_000}, async () =>
+  test ("objects are staged 64 at a time", {timeout: 30_000}, async () =>
   {
     const cs = Array.from ({length: 200}, (_, i) => "x".repeat (i + 1));
     const f  = make_cdn (cs);
@@ -226,10 +226,34 @@ describe ("converge", () =>
       [String (c.length), c])));
     const r = run (f, [m]);
 
-    await f.requested (200);
+    await f.requested (64);
+
+    expect (f.asked.length).toBe (64);
+
     g.resolve (undefined);
 
     expect (await r).toEqual ({kind: "done"});
+    expect (f.asked.length).toBe (200);
+  });
+
+  test ("a failure starts no other object", {timeout: 30_000}, async () =>
+  {
+    const cs = Array.from ({length: 100}, (_, i) => "y".repeat (i + 1));
+    const f  = make_cdn (cs);
+    const g  = Promise.withResolvers<undefined> ();
+
+    f.gate    = g.promise;
+    f.failing = "y";
+
+    const m = make_manifest (Object.fromEntries (cs.map ((c) =>
+      [String (c.length), c])));
+    const r = run (f, [m]);
+
+    await f.requested (64);
+    g.resolve (undefined);
+
+    expect ((await r).kind).toBe ("failed");
+    expect (f.asked.length).toBe (64);
   });
 
   test ("a failure waits for the other objects, keeping them", async () =>
