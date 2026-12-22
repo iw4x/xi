@@ -416,7 +416,7 @@ export const xi: policy = {
       tsconfig:     "tsconfig.renderer.json",
       imports:      ["renderer", "shared"],
       type_imports: [],
-      packages:     ["gsap", "react", "react-dom"],
+      packages:     ["gsap", "lean-qr", "react", "react-dom"],
       builtins:     false,
       dynamic:      true,
     },
