@@ -185,6 +185,21 @@ test ("the latest of the views that came while one left is shown", () =>
   expect (h.textContent).toContain ("no_game");
 });
 
+test ("another view of the same page changes in place", () =>
+{
+  const to = vi.spyOn (gsap, "to");
+  const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
+  const h = show_moving ({shift: 40, exit: 60, enter: 60},
+                         at (1, d),
+                         at (2, {...d, kind: "pausing"}),
+                         at (3, {...d, kind: "paused"}),
+                         at (4, d));
+
+  expect (to).not.toHaveBeenCalled ();
+  expect (h.querySelector<HTMLElement> (".stage")?.inert).toBe (false);
+  expect (h.textContent).toContain ("downloading");
+});
+
 test ("the same view changes in place", () =>
 {
   const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
@@ -199,7 +214,7 @@ test ("a page leaves with its latest view", () =>
   const h = show_moving ({shift: 40, exit: 60, enter: 0},
                          at (1, d),
                          at (1, {...d, done: 3}),
-                         at (2, {...d, kind: "paused", done: 3}));
+                         at (2, {kind: "checking_ownership"}));
 
   expect (h.querySelector<HTMLElement> (".stage")?.inert).toBe (true);
   expect (h.textContent).toContain ("\"done\":3");

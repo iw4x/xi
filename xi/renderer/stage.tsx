@@ -373,6 +373,12 @@ Stage ({p, m, children}: {
     if (phase !== "idle" || p.generation === shown.generation || b === null)
       return;
 
+    if (same_page (shown.view.kind, p.view.kind))
+    {
+      set_shown (p);
+      return;
+    }
+
     // At this point the DOM still corresponds to shown. We know which
     // view we are leaving and which view prompted us to leave it, so we
     // can work out how to move the existing content.
