@@ -1,0 +1,94 @@
+name: Proton
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: cdn-proton
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish Proton to the CDN
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Get UMU-Proton
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p cdn/proton work
+          cd work
+          tag=$(gh api repos/Open-Wine-Components/umu-proton/releases/latest \
+                  --jq .tag_name)
+          name="$tag-x86_64.tar.gz"
+          gh release download "$tag" \
+            --repo Open-Wine-Components/umu-proton \
+            --pattern "$name" --pattern "$tag-x86_64.sha512sum"
+          sha512sum -c "$tag-x86_64.sha512sum"
+          mv "$name" ../cdn/proton/
+          echo "PROTON=$name" >> "$GITHUB_ENV"
+
+      - name: Get the Steam Linux Runtime
+        run: |
+          base=https://repo.steampowered.com/steamrt3/images
+          v=$(curl -fsSL --proto =https "$base/latest-public-stable.txt")
+          case "$v" in
+            ""|*[!0-9.]*)
+              echo "error: unexpected runtime version '$v'" >&2
+              exit 1
+              ;;
+          esac
+          cd work
+          a=SteamLinuxRuntime_sniper.tar.xz
+          curl -fsSL --proto =https -O "$base/$v/SHA256SUMS"
+          curl -fsSL --proto =https -O "$base/$v/$a"
+          grep " \\*$a\$" SHA256SUMS | sha256sum -c
+          name="SteamLinuxRuntime_sniper-$v.tar.xz"
+          mv "$a" "../cdn/proton/$name"
+          echo "RUNTIME=$name" >> "$GITHUB_ENV"
+
+      - name: Write the index
+        run: |
+          cd cdn/proton
+          entry () {
+            jq -n --arg path "proton/$1" \
+                  --argjson size "$(stat -c %s "$1")" \
+                  --arg sha256 "$(sha256sum "$1" | cut -d ' ' -f 1)" \
+                  '{path: $path, size: $size, sha256: $sha256}'
+          }
+          jq -n --argjson proton "$(entry "$PROTON")" \
+                --argjson runtime "$(entry "$RUNTIME")" \
+                '{proton: $proton, runtime: $runtime}' > index.json
+          cat index.json
+
+      - name: Upload to the CDN
+        env:
+          CDN_HOST: ${{ vars.CDN_HOST }}
+          CDN_PORT: ${{ vars.CDN_PORT }}
+          CDN_USER: ${{ vars.CDN_USER }}
+          CDN_ROOT: ${{ vars.CDN_ROOT }}
+          CDN_KNOWN_HOSTS: ${{ vars.CDN_KNOWN_HOSTS }}
+          CDN_SSH_KEY: ${{ secrets.CDN_SSH_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$CDN_SSH_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$CDN_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+
+          ssh="ssh -p $CDN_PORT -i $RUNNER_TEMP/key -o IdentitiesOnly=yes"
+          ssh="$ssh -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          ssh="$ssh -o StrictHostKeyChecking=yes"
+          dest="$CDN_USER@$CDN_HOST:$CDN_ROOT/"
+
+          rsync -rt --ignore-existing --omit-dir-times --chmod=D755,F644 \
+            -e "$ssh" --exclude='index.json' cdn/ "$dest"
+
+          rsync -rt --omit-dir-times --chmod=D755,F644 -e "$ssh" \
+            --include='*/' --include='index.json' --exclude='*' \
+            cdn/ "$dest"
+
+          rm -f "$RUNNER_TEMP/key"
