@@ -39,7 +39,7 @@
     "gsap": "3.15.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "steam-user": "5.3.0",
+    "steam-user": "file:vendor/steam-user",
     "velopack": "1.2.161"
   },
   "devDependencies": {

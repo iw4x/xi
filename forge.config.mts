@@ -64,7 +64,9 @@ if (build !== "release" && build !== "test")
   throw new Error (`invalid XI_BUILD value '${build}'`);
 
 function
-typescript (tsconfig: string): RuleSetRule
+typescript (tsconfig: string,
+            files: Pick<RuleSetRule, "include" | "exclude"> = {
+              exclude: /node_modules/}): RuleSetRule
 {
   // Note that esbuild is only responsible for translating TypeScript
   // to JavaScript. We still need to run tsc separately to establish
@@ -78,7 +80,7 @@ typescript (tsconfig: string): RuleSetRule
   //
   return {
     test:    /\.tsx?$/,
-    exclude: /node_modules/,
+    ...files,
     loader:  "esbuild-loader",
     options: {
       // The JavaScript engine for which we are generating code is the
@@ -231,7 +233,11 @@ externalize_velopack (
 const main: Configuration = {
   entry:     "./xi/xi.ts",
   externals: [externalize_velopack],
-  module:    {rules: [typescript ("tsconfig.main.json")]},
+  module:    {rules: [
+    typescript ("tsconfig.main.json",
+                {exclude: [/node_modules/, /[\\/]vendor[\\/]/]}),
+    typescript ("vendor/steam-session/tsconfig.json",
+                {include: /[\\/]vendor[\\/]steam-session[\\/]src[\\/]/})]},
   resolve:   {extensions: [".ts", "..."]},
   plugins:   [
     new steam_key_plugin (),

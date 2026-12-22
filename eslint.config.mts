@@ -77,6 +77,7 @@ export default defineConfig (
     //
     ignores: [
       "node_modules/",
+      "vendor/",
       ".webpack/",
       "out/",
       "test-results/",

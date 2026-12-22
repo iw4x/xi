@@ -240,7 +240,8 @@ package_name (n: string): string
 //
 // Note that this assumes npm's installation layout, where the directory
 // under node_modules is the package. Workspaces and packages linked into
-// node_modules may not follow it, but Xi uses neither.
+// node_modules may not follow it. Xi uses no workspaces, and classify()
+// names the packages it links from vendor/ itself.
 //
 function
 package_path_name (f: string,
@@ -418,10 +419,14 @@ make_boundaries (root: string,
     //
     const f = m.resolvedFileName;
     const in_repository = inside (top, f);
-    const packaged = in_repository === undefined
+    const segments = in_repository?.split ("/");
+    const vendored = segments !== undefined && segments[0] === "vendor"
+      ? segments[1]
+      : undefined;
+    const packaged = segments === undefined
       ? (m.isExternalLibraryImport === true ||
          split_path (f, node_path).includes ("node_modules"))
-      : in_repository.split ("/").includes ("node_modules");
+      : segments.includes ("node_modules") || vendored !== undefined;
 
     if (packaged)
     {
@@ -429,7 +434,7 @@ make_boundaries (root: string,
       // belongs to. Failing that, try to recover the package name
       // from the path of the file.
       //
-      const n = m.packageId?.name ?? package_path_name (f);
+      const n = m.packageId?.name ?? vendored ?? package_path_name (f);
 
       // If we cannot establish which package this is, then we have
       // no basis on which to permit the import.
