@@ -659,3 +659,32 @@ describe ("objects", () =>
     expect (await readFile (join (dir, "o"))).toEqual (data);
   });
 });
+
+test ("requests take 64 connections in turn, each made once", async () =>
+{
+  const used: number[] = [];
+  let made = 0;
+
+  const cdn = new http_cdn ({
+    root,
+    part_size: 1024,
+    wait:      (): Promise<void> => Promise.resolve (),
+    connect:   (): (() => Promise<Response>) =>
+    {
+      const i = made++;
+
+      return (): Promise<Response> =>
+      {
+        used.push (i);
+        return Promise.resolve (Response.json (index));
+      };
+    },
+  });
+
+  for (let n = 0; n < 130; n++)
+    expect ((await cdn.index (sig)).kind).toBe ("done");
+
+  expect (made).toBe (64);
+  expect (used.slice (0, 3)).toEqual ([0, 1, 2]);
+  expect (used.slice (63, 66)).toEqual ([63, 0, 1]);
+});

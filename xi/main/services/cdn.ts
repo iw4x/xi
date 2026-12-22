@@ -124,9 +124,14 @@ const aborted: cdn_error = {kind: "aborted"};
 
 const parts_at_once = 8;
 
+const connections = 64;
+
 export class http_cdn implements cdn
 {
   readonly #deps: cdn_deps;
+  readonly #pool: fetch_function[] = [];
+
+  #next = 0;
 
   constructor (deps: cdn_deps)
   {
@@ -680,6 +685,35 @@ export class http_cdn implements cdn
     return save_part (g.value, q.path, have, length, report);
   }
 
+  // Return the next connection from the pool, establishing one on first
+  // use of the corresponding slot.
+  //
+  #connection (): fetch_function
+  {
+    // For now we distribute the requests among the connections in a
+    // round-robin fashion. The idea is that if we have several requests
+    // going out in quick succession, we should give each connection a
+    // chance to handle one before coming back to the first connection.
+    //
+    // @@ We could presumably do a better job here if we kept track of
+    //    how many requests are outstanding on each connection. For now
+    //    the distribution seems adequate for what we use the pool for.
+    //
+    const n = this.#next++ % connections;
+
+    // There is little sense in establishing all the connections upfront
+    // since we may never get around to using some of them. So we establish
+    // each one as we come across its slot for the first time and keep it
+    // around for subsequent requests that happen to be assigned to the
+    // same slot.
+    //
+    const f = this.#pool[n] ?? this.#deps.connect ();
+
+    this.#pool[n] = f;
+
+    return f;
+  }
+
   async #get (path: string,
               sig: AbortSignal,
               from = 0,
@@ -706,7 +740,7 @@ export class http_cdn implements cdn
       //
       const to = last === null ? "" : String (last);
 
-      r = await this.#deps.connect () (this.#deps.root + path, {
+      r = await this.#connection () (this.#deps.root + path, {
         signal:  sig,
         cache:   "no-store",
         headers: from === 0 && last === null
