@@ -379,8 +379,7 @@ jobs:
             exit 0
           fi
 
-          rsync --recursive --times --omit-dir-times --chmod=D755,F644 \
-            --ignore-times --itemize-changes \
-            out/ "$CDN_USER@$CDN_HOST:$CDN_ROOT/"
+          rsync --times --chmod=F644 --inplace --ignore-times --itemize-changes \
+            out/components.json "$CDN_USER@$CDN_HOST:$CDN_ROOT/components.json"
 
           echo "Added the components to ${CDN_URL}components.json" >> "$GITHUB_STEP_SUMMARY"
