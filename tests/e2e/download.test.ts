@@ -6,6 +6,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  readlink,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -40,6 +41,8 @@ const components = ["client",
                     "assets-x64",
                     "dlc",
                     "steam-helper",
+                    "umu-proton",
+                    "steam-runtime-sniper",
                     "launcher"];
 
 const channels = ["stable", "nightly", "devel"];
@@ -74,14 +77,18 @@ make_cdn (root: string): Promise<void>
       const version = devel ? "2.0.0" : "1.0.0";
       const build   = `${c}-${version}`;
       const date    = "2026-12-01T00:00:00.000Z";
+      const linked  = c === "umu-proton";
       const m       = JSON.stringify ({
-        format:    1,
+        format:    linked ? 2 : 1,
         component: c,
         version,
         created:   date,
         files:     [{path:   `iw4x/${c}.bin`,
                      size:   content.length,
                      sha256: digest}],
+        ...(linked
+          ? {links: [{path: `iw4x/${c}.so`, target: `${c}.bin`}]}
+          : {}),
         moves:     [],
         removes:   [],
       });
@@ -567,6 +574,8 @@ test ("a start puts deleted IW4x files back, through a pause", async () =>
 
     expect ((await readFile (join (root, "iw4x", "client.bin"))).length)
       .toBe (64 * 1024);
+    expect (await readlink (join (root, "iw4x", "umu-proton.so")))
+      .toBe ("umu-proton.bin");
   });
 });
 

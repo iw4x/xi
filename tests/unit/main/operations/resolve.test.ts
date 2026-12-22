@@ -244,7 +244,7 @@ describe ("resolving", () =>
 
     expect (v).toMatchObject ({
       target: {channel: "stable", hold: null, version: "r2"},
-      size:   5 + 7 + 10 * 4,
+      size:   5 + 7 + 10 * 6,
     });
 
     const builds = typeof v === "object" && "target" in v
@@ -256,7 +256,9 @@ describe ("resolving", () =>
                               "client-x64 client-x641",
                               "assets-x64 assets-x641",
                               "dlc d2",
-                              "steam-helper steam-helper1"]);
+                              "steam-helper steam-helper1",
+                              "umu-proton umu-proton1",
+                              "steam-runtime-sniper steam-runtime-sniper1"]);
   });
 
   test ("a hold takes its client, and the others as of its date", async () =>
@@ -304,9 +306,50 @@ describe ("resolving", () =>
     expect (pick_entry (es, component_of ("dlc"), held)?.build).toBe ("d2");
   });
 
+  test ("a hold leaves Proton's components at their last build", async () =>
+  {
+    const proton: readonly build_spec[] = [
+      {build: "p1", date: "2026-10-01T00:00:00.000Z",
+       files: [{path: "linux/proton/proton", size: 3, sha256: digest_a}]},
+      {build: "p2", date: "2026-12-15T00:00:00.000Z",
+       files: [{path: "linux/proton/proton", size: 3, sha256: digest_a}]},
+    ];
+    const f = make_cdn ({client: client_history, dlc: dlc_history,
+                         "umu-proton": proton});
+    const h = await f.cdn.history (component_of ("client"), stable,
+                                   new AbortController ().signal);
+    const held = h.kind === "done" ? h.value.entries[0] : null;
+
+    await resolve (f, held);
+
+    expect (f.requests).toContain ("manifest umu-proton p2");
+    expect (f.requests).toContain ("manifest dlc d1");
+  });
+
+  test ("a hold before Proton was published still resolves", async () =>
+  {
+    const held: history_entry = {build: build_of ("c1"), version: "r1",
+                                 date_ms: Date.parse ("2026-11-01"),
+                                 commit: null};
+    const late = (c: string): readonly build_spec[] => [
+      {build: `${c}9`, date: "2026-12-20T00:00:00.000Z",
+       files: [{path: `${c}.bin`, size: 10, sha256: digest_of (c)}]}];
+
+    const v = await resolve (make_cdn ({client:                 client_history,
+                                        dlc:                    dlc_history,
+                                        "umu-proton":           late ("p"),
+                                        "steam-runtime-sniper": late ("r")}),
+                             held);
+
+    expect (v).toMatchObject ({target: {version: "r1"}});
+  });
+
   test ("Windows has no steam-helper", () =>
   {
     expect (components_of ("win32")).not.toContain ("steam-helper");
+    expect (components_of ("win32")).not.toContain ("umu-proton");
+    expect (components_of ("linux")).toContain ("umu-proton");
+    expect (components_of ("linux")).toContain ("steam-runtime-sniper");
     expect (components_of ("linux")).toContain ("steam-helper");
     expect (components_of ("linux")).not.toContain ("launcher");
   });

@@ -82,15 +82,17 @@ export interface resolve_deps
 //    the composition of an older release (especially a held one).
 //
 const component_table: readonly (readonly [string, boolean, boolean])[] = [
-// name           Windows  Linux
+// name                   Windows  Linux
 //
-  ["client",        true,    true],
-  ["rawfiles",      true,    true],
-  ["client-x64",    true,    true],
-  ["assets-x64",    true,    true],
-  ["dlc",           true,    true],
-  ["steam-helper",  false,   true],
-  ["launcher",      false,   false],
+  ["client",                true,    true],
+  ["rawfiles",              true,    true],
+  ["client-x64",            true,    true],
+  ["assets-x64",            true,    true],
+  ["dlc",                   true,    true],
+  ["steam-helper",          false,   true],
+  ["umu-proton",            false,   true],
+  ["steam-runtime-sniper",  false,   true],
+  ["launcher",              false,   false],
 ];
 
 function
@@ -114,6 +116,11 @@ component_of (s: string): component_name
 // and elsewhere in the operations.
 //
 export const client = component_of ("client");
+
+const unheld: ReadonlySet<component_name> = new Set ([
+  component_of ("umu-proton"),
+  component_of ("steam-runtime-sniper"),
+]);
 
 // Return the components that make up an installation on this platform,
 // preserving their order in the table.
@@ -201,7 +208,7 @@ pick_entry (entries: readonly history_entry[],
     // case any entry will do as far as this predicate is concerned. We
     // will pick the last such entry below.
     //
-    if (hold === null)
+    if (hold === null || unheld.has (c))
       return true;
 
     // A hold is expressed in terms of a client release. For client we
@@ -213,8 +220,8 @@ pick_entry (entries: readonly history_entry[],
     // it would bring into the held installation something that didn't
     // exist when that client release was published.
     //
-    // So for these components we use the date of the held entry as the
-    // cutoff. Note that an entry published at the same time qualifies
+    // So for most of these components we use the date of the held entry
+    // as the cutoff. Note that an entry published at the same time qualifies
     // as well.
     //
     // @@ This is an approximation of what constituted the release at
