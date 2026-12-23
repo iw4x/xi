@@ -617,3 +617,199 @@ directory_of (d: string): directory_path | null
   const p = try_parse_removal (d);
   return p !== null && is_directory_path (p) ? p : null;
 }
+
+// Put an upper bound on how much of the commit journal we consider when
+// putting together a batch of steps.
+//
+// @@ There is presumably some point beyond which making a batch larger
+//    doesn't buy us much in terms of execution time. We may want to
+//    revisit this value once we have some measurements from sufficiently
+//    large installations.
+//
+const batch_limit = 4096;
+
+// Describe the paths in the installation tree that a step depends on
+// and those whose state it is going to change.
+//
+interface step_paths
+{
+  readonly reads:  readonly string[];
+  readonly writes: readonly string[];
+}
+
+// Establish which paths in the installation tree are involved in
+// executing a step.
+//
+function
+paths_of (s: step): step_paths
+{
+  // Note that a write in this context is any operation that may change
+  // the state of an entry at a particular path. For example, a move
+  // changes what will be found at both the source and the destination
+  // paths, so we consider both of them writes.
+  //
+  // A copy is a little different in that the source will still be there
+  // after the step has been executed. We do, though, depend on its state
+  // remaining unchanged for the duration of the copy.
+  //
+  // Note that the target of a symbolic link doesn't enter into this
+  // calculation. Creating a link merely involves installing an entry
+  // containing the target at the specified path. There may not even
+  // be anything at the path to which the link will eventually resolve
+  // by the time we execute the step.
+  //
+  switch (s.kind)
+  {
+    case "move":             return {reads: [], writes: [s.from, s.to]};
+    case "remove_file":      return {reads: [], writes: [s.path]};
+    case "remove_link":      return {reads: [], writes: [s.path]};
+    case "remove_directory": return {reads: [], writes: [s.path]};
+    case "place":            return {reads: [], writes: [s.to]};
+    case "copy":             return {reads: [s.from], writes: [s.to]};
+    case "mode":             return {reads: [], writes: [s.to]};
+    case "link":             return {reads: [], writes: [s.to]};
+  }
+}
+
+// Return true if writing to w would interfere with any of the paths
+// touched by the steps we have already included in the batch.
+//
+// The dirs argument contains the subset of touched corresponding to
+// directory paths (distinguished by the trailing directory separator).
+//
+function
+conflicts (touched: ReadonlySet<string>,
+           dirs: ReadonlySet<string>,
+           w: string): boolean
+{
+  // The simplest case is where an earlier step does something with
+  // exactly the same path. Say we have a step that copies a file from a
+  // to b followed by one that removes a. We cannot allow the removal
+  // to interfere with the copy, which is why touched includes the paths
+  // that earlier steps merely read from.
+  //
+  if (touched.has (w))
+    return true;
+
+  // Things are somewhat more involved when directories are concerned
+  // since the paths involved in two operations could be quite different
+  // and still refer to overlapping parts of the installation tree.
+  //
+  // Say we have a step removing a/b/ and are considering adding a step
+  // that places a file at a/b/c. We need to be able to recognize that
+  // the directory containing the file is itself involved in an earlier
+  // step.
+  //
+  // We can do this fairly cheaply by walking the directory components
+  // of the path and looking up each of the resulting directory paths
+  // in dirs. Note that we include the separator in the lookup since
+  // this is how directory paths are represented in the journal.
+  //
+  for (let i = w.indexOf ("/"); i !== -1; i = w.indexOf ("/", i + 1))
+  {
+    if (dirs.has (w.slice (0, i + 1)))
+      return true;
+  }
+
+  // We have to account for the same situation in the other direction.
+  // That is, we may be considering a step that operates on a directory
+  // underneath which some of the earlier steps operate on individual
+  // entries.
+  //
+  // Say we have several steps removing files from a/b/ followed by a
+  // step removing a/b/ itself. None of the directory lookups above will
+  // necessarily have turned up anything since the earlier steps may
+  // have only touched file paths.
+  //
+  // For now we deal with this case by going through the paths we've
+  // accumulated and seeing if any of them are underneath the directory
+  // in question. The trailing separator conveniently takes care of
+  // distinguishing, for example, a/b/ from a/bc/.
+  //
+  // @@ If this turns out to be expensive, we could probably maintain
+  //    information about the ancestors of the paths in touched as we
+  //    go along and turn this into another lookup.
+  //
+  return w.endsWith ("/") && [...touched].some ((p) => p.startsWith (w));
+}
+
+// Find the end of the next batch of steps starting at from.
+//
+// Return the index of the first step that could not be accommodated
+// in the batch, or the end of ss if we have exhausted the journal.
+//
+export function
+batch_end (ss: readonly step[], from: number): number
+{
+  // As we work our way through the journal, accumulate information about
+  // the parts of the installation tree that the steps we've accepted
+  // will touch. We keep the directory paths in a separate set so that
+  // checking for an operation on a containing directory doesn't involve
+  // going through all the paths encountered so far.
+  //
+  const touched = new Set<string> ();
+  const dirs    = new Set<string> ();
+
+  let n = from;
+
+  // Note that we consider a contiguous sequence of steps from the
+  // journal. Once we encounter a step that we cannot accommodate, we
+  // stop there and leave it for the next batch.
+  //
+  // There may well be steps further down the journal that would fit in
+  // the current batch. Trying to pick them out would require accounting
+  // for the dependencies introduced by all the steps we skipped in the
+  // process.
+  //
+  for (; n < ss.length && n - from < batch_limit; n++)
+  {
+    const s = ss[n];
+
+    if (s === undefined)
+      break;
+
+    // Do the comparisons without regard to case. In particular, we want
+    // to recognize a dependency between two steps referring to the same
+    // entry using different spellings of its path on a case-insensitive
+    // filesystem.
+    //
+    // On a case-sensitive filesystem this may cause us to split a batch
+    // that could otherwise have been executed together. For now this
+    // seems preferable to having filesystem-specific batching semantics.
+    //
+    const ps     = paths_of (s);
+    const writes = ps.writes.map ((p) => p.toLowerCase ());
+
+    // See if any of the writes performed by this step would interfere
+    // with what the earlier steps in the batch are doing.
+    //
+    // Note that we only examine the prospective writes here. A step
+    // reading from a path written to by an earlier step can still be
+    // admitted into the same batch.
+    //
+    // @@ If the intention is for the steps in a batch to be executable
+    //    independently of their relative order in the journal, we will
+    //    have to account for this dependency as well.
+    //
+    if (writes.some ((w) => conflicts (touched, dirs, w)))
+      break;
+
+    // Having decided to accommodate this step, account for all the paths
+    // it will touch from the point of view of the subsequent steps.
+    //
+    // In particular, if this step reads from a path, then any subsequent
+    // step attempting to change that path will have to go into another
+    // batch. This is why we accumulate the reads here even though we
+    // didn't examine them when deciding whether to admit the step above.
+    //
+    for (const p of [...ps.reads.map ((r) => r.toLowerCase ()), ...writes])
+    {
+      touched.add (p);
+
+      if (p.endsWith ("/"))
+        dirs.add (p);
+    }
+  }
+
+  return n;
+}

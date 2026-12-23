@@ -46,13 +46,18 @@ import {
 } from "../../../../xi/main/services/tree";
 
 import type {
+  directory_path,
+  file_path,
+  link_target,
   manifest,
+  sha256_digest,
 } from "../../../../xi/shared/content";
 
 import type {
   cdn,
   cdn_result,
   logger,
+  tree_result,
 } from "../../../../xi/main/core/contract";
 
 import type {
@@ -535,7 +540,22 @@ describe ("recover", () =>
     expect (await readFile (join (root, "c"), "utf8")).toBe ("two");
   });
 
-  test ("each step done is marked", async () =>
+  test ("each batch done is marked", async () =>
+  {
+    await mkdir (join (root, ".xi"), {recursive: true});
+    await writeFile (join (root, "c"), "x");
+    await writeFile (join (root, ".xi/commit.json"), journal (0).replace (
+      '{"kind":"move","from":"a","to":"b"}',
+      '{"kind":"remove_file","path":"c"}'));
+
+    const r = await recover (make_tree ());
+
+    expect (r.kind).toBe ("failed");
+    expect (JSON.parse (await readFile (join (root, ".xi/commit.json"),
+                                        "utf8"))).toMatchObject ({done: 1});
+  });
+
+  test ("a batch cut short is left unmarked, to be done again", async () =>
   {
     await mkdir (join (root, ".xi"), {recursive: true});
     await writeFile (join (root, "x"), "x");
@@ -546,8 +566,9 @@ describe ("recover", () =>
     const r = await recover (make_tree ());
 
     expect (r.kind).toBe ("failed");
+    expect (await readdir (root)).toEqual ([".xi"]);
     expect (JSON.parse (await readFile (join (root, ".xi/commit.json"),
-                                        "utf8"))).toMatchObject ({done: 1});
+                                        "utf8"))).toMatchObject ({done: 0});
   });
 
   test ("a journal that doesn't decode is XI-3002", async () =>
@@ -578,3 +599,106 @@ test.runIf (linux) ("recovery makes a journal's link", async () =>
                                       "utf8"))).toMatchObject (
     {links: [{path: "b", target: "a"}]});
 });
+
+class faulty_tree extends file_tree
+{
+  #left: number;
+
+  constructor (left: number)
+  {
+    super (root, join (base, "home"), "linux");
+    this.#left = left;
+  }
+
+  #fail<value> (): tree_result<value> | null
+  {
+    if (this.#left-- > 0)
+      return null;
+
+    return {kind: "failed", error: {kind: "io", code: "EIO", cause: null}};
+  }
+
+  override async move (from: file_path,
+                       to: file_path): Promise<tree_result<null>>
+  {
+    return this.#fail<null> () ?? await super.move (from, to);
+  }
+
+  override async place (d: sha256_digest,
+                        to: file_path,
+                        x: boolean): Promise<tree_result<null>>
+  {
+    return this.#fail<null> () ?? await super.place (d, to, x);
+  }
+
+  override async copy (from: file_path,
+                       to: file_path,
+                       x: boolean): Promise<tree_result<null>>
+  {
+    return this.#fail<null> () ?? await super.copy (from, to, x);
+  }
+
+  override async set_mode (p: file_path,
+                           x: boolean): Promise<tree_result<null>>
+  {
+    return this.#fail<null> () ?? await super.set_mode (p, x);
+  }
+
+  override async link (p: file_path,
+                       l: link_target): Promise<tree_result<null>>
+  {
+    return this.#fail<null> () ?? await super.link (p, l);
+  }
+
+  override async remove_file (p: file_path): Promise<tree_result<boolean>>
+  {
+    return this.#fail<boolean> () ?? await super.remove_file (p);
+  }
+
+  override async remove_link (p: file_path): Promise<tree_result<boolean>>
+  {
+    return this.#fail<boolean> () ?? await super.remove_link (p);
+  }
+
+  override async remove_directory (p: directory_path)
+    : Promise<tree_result<boolean>>
+  {
+    return this.#fail<boolean> () ?? await super.remove_directory (p);
+  }
+}
+
+test.runIf (linux) ("a commit cut short anywhere recovers", async () =>
+{
+  const contents = ["one", "two", "three", "four", "six"];
+  const before   = make_manifest ({"a": "one", "b": "two", "d/x": "three"});
+  const after    = make_manifest ({"e": "one", "b": "four", "c": "four",
+                                   "g": "one", "a": "six"},
+                                  [["a", "e"]], ["d/"], [], [["l", "b"]]);
+
+  for (let k = 0; k < 12; k++)
+  {
+    await rm (root, {recursive: true, force: true});
+    await mkdir (root);
+
+    expect (await run (make_cdn (contents), [before])).toEqual (
+      {kind: "done"});
+
+    await converge ({cdn: make_cdn (contents).cdn, log: quiet},
+                    new faulty_tree (k), [after],
+                    new AbortController ().signal, () => {});
+
+    expect (await recover (make_tree ())).toEqual ({kind: "done"});
+    expect (await run (make_cdn (contents), [after])).toEqual (
+      {kind: "done"});
+
+    const files = Object.fromEntries (await Promise.all (
+      ["a", "b", "c", "e", "g"].map (async (f): Promise<[string, string]> =>
+        [f, await readFile (join (root, f), "utf8")])));
+
+    expect (files).toEqual ({a: "six", b: "four", c: "four", e: "one",
+                             g: "one"});
+    expect (await readlink (join (root, "l"))).toBe ("b");
+    expect ((await readdir (root)).sort ()).toEqual (
+      [".xi", "a", "b", "c", "e", "g", "l"]);
+  }
+}, 30_000);

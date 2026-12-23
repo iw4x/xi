@@ -5,6 +5,7 @@ import {
 } from "vitest";
 
 import {
+  is_directory_path,
   try_parse_digest,
   try_parse_file_path,
   try_parse_link_target,
@@ -12,10 +13,12 @@ import {
 } from "../../../../xi/shared/content";
 
 import {
+  batch_end,
   plan_content,
 } from "../../../../xi/main/operations/plan-content";
 
 import type {
+  directory_path,
   file_path,
   link_target,
   manifest_file,
@@ -26,6 +29,7 @@ import type {
 
 import type {
   owned_file,
+  step,
 } from "../../../../xi/main/operations/content-state";
 
 import type {
@@ -50,6 +54,17 @@ rp (s: string): removal_path
 
   if (p === null)
     throw new Error (`invalid removal ${s}`);
+
+  return p;
+}
+
+function
+dp (s: string): directory_path
+{
+  const p = try_parse_removal (s);
+
+  if (p === null || !is_directory_path (p))
+    throw new Error (`invalid directory ${s}`);
 
   return p;
 }
@@ -364,5 +379,76 @@ describe ("links", () =>
                       owned_links: [link ("c", "b")]});
 
     expect (steps_of (x)).toEqual (["link e b"]);
+  });
+});
+
+function
+placed (to: string): step
+{
+  return {kind: "place", sha256: dg ("1"), to: fp (to), executable: false};
+}
+
+function
+moved (from: string, to: string): step
+{
+  return {kind: "move", from: fp (from), to: fp (to)};
+}
+
+describe ("batches", () =>
+{
+  test ("steps on distinct paths make one batch", () =>
+  {
+    expect (batch_end ([placed ("a"), placed ("b"), placed ("c")], 0))
+      .toBe (3);
+  });
+
+  test ("a step changing a path changed earlier starts a batch", () =>
+  {
+    const ss = [moved ("c", "b"), placed ("c"), placed ("d")];
+
+    expect (batch_end (ss, 0)).toBe (1);
+    expect (batch_end (ss, 1)).toBe (3);
+  });
+
+  test ("paths are compared ignoring case", () =>
+  {
+    expect (batch_end ([placed ("a"), placed ("A")], 0)).toBe (1);
+  });
+
+  test ("reading what an earlier step changed stays in the batch", () =>
+  {
+    const ss: step[] = [
+      placed ("a"),
+      {kind: "copy", from: fp ("a"), to: fp ("b"), executable: false},
+    ];
+
+    expect (batch_end (ss, 0)).toBe (2);
+  });
+
+  test ("changing what an earlier step read starts a batch", () =>
+  {
+    const ss: step[] = [
+      {kind: "copy", from: fp ("a"), to: fp ("b"), executable: false},
+      placed ("a"),
+    ];
+
+    expect (batch_end (ss, 0)).toBe (1);
+  });
+
+  test ("a directory stands for everything under it", () =>
+  {
+    const rmdir: step = {kind: "remove_directory", path: dp ("d/")};
+
+    expect (batch_end ([placed ("d/e/f"), rmdir], 0)).toBe (1);
+    expect (batch_end ([rmdir, placed ("D/e")], 0)).toBe (1);
+    expect (batch_end ([rmdir, placed ("de")], 0)).toBe (2);
+  });
+
+  test ("a batch has at most 4,096 steps", () =>
+  {
+    const ss = Array.from ({length: 5000}, (_, i) => placed (`f${String (i)}`));
+
+    expect (batch_end (ss, 0)).toBe (4096);
+    expect (batch_end (ss, 4096)).toBe (5000);
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "./content-state";
 
 import {
+  batch_end,
   plan_content,
 } from "./plan-content";
 
@@ -747,41 +748,47 @@ commit (t: tree, j: journal): Promise<void>
   // after recording the last step as done but before getting around
   // to writing content.json.
   //
-  for (let i = j.done; i < j.steps.length; i++)
+  for (let i = j.done; i < j.steps.length;)
   {
-    const s = j.steps[i];
+    const e = batch_end (j.steps, i);
 
-    // Note that the step may already have been carried out by the
-    // previous invocation. There is a window between carry_out()
-    // returning successfully and the corresponding write_state()
-    // completing in which we can die.
-    //
-    // It is the responsibility of carry_out() to deal with finding
-    // the tree in the state in which the step would have left it.
-    //
-    // @@ Can s actually be undefined here? The journal is either
-    //    constructed from a plan or obtained from try_parse_journal(),
-    //    and we are indexing it within its length. If both sources
-    //    guarantee a dense array, then presumably an absent step
-    //    should be treated as a contract violation.
-    //
-    if (s !== undefined)
-      await carry_out (t, s);
+    for (let k = i; k < e; k++)
+    {
+      const s = j.steps[k];
 
-    // Record the step as done only after we have finished carrying
-    // it out.
+      // Note that the step may already have been carried out by the
+      // previous invocation. There is a window between carry_out()
+      // returning successfully and the corresponding write_state()
+      // completing in which we can die.
+      //
+      // It is the responsibility of carry_out() to deal with finding
+      // the tree in the state in which the step would have left it.
+      //
+      // @@ Can s actually be undefined here? The journal is either
+      //    constructed from a plan or obtained from try_parse_journal(),
+      //    and we are indexing it within its length. If both sources
+      //    guarantee a dense array, then presumably an absent step
+      //    should be treated as a contract violation.
+      //
+      if (s !== undefined)
+        await carry_out (t, s);
+    }
+
+    // Record the batch as done only after we have finished carrying
+    // out its steps.
     //
-    // If either the step itself or this write fails, then leave the
-    // journal at the last position we have managed to record. The
-    // next invocation will start there and potentially carry out the
-    // same step again.
+    // If either a step or this write fails, then leave the journal at
+    // the last position we have managed to record. The next invocation
+    // will start there and potentially carry out the steps of the same
+    // batch again.
     //
     // Note that we always write the complete journal. We need all of
     // it to be available until we have finished establishing the
     // ownership record below.
     //
     value_of (await t.write_state ("commit.json",
-                                   format_journal ({...j, done: i + 1})));
+                                   format_journal ({...j, done: e})));
+    i = e;
   }
 
   // Now that we have carried out the plan, establish what we are going
