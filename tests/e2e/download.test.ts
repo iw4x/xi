@@ -54,6 +54,22 @@ sha256 (b: string | Buffer): string
 }
 
 async function
+target_of (p: string): Promise<string | null>
+{
+  try
+  {
+    return await readlink (p);
+  }
+  catch (e)
+  {
+    if (e instanceof Error && "code" in e && e.code === "ENOENT")
+      return null;
+
+    throw e;
+  }
+}
+
+async function
 put (root: string, path: string, data: string | Buffer): Promise<void>
 {
   await mkdir (dirname (join (root, path)), {recursive: true});
@@ -574,8 +590,8 @@ test ("a start puts deleted IW4x files back, through a pause", async () =>
 
     expect ((await readFile (join (root, "iw4x", "client.bin"))).length)
       .toBe (64 * 1024);
-    expect (await readlink (join (root, "iw4x", "umu-proton.so")))
-      .toBe ("umu-proton.bin");
+    expect (await target_of (join (root, "iw4x", "umu-proton.so")))
+      .toBe (process.platform === "linux" ? "umu-proton.bin" : null);
   });
 });
 
