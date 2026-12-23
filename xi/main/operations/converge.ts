@@ -96,6 +96,10 @@ export type converge_result =
   | {readonly kind: "cancelled"}
   | {readonly kind: "failed"; readonly failure: failure};
 
+export type converge_progress =
+  | {readonly step: "fetching"; readonly done: number; readonly total: number}
+  | {readonly step: "finishing"; readonly total: number};
+
 const objects_at_once = 64;
 
 // An exception used to bail out of the engine with a result that we
@@ -375,7 +379,7 @@ converge (deps: converge_deps,
           t: tree,
           ms: readonly manifest[],
           sig: AbortSignal,
-          report: (done: number, total: number) => void)
+          report: (p: converge_progress) => void)
   : Promise<converge_result>
 {
   return run (async () =>
@@ -476,7 +480,7 @@ converge (deps: converge_deps,
     // much content is needed once we have examined the installation
     // and come up with a plan for it.
     //
-    report (done, total);
+    report ({step: "fetching", done, total});
 
     // The CDN reports progress in terms of an individual object, which
     // may be one of several objects being downloaded at the same time.
@@ -498,7 +502,7 @@ converge (deps: converge_deps,
       for (const b of flight.values ())
         n += b;
 
-      report (n, total);
+      report ({step: "fetching", done: n, total});
     };
 
     // Hand the objects to the CDN, objects_at_once of them at a time.
@@ -657,6 +661,9 @@ converge (deps: converge_deps,
     //    cancellation of an operation that requires no objects) need
     //    not be observed before we start committing.
     //
+    if (p.steps.length !== 0)
+      report ({step: "finishing", total});
+
     await commit (t, {done:    0,
                       steps:   p.steps,
                       content: p.content,

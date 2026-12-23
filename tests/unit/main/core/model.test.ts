@@ -428,7 +428,7 @@ make_event (w: world, cmd: command): event | null
 
       return {kind:     "progress",
               op:       make_op_id (op),
-              progress: {phase: "depots", done: 1, total: 2}};
+              progress: {step: "fetching", phase: "depots", done: 1, total: 2}};
     }
     case "guard":
     {

@@ -51,6 +51,8 @@ import type {
 //
 export const XiUpdate = createContext<string | null> (null);
 
+export const finishing_note = "This can take a few minutes. Xi isn't stuck.";
+
 export interface page_props
 {
   readonly send:     send;

@@ -6,6 +6,7 @@ import {
   Note,
   Page,
   failure_text,
+  finishing_note,
   format_left,
   format_speed,
   format_size,
@@ -64,12 +65,10 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
   // We still call the hook in these states since a change in the kind of the
   // view can result in another render of this component.
   //
-  const left  = useEstimate (v.kind === "downloading" ? v : null,
-                             Date.now,
-                             v.phase);
-  const speed = useSpeed (v.kind === "downloading" ? v : null,
-                          Date.now,
-                          v.phase);
+  const finishing = v.step === "finishing";
+  const fetching  = v.kind === "downloading" && !finishing ? v : null;
+  const left      = useEstimate (fetching, Date.now, v.phase);
+  const speed     = useSpeed (fetching, Date.now, v.phase);
 
   // Normally we would like to tell the user how much longer they have to
   // wait. We may have to observe the download for some time before we have
@@ -85,11 +84,13 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
   //
   const lead = v.kind === "paused"
     ? "Paused"
-    : left !== null
-      ? format_left (left)
-      : v.phase === "depots"
-        ? "Downloading Modern Warfare 2"
-        : "Installing IW4x";
+    : finishing
+      ? "Finishing up"
+      : left !== null
+        ? format_left (left)
+        : v.phase === "depots"
+          ? "Downloading Modern Warfare 2"
+          : "Installing IW4x";
 
   // Note that the progress bar is common to the two parts of the
   // installation. We use whatever progress the main process supplies in
@@ -111,8 +112,10 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
         {...(speed === null ? {} : {extra: format_speed (speed)})} />
 
       <Note kind="info">
-        It's safe to close Xi. It will finish installing when you open it
-        again.
+        {finishing
+          ? finishing_note
+          : "It's safe to close Xi. It will finish installing when you " +
+            "open it again."}
       </Note>
 
       <div className="actions">
@@ -137,7 +140,7 @@ Download ({v, send}: props<"downloading" | "pausing" | "paused">): ReactNode
           </button>
           : <button type="button"
             className="pill"
-            disabled={v.kind === "pausing"}
+            disabled={v.kind === "pausing" || finishing}
             onClick={() => {send ({kind: "pause"});}}>
             {v.kind === "pausing" ? "Pausing…" : "Pause"}
           </button>}
@@ -168,8 +171,10 @@ Repair ({v, send}: props<"repairing" | "repair_pausing" | "repair_paused">)
   // Passing null to the hooks also makes sure we start estimating
   // afresh on resume (see Download()).
   //
-  const left  = useEstimate (v.kind === "repairing" ? v : null, Date.now);
-  const speed = useSpeed (v.kind === "repairing" ? v : null, Date.now);
+  const finishing = v.step === "finishing";
+  const fetching  = v.kind === "repairing" && !finishing ? v : null;
+  const left      = useEstimate (fetching, Date.now);
+  const speed     = useSpeed (fetching, Date.now);
 
   // Keep the title for the duration of the operation, including when
   // paused, so that it remains apparent what we are going to carry on
@@ -182,7 +187,9 @@ Repair ({v, send}: props<"repairing" | "repair_pausing" | "repair_paused">)
   const title = v.update ? "Updating IW4x" : "Restoring missing files";
   const lead  = v.kind === "repair_paused"
     ? "Paused"
-    : left !== null ? format_left (left) : "";
+    : finishing
+      ? "Finishing up"
+      : left !== null ? format_left (left) : "";
 
   return (
     <Page send={send}>
@@ -194,7 +201,9 @@ Repair ({v, send}: props<"repairing" | "repair_pausing" | "repair_paused">)
         {...(speed === null ? {} : {extra: format_speed (speed)})} />
 
       <Note kind="info">
-        It's safe to close Xi. It will finish when you open it again.
+        {finishing
+          ? finishing_note
+          : "It's safe to close Xi. It will finish when you open it again."}
       </Note>
 
       {/*
@@ -215,7 +224,7 @@ Repair ({v, send}: props<"repairing" | "repair_pausing" | "repair_paused">)
           </button>
           : <button type="button"
             className="pill"
-            disabled={v.kind === "repair_pausing"}
+            disabled={v.kind === "repair_pausing" || finishing}
             onClick={() => {send ({kind: "pause"});}}>
             {v.kind === "repair_pausing" ? "Pausing…" : "Pause"}
           </button>}

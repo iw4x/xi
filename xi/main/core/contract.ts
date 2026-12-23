@@ -556,12 +556,14 @@ export interface download_input
 // Much of the work involved is the same, but we want to tell the user
 // which of the two we are doing (see verify_result below).
 //
-export interface download_progress
-{
-  readonly phase: "depots" | "iw4x" | "update";
-  readonly done:  number;
-  readonly total: number;
-}
+export type download_progress =
+  | {readonly step:  "fetching";
+     readonly phase: "depots" | "iw4x" | "update";
+     readonly done:  number;
+     readonly total: number}
+  | {readonly step:  "finishing";
+     readonly phase: "iw4x" | "update";
+     readonly total: number};
 
 // The result of checking an installation at startup.
 //

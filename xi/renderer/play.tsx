@@ -6,8 +6,10 @@ import {
 import {
   Bar,
   Code,
+  Note,
   Wordmark,
   failure_text,
+  finishing_note,
   format_left,
   useEstimate,
 } from "./parts";
@@ -107,8 +109,11 @@ Splash ({v, send}: {
   // opportunity to discard the measurements from an earlier update
   // should we end up here again.
   //
-  const left = useEstimate (v.kind === "play_updating" ? v.progress : null,
-                            Date.now);
+  const finishing = v.kind === "play_updating" &&
+                    v.progress?.step === "finishing";
+  const left      = useEstimate (
+    v.kind === "play_updating" && !finishing ? v.progress : null,
+    Date.now);
 
   switch (v.kind)
   {
@@ -150,11 +155,14 @@ Splash ({v, send}: {
       //
       return (
         <Shell send={send}>
-          <p className="status" role="status">Updating {name}</p>
+          <p className="status" role="status">
+            {finishing ? "Finishing up" : `Updating ${name}`}
+          </p>
           <Bar p={v.progress}
             label={`Updating ${name}`}
             size="small"
             {...(left === null ? {} : {extra: format_left (left)})} />
+          {finishing && <Note kind="info">{finishing_note}</Note>}
         </Shell>
       );
 

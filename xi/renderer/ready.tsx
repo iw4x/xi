@@ -20,6 +20,7 @@ import {
   Head,
   Note,
   Page,
+  finishing_note,
   format_left,
   menu_name,
   useEstimate,
@@ -722,8 +723,11 @@ Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
   // with the absence of an update without having to conditionally call
   // the hook.
   //
-  const left = useEstimate (v.kind === "updating" ? v.progress : null,
-                            Date.now);
+  const finishing = v.kind === "updating" &&
+                    v.progress?.step === "finishing";
+  const left      = useEstimate (
+    v.kind === "updating" && !finishing ? v.progress : null,
+    Date.now);
 
   // There is little of interest to show from the ready page during
   // these operations. For example, presenting the existing shortcuts
@@ -787,7 +791,9 @@ Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
       <Head icon="wordmark"
         title={updating ? "Updating IW4x" : "IW4x is ready"}
         lead={updating
-          ? left === null ? "Getting the new version." : format_left (left)
+          ? finishing
+            ? "Finishing up"
+            : left === null ? "Getting the new version." : format_left (left)
           : start_text (v)} />
 
       {/* Reuse the space normally occupied by the installation's rows
@@ -815,6 +821,8 @@ Ready ({v, send}: {readonly v: ready_view; readonly send: send}): ReactNode
             disabled={false}
             on_open={() => {set_open ("shortcuts");}} />
         </div>}
+
+      {finishing && <Note kind="info">{finishing_note}</Note>}
 
       {/* Keep Play visible during an update, disabled until it has
           finished. Note that pressing it requests that the main process

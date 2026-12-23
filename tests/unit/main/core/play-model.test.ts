@@ -199,7 +199,7 @@ make_event (w: world, cmd: command): event | null
         ? null
         : {kind:     "progress",
            op,
-           progress: {phase: "iw4x", done: 1, total: 2}};
+           progress: {step: "fetching", phase: "iw4x", done: 1, total: 2}};
     }
     case "close":
       return {kind: "close"};

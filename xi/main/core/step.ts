@@ -3570,9 +3570,12 @@ step_progress (s: state, e: Extract<event, {kind: "progress"}>): transition
       // we take its new account of the work as it is.
       //
       const q = p.progress;
+      const n = e.progress;
       const r = q !== null &&
-                q.total === e.progress.total &&
-                q.done > e.progress.done ? q : e.progress;
+                q.step === "fetching" &&
+                n.step === "fetching" &&
+                q.total === n.total &&
+                q.done > n.done ? q : n;
 
       // The only thing we are changing about the current phase is
       // how far along the operation is. Everything the user could

@@ -188,7 +188,11 @@ test ("the latest of the views that came while one left is shown", () =>
 test ("another view of the same page changes in place", () =>
 {
   const to = vi.spyOn (gsap, "to");
-  const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
+  const d = {kind:  "downloading",
+             step:  "fetching",
+             phase: "depots",
+             done:  1,
+             total: 4} as const;
   const h = show_moving ({shift: 40, exit: 60, enter: 60},
                          at (1, d),
                          at (2, {...d, kind: "pausing"}),
@@ -202,7 +206,11 @@ test ("another view of the same page changes in place", () =>
 
 test ("the same view changes in place", () =>
 {
-  const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
+  const d = {kind:  "downloading",
+             step:  "fetching",
+             phase: "depots",
+             done:  1,
+             total: 4} as const;
   const h = show (at (1, d), at (1, {...d, done: 2}));
 
   expect (h.textContent).toContain ("\"done\":2");
@@ -210,7 +218,11 @@ test ("the same view changes in place", () =>
 
 test ("a page leaves with its latest view", () =>
 {
-  const d = {kind: "downloading", phase: "depots", done: 1, total: 4} as const;
+  const d = {kind:  "downloading",
+             step:  "fetching",
+             phase: "depots",
+             done:  1,
+             total: 4} as const;
   const h = show_moving ({shift: 40, exit: 60, enter: 0},
                          at (1, d),
                          at (1, {...d, done: 3}),

@@ -145,7 +145,10 @@ make_download (deps: download_deps): download
       deps, t, x.session, i.depots, skip, sig,
       (done, total) =>
       {
-        report ({phase: "depots", done, total: total + size});
+        report ({step:  "fetching",
+                 phase: "depots",
+                 done,
+                 total: total + size});
       });
 
     if (!("manifests" in p))
@@ -225,7 +228,10 @@ make_download (deps: download_deps): download
       deps, t, x.session, p, sig,
       (done, total) =>
       {
-        report ({phase: "depots", done, total: total + size});
+        report ({step:  "fetching",
+                 phase: "depots",
+                 done,
+                 total: total + size});
       });
 
     // Bail out if we couldn't finish the depots. Note that in this case
@@ -266,9 +272,15 @@ make_download (deps: download_deps): download
     //
     const c = await converge (
       deps, t, ms, sig,
-      (done, total) =>
+      (r) =>
       {
-        report ({phase: "iw4x", ...count_iw4x (p.total, size, done, total)});
+        report (r.step === "fetching"
+          ? {step:  "fetching",
+             phase: "iw4x",
+             ...count_iw4x (p.total, size, r.done, r.total)}
+          : {step:  "finishing",
+             phase: "iw4x",
+             total: count_iw4x (p.total, size, r.total, r.total).total});
       });
 
     if (c.kind !== "done")

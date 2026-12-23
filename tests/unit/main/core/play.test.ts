@@ -253,11 +253,16 @@ describe ("the update", () =>
   {
     const t = play_step (s, {kind:     "progress",
                              op,
-                             progress: {phase: "iw4x", done: 1, total: 4}});
+                             progress: {step:  "fetching",
+                                        phase: "iw4x",
+                                        done:  1,
+                                        total: 4}});
 
-    expect (play_present (t.state)).toEqual ({kind:     "play_updating",
-                                              client:   "iw4x",
-                                              progress: {done: 1, total: 4}});
+    expect (play_present (t.state)).toEqual ({
+      kind:     "play_updating",
+      client:   "iw4x",
+      progress: {step: "fetching", done: 1, total: 4},
+    });
   });
 
   test ("starts the updated client", () =>

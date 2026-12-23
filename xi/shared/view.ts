@@ -300,6 +300,7 @@ export interface release
 //
 export interface progress
 {
+  readonly step:  "fetching" | "finishing";
   readonly done:  number;
   readonly total: number;
 }

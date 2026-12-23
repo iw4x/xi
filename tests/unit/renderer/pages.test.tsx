@@ -259,13 +259,18 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
                        steam_installed: false},
   committing:         {kind: "committing"},
   restoring:          {kind: "restoring", account: "soap"},
-  downloading:        {kind: "downloading", phase: "depots", done: 1, total: 4},
-  pausing:            {kind: "pausing", phase: "depots", done: 1, total: 4},
-  paused:             {kind: "paused", phase: "iw4x", done: 1, total: 4},
-  repairing:          {kind: "repairing", update: false, done: 1, total: 4},
+  downloading:        {kind: "downloading", phase: "depots", done: 1,
+                       total: 4, step: "fetching"},
+  pausing:            {kind: "pausing", phase: "depots", done: 1,
+                       total: 4, step: "fetching"},
+  paused:             {kind: "paused", phase: "iw4x", done: 1,
+                       total: 4, step: "fetching"},
+  repairing:          {kind: "repairing", update: false, done: 1,
+                       total: 4, step: "fetching"},
   repair_pausing:     {kind: "repair_pausing", update: false, done: 1,
-                       total: 4},
-  repair_paused:      {kind: "repair_paused", update: true, done: 1, total: 4},
+                       total: 4, step: "fetching"},
+  repair_paused:      {kind: "repair_paused", update: true, done: 1,
+                       total: 4, step: "fetching"},
   finishing:          {kind: "finishing"},
   failed:             {kind: "failed", failure},
   rate_limited:       {kind:            "rate_limited",
@@ -287,7 +292,7 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
   play_checking:      {kind: "play_checking", client: "iw4x"},
   play_updating:      {kind:     "play_updating",
                        client:   "iw4x_mm",
-                       progress: {done: 1, total: 2}},
+                       progress: {step: "fetching", done: 1, total: 2}},
   launching:          {kind: "launching", client: "iw4x_mm"},
   play_closing:       {kind: "play_closing", client: "iw4x"},
   play_failed:        {kind:        "play_failed",
@@ -1035,7 +1040,7 @@ describe ("ready", () =>
   test ("while updating, the settings wait", () =>
   {
     const r = render ({kind:     "updating",
-                       progress: {done: 1, total: 2},
+                       progress: {step: "fetching", done: 1, total: 2},
                        ...fields});
 
     expect (r.text ()).toContain ("Updating IW4x");
@@ -1049,7 +1054,7 @@ describe ("ready", () =>
 test ("without a total, the bar is at 0%", () =>
 {
   const r = render ({kind:     "updating",
-                     progress: {done: 0, total: 0},
+                     progress: {step: "fetching", done: 0, total: 0},
                      ...fields});
 
   expect (r.find (".percent").textContent).toBe ("0%");
@@ -1073,7 +1078,7 @@ test.each ([
 test ("the bar's fill and percentage move in whole points, rounded down", () =>
 {
   const r = render ({kind:     "updating",
-                     progress: {done: 2, total: 3},
+                     progress: {step: "fetching", done: 2, total: 3},
                      ...fields});
 
   expect (r.find (".percent").textContent).toBe ("66%");
@@ -1087,6 +1092,7 @@ test ("the download estimates the time left once it has seen enough", () =>
   try
   {
     const v = {kind:  "downloading",
+               step:  "fetching",
                phase: "depots",
                done:  0,
                total: 600 * gb} as const;
@@ -1114,6 +1120,7 @@ test ("the IW4x files start the estimate and the speed again", () =>
   {
     const mb = 1_000_000;
     const v  = {kind:  "downloading",
+                step:  "fetching",
                 phase: "depots",
                 done:  0,
                 total: 16 * gb} as const;
@@ -1141,6 +1148,7 @@ test ("the IW4x files start the estimate and the speed again", () =>
 describe ("the download's speed", () =>
 {
   const v = {kind:  "downloading",
+             step:  "fetching",
              phase: "depots",
              done:  0,
              total: 600 * gb} as const;
@@ -1232,4 +1240,46 @@ describe ("play mode", () =>
 
     expect (r.text ()).not.toContain ("Play anyway");
   });
+});
+
+interface finishing_case
+{
+  readonly name: string;
+  readonly view: view;
+}
+
+const finishing_cases: readonly finishing_case[] = [
+  {name: "the download",
+   view: {...samples.downloading, step: "finishing", done: 4}},
+  {name: "the repair",
+   view: {...samples.repairing, step: "finishing", done: 4}},
+  {name: "the update",
+   view: {kind:     "updating",
+          progress: {step: "finishing", done: 2, total: 2},
+          ...fields}},
+  {name: "play mode's update",
+   view: {kind:     "play_updating",
+          client:   "iw4x",
+          progress: {step: "finishing", done: 2, total: 2}}},
+];
+
+test.each (finishing_cases) ("$name says it's finishing, not stuck", (c) =>
+{
+  const r = render (c.view);
+
+  expect (r.text ()).toContain ("Finishing up");
+  expect (r.text ()).toContain ("Xi isn't stuck");
+  expect (r.text ()).not.toContain ("left");
+  expect (r.find ("[role=progressbar]").getAttribute ("aria-valuenow"))
+    .toBe ("100");
+});
+
+test.each ([
+  {name: "the download",
+   view: {...samples.downloading, step: "finishing", done: 4}},
+  {name: "the repair",
+   view: {...samples.repairing, step: "finishing", done: 4}},
+] as const) ("$name can't be paused while finishing", (c) =>
+{
+  expect (render (c.view).button ("Pause").disabled).toBe (true);
 });

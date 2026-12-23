@@ -56,6 +56,7 @@ import type {
 } from "../../../../xi/main/core/contract";
 
 import type {
+  converge_progress,
   converge_result,
 } from "../../../../xi/main/operations/converge";
 
@@ -197,10 +198,10 @@ async function
 run (f: fake_cdn,
      ms: readonly manifest[],
      sig = new AbortController ().signal,
-     reports: [number, number][] = []): Promise<converge_result>
+     reports: converge_progress[] = []): Promise<converge_result>
 {
   return converge ({cdn: f.cdn, log: quiet}, make_tree (), ms, sig,
-                   (d, t) => {reports.push ([d, t]);});
+                   (p) => {reports.push (p);});
 }
 
 describe ("converge", () =>
@@ -208,7 +209,7 @@ describe ("converge", () =>
   test ("a fresh installation gets every file, and its record", async () =>
   {
     const f = make_cdn (["one", "two"]);
-    const reports: [number, number][] = [];
+    const reports: converge_progress[] = [];
 
     expect (await run (f, [make_manifest ({"a": "one", "d/b": "two",
                                            "d/c": "two"})],
@@ -216,7 +217,10 @@ describe ("converge", () =>
 
     expect (await readFile (join (root, "d/c"), "utf8")).toBe ("two");
     expect (f.asked.length).toBe (2);
-    expect (reports.at (-1)).toEqual ([6, 6]);
+    expect (reports.slice (-2)).toEqual ([
+      {step: "fetching", done: 6, total: 6},
+      {step: "finishing", total: 6},
+    ]);
     expect ((await readdir (join (root, ".xi"))).sort ()).toEqual (
       ["content.json"]);
   });
@@ -261,6 +265,19 @@ describe ("converge", () =>
 
     expect ((await r).kind).toBe ("failed");
     expect (f.asked.length).toBe (64);
+  });
+
+  test ("finishing comes once, and only with a commit to do", async () =>
+  {
+    const m = make_manifest ({"a": "one"});
+    const first: converge_progress[] = [];
+    const again: converge_progress[] = [];
+
+    await run (make_cdn (["one"]), [m], undefined, first);
+    await run (make_cdn (["one"]), [m], undefined, again);
+
+    expect (first.filter ((p) => p.step === "finishing")).toHaveLength (1);
+    expect (again).toEqual ([{step: "fetching", done: 0, total: 0}]);
   });
 
   test ("a failure waits for the other objects, keeping them", async () =>

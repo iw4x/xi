@@ -8,6 +8,10 @@ import {
 } from "../../shared/message";
 
 import {
+  present_progress,
+} from "./present";
+
+import {
   advance,
   launch,
   outcome_of,
@@ -1046,8 +1050,7 @@ play_step (s: play_state, e: event): play_transition
       //
       return {state:   {...s,
                         phase: {...p,
-                                progress: {done:  e.progress.done,
-                                           total: e.progress.total}}},
+                                progress: present_progress (e.progress)}},
               effects: []};
     }
 

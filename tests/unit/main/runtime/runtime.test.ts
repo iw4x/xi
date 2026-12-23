@@ -382,17 +382,21 @@ describe ("operations", () =>
     const rt = new runtime (f.deps, downloading_started ());
     const s  = nth (f, 0);
 
-    s.report ({phase: "depots", done: 1, total: 2});
+    s.report ({step: "fetching", phase: "depots", done: 1, total: 2});
 
     expect (shown (f)?.view).toEqual (
-      {kind: "downloading", phase: "depots", done: 1, total: 2});
+      {kind:  "downloading",
+       step:  "fetching",
+       phase: "depots",
+       done:  1,
+       total: 2});
 
     s.done.resolve ({operation: "download",
                      outcome:   {kind: "failed", failure}});
     await flush ();
 
     const before = rt.state ();
-    s.report ({phase: "depots", done: 2, total: 2});
+    s.report ({step: "fetching", phase: "depots", done: 2, total: 2});
 
     expect (rt.state ()).toBe (before);
   });
@@ -405,7 +409,7 @@ describe ("operations", () =>
       ...f.deps,
       run: (op, rq, sig, report): Promise<result> =>
       {
-        report ({phase: "depots", done: 1, total: 2});
+        report ({step: "fetching", phase: "depots", done: 1, total: 2});
         return run (op, rq, sig, report);
       },
     }, downloading_started ());
@@ -413,7 +417,7 @@ describe ("operations", () =>
     const p = rt.state ().phase;
 
     expect (p.kind === "downloading" ? p.progress : null).toEqual (
-      {phase: "depots", done: 1, total: 2});
+      {step: "fetching", phase: "depots", done: 1, total: 2});
   });
 
   test ("pause aborts the download's signal", () =>

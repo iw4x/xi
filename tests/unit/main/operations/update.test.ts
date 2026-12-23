@@ -71,6 +71,7 @@ import type {
   cdn,
   cdn_result,
   commit_result,
+  download_progress,
   installation,
   logger,
   outcome,
@@ -369,16 +370,17 @@ test ("a verify follows the channel when it moved", async () =>
 {
   const i = await at ("c1");
   const f = make_deps ({stable: ["c1", "c2"]});
-  const reports: number[] = [];
+  const reports: download_progress[] = [];
 
   const v = checked (await make_verify (f.deps) (
-    i, sig, (p) => {reports.push (p.done);}));
+    i, sig, (p) => {reports.push (p);}));
 
   expect (typeof v === "object" && "root" in v
     ? client_of (v.installed)
     : "").toBe ("c2");
   expect (f.commits.length).toBe (1);
-  expect (reports.at (-1)).toBe (2);
+  expect (reports.at (-1)).toEqual (
+    {step: "finishing", phase: "update", total: 2});
 });
 
 test ("an update to another channel commits it", async () =>

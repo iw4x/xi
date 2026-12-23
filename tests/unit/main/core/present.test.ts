@@ -114,14 +114,23 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
   repairing:          {kind:         "repairing",
                        op:           make_op_id<"mutating"> (2),
                        installation,
-                       progress:     {phase: "iw4x", done: 1, total: 4}},
+                       progress:     {step:  "fetching",
+                                      phase: "iw4x",
+                                      done:  1,
+                                      total: 4}},
   repair_pausing:     {kind:         "repair_pausing",
                        op:           make_op_id<"mutating"> (2),
                        installation,
-                       progress:     {phase: "update", done: 1, total: 4}},
+                       progress:     {step:  "fetching",
+                                      phase: "update",
+                                      done:  1,
+                                      total: 4}},
   repair_paused:      {kind:         "repair_paused",
                        installation,
-                       progress:     {phase: "update", done: 1, total: 4}},
+                       progress:     {step:  "fetching",
+                                      phase: "update",
+                                      done:  1,
+                                      total: 4}},
   install_xi:         {kind: "install_xi", destination: "/home/u/.local"},
   installing_xi:      {kind: "installing_xi", op: make_op_id<"mutating"> (2)},
   handing_over:       {kind: "handing_over", op: make_op_id<"mutating"> (2)},
@@ -204,7 +213,10 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
                        op:           make_op_id<"mutating"> (2),
                        session: ss,
                        installation,
-                       progress:     {phase: "iw4x", done: 5, total: 9}},
+                       progress:     {step:  "fetching",
+                                      phase: "iw4x",
+                                      done:  5,
+                                      total: 9}},
   pausing:            {kind:         "pausing",
                        op:           make_op_id<"mutating"> (2),
                        session: ss,
@@ -213,7 +225,10 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
   paused:             {kind:         "paused",
                        session: ss,
                        installation,
-                       progress:     {phase: "depots", done: 1, total: 2}},
+                       progress:     {step:  "fetching",
+                                      phase: "depots",
+                                      done:  1,
+                                      total: 2}},
   finishing:          {kind:         "finishing",
                        op:           make_op_id<"mutating"> (2),
                        installation},
@@ -276,7 +291,11 @@ test ("starting has no view", () =>
 test ("a download before its first report shows the planned depots", () =>
 {
   expect (present (make_state (phases.pausing))).toEqual (
-    {kind: "pausing", phase: "depots", done: 0, total: 123});
+    {kind:  "pausing",
+     step:  "fetching",
+     phase: "depots",
+     done:  0,
+     total: 123});
 });
 
 test.each ([
@@ -285,10 +304,14 @@ test.each ([
 ] as const) ("a repair of $phase is an update: $update", (c) =>
 {
   expect (present (make_state ({...phases.repairing,
-                                progress: {phase: c.phase,
+                                progress: {step: "fetching", phase: c.phase,
                                            done:  1,
                                            total: 4}}))).toEqual (
-    {kind: "repairing", done: 1, total: 4, update: c.update});
+    {kind:   "repairing",
+     step:   "fetching",
+     done:   1,
+     total:  4,
+     update: c.update});
 });
 
 test ("the ready view shows the installation and its history", () =>
@@ -346,4 +369,13 @@ test ("a view doesn't carry fields beyond those of its type", () =>
 
   for (const p of ps)
     expect (JSON.stringify (present (make_state (p)))).not.toContain (token);
+});
+
+test ("a finishing repair shows its bar full", () =>
+{
+  expect (present (make_state ({...phases.repairing,
+                                progress: {step:  "finishing",
+                                           phase: "update",
+                                           total: 4}}))).toEqual (
+    {kind: "repairing", step: "finishing", done: 4, total: 4, update: true});
 });

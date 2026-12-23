@@ -250,13 +250,13 @@ test ("progress counts both phases and never goes back", async () =>
   const reports: download_progress[] = [];
   await run (make_fake (), undefined, reports);
 
-  const done   = reports.map ((p) => p.done);
+  const done   = reports.flatMap ((p) => p.step === "fetching" ? [p.done] : []);
   const totals = new Set (reports.map ((p) => p.total));
-  const last   = reports.at (-1);
 
   expect (done).toEqual (done.toSorted ((a, b) => a - b));
+  expect (done.at (-1)).toBe ([...totals][0]);
   expect (totals.size).toBe (1);
-  expect (last?.done).toBe (last?.total);
+  expect (reports.at (-1)?.step).toBe ("finishing");
 });
 
 test.each ([

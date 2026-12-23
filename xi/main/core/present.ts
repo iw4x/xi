@@ -6,6 +6,7 @@ import type {
   drive,
   failure,
   history_status,
+  progress,
   ready_fields as ready_view_fields,
   release,
   sign_in_failure,
@@ -107,8 +108,7 @@ present (s: state): view | null
     case "repairing":
     case "repair_pausing":
     case "repair_paused":      return {kind:   p.kind,
-                                       done:   p.progress.done,
-                                       total:  p.progress.total,
+                                       ...present_progress (p.progress),
                                        update: p.progress.phase === "update"};
 
     // The destination here is where Xi itself will be installed. The
@@ -325,8 +325,7 @@ present (s: state): view | null
 
       return {kind:  p.kind,
               phase: r.phase === "depots" ? "depots" : "iw4x",
-              done:  r.done,
-              total: r.total};
+              ...present_progress (r)};
     }
 
     // The download has completed but there is still some work to do
@@ -411,9 +410,7 @@ present (s: state): view | null
       //
       return {
         kind:     p.kind,
-        progress: p.progress === null
-          ? null
-          : {done: p.progress.done, total: p.progress.total},
+        progress: p.progress === null ? null : present_progress (p.progress),
         ...present_ready (p),
       };
     }
@@ -590,10 +587,19 @@ progress_of (i: installation,
   //    total we have been showing up to this point.
   //
   return {
+    step:  "fetching",
     phase: "depots",
     done:  0,
     total: i.depots.reduce ((n, d) => n + d.size, 0),
   };
+}
+
+export function
+present_progress (r: download_progress): progress
+{
+  return r.step === "fetching"
+    ? {step: r.step, done: r.done, total: r.total}
+    : {step: r.step, done: r.total, total: r.total};
 }
 
 // Return the presentation of a release that the machine has made

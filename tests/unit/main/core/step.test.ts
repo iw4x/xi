@@ -1235,7 +1235,10 @@ describe ("progress and time", () =>
   test ("progress keeps the generation", () =>
   {
     const s = make_state (downloading);
-    const progress: download_progress = {phase: "depots", done: 1, total: 2};
+    const progress: download_progress = {step:  "fetching",
+                                         phase: "depots",
+                                         done:  1,
+                                         total: 2};
     const tr = step (s, {kind: "progress", op: download, progress});
 
     expect (tr.state.phase).toEqual ({...downloading, progress});
@@ -1244,17 +1247,23 @@ describe ("progress and time", () =>
 
   test.each ([
     {what:     "a lower count of the same total is held back",
-     report:   {phase: "depots", done: 2, total: 9},
-     expected: {phase: "depots", done: 5, total: 9}},
+     report:   {step: "fetching", phase: "depots", done: 2, total: 9},
+     expected: {step: "fetching", phase: "depots", done: 5, total: 9}},
     {what:     "a higher count stands",
-     report:   {phase: "depots", done: 6, total: 9},
-     expected: {phase: "depots", done: 6, total: 9}},
+     report:   {step: "fetching", phase: "depots", done: 6, total: 9},
+     expected: {step: "fetching", phase: "depots", done: 6, total: 9}},
     {what:     "a count of another total stands",
-     report:   {phase: "depots", done: 2, total: 8},
-     expected: {phase: "depots", done: 2, total: 8}},
+     report:   {step: "fetching", phase: "depots", done: 2, total: 8},
+     expected: {step: "fetching", phase: "depots", done: 2, total: 8}},
+    {what:     "finishing stands",
+     report:   {step: "finishing", phase: "iw4x", total: 9},
+     expected: {step: "finishing", phase: "iw4x", total: 9}},
   ] as const) ("progress never goes back: $what", ({report, expected}) =>
   {
-    const shown: download_progress = {phase: "depots", done: 5, total: 9};
+    const shown: download_progress = {step:  "fetching",
+                                      phase: "depots",
+                                      done:  5,
+                                      total: 9};
     const s  = make_state ({...downloading, progress: shown});
     const tr = step (s, {kind: "progress", op: download, progress: report});
 
@@ -1267,7 +1276,7 @@ describe ("progress and time", () =>
     const tr = step (s, {
       kind:     "progress",
       op:       make_op_id<"mutating"> (99),
-      progress: {phase: "depots", done: 1, total: 2},
+      progress: {step: "fetching", phase: "depots", done: 1, total: 2},
     });
 
     expect (tr.state).toBe (s);

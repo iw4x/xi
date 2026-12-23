@@ -428,7 +428,7 @@ go_to (deps: update_deps,
   const phase = t === installed ? "iw4x" : "update";
   const c     = await converge (
     deps, deps.make_tree (i.root), ms, sig,
-    (done, total) => {report ({phase, done, total});});
+    (r) => {report ({...r, phase});});
 
   // Bail out if we haven't managed to get the installation's files
   // into the state described by the target. We can only record a

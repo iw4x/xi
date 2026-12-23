@@ -235,7 +235,10 @@ describe ("downloading", () =>
 
   test ("resume keeps showing where the pause left the download", () =>
   {
-    const progress: download_progress = {phase: "depots", done: 5, total: 9};
+    const progress: download_progress = {step:  "fetching",
+                                         phase: "depots",
+                                         done:  5,
+                                         total: 9};
     const s  = make_state ({kind:         "paused",
                             session:      ss,
                             installation,
@@ -467,7 +470,10 @@ describe ("repairing", () =>
   const verifying: Extract<phase, {kind: "verifying"}> =
     {kind: "verifying", op: mutating, installation: installed};
 
-  const progress: download_progress = {phase: "iw4x", done: 1, total: 4};
+  const progress: download_progress = {step:  "fetching",
+                                       phase: "iw4x",
+                                       done:  1,
+                                       total: 4};
 
   const repairing: Extract<phase, {kind: "repairing"}> =
     {...verifying, kind: "repairing", progress};
@@ -487,7 +493,10 @@ describe ("repairing", () =>
     const s  = make_state (verifying);
     const tr = step (s, {kind:     "progress",
                          op:       mutating,
-                         progress: {phase: "iw4x", done: 0, total: 0}});
+                         progress: {step:  "fetching",
+                                    phase: "iw4x",
+                                    done:  0,
+                                    total: 0}});
 
     expect (tr.state).toBe (s);
   });
@@ -503,7 +512,10 @@ describe ("repairing", () =>
 
   test ("a repair's progress moves its bar", () =>
   {
-    const more: download_progress = {phase: "iw4x", done: 3, total: 4};
+    const more: download_progress = {step:  "fetching",
+                                     phase: "iw4x",
+                                     done:  3,
+                                     total: 4};
     const tr   = step (make_state (repairing),
                        {kind: "progress", op: mutating, progress: more});
 
