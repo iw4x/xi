@@ -1,6 +1,5 @@
 import {
   mkdtemp,
-  rm,
 } from "node:fs/promises";
 
 import {
@@ -20,6 +19,7 @@ import {
 import {
   environment,
   executable,
+  remove,
 } from "./home";
 
 const handover = "play mode without an installation hands over to onboarding";
@@ -56,6 +56,6 @@ test (handover, async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });

@@ -3,7 +3,6 @@ import {
   cp,
   mkdir,
   mkdtemp,
-  rm,
   writeFile,
 } from "node:fs/promises";
 
@@ -26,6 +25,7 @@ import {
 import {
   environment,
   executable,
+  remove,
 } from "./home";
 
 test ("a first start welcomes, and Not now quits", async () =>
@@ -61,7 +61,7 @@ test ("a first start welcomes, and Not now quits", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });
 
@@ -88,7 +88,7 @@ test ("a package in a folder with a space shows its page", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true, maxRetries: 10});
+    await remove (home);
   }
 });
 
@@ -125,7 +125,7 @@ test ("the welcome's buttons answer hover", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });
 
@@ -158,7 +158,7 @@ test ("the window's ground is the theme's", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });
 
@@ -203,7 +203,7 @@ test ("a waiting page's spinner keeps its distance from the text", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });
 
@@ -236,6 +236,6 @@ test ("a damaged record starts over", async () =>
   }
   finally
   {
-    await rm (home, {recursive: true, force: true});
+    await remove (home);
   }
 });

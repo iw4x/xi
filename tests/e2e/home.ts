@@ -1,4 +1,8 @@
 import {
+  rm,
+} from "node:fs/promises";
+
+import {
   join,
 } from "node:path";
 
@@ -24,4 +28,10 @@ environment (home: string): Record<string, string>
           XDG_CONFIG_HOME: join (home, ".config"),
           XDG_DATA_HOME:   join (home, ".local", "share"),
           XI_TEST_HOME:    home};
+}
+
+export async function
+remove (dir: string): Promise<void>
+{
+  await rm (dir, {recursive: true, force: true, maxRetries: 10});
 }

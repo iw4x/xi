@@ -11,7 +11,6 @@ import {
   mkdir,
   mkdtemp,
   readFile,
-  rm,
   writeFile,
 } from "node:fs/promises";
 
@@ -32,6 +31,7 @@ import {
 import {
   environment,
   executable,
+  remove,
 } from "./home";
 
 import type {
@@ -49,7 +49,7 @@ test.beforeEach (async () =>
 
 test.afterEach (async () =>
 {
-  await rm (home, {recursive: true, force: true});
+  await remove (home);
 });
 
 async function

@@ -33,6 +33,7 @@ import {
 import {
   environment,
   executable,
+  remove,
 } from "./home";
 
 const components = ["client",
@@ -200,7 +201,7 @@ with_xi (name: string, f: body): Promise<void>
   const dir = join (base, `${name}-${String (process.pid)}`);
   const cdn = join (dir, "cdn");
 
-  await rm (dir, {recursive: true, force: true});
+  await remove (dir);
   await make_cdn (cdn);
 
   const server = await serve (cdn);
@@ -243,7 +244,7 @@ with_xi (name: string, f: body): Promise<void>
   finally
   {
     server.close ();
-    await rm (dir, {recursive: true, force: true});
+    await remove (dir);
   }
 }
 
