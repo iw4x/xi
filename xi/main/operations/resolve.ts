@@ -86,6 +86,7 @@ const component_table: readonly (readonly [string, boolean, boolean])[] = [
 //
   ["client",                true,    true],
   ["rawfiles",              true,    true],
+  ["assets",                true,    true],
   ["client-x64",            true,    true],
   ["assets-x64",            true,    true],
   ["dlc",                   true,    true],

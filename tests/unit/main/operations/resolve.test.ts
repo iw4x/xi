@@ -244,7 +244,7 @@ describe ("resolving", () =>
 
     expect (v).toMatchObject ({
       target: {channel: "stable", hold: null, version: "r2"},
-      size:   5 + 7 + 10 * 6,
+      size:   5 + 7 + 10 * 7,
     });
 
     const builds = typeof v === "object" && "target" in v
@@ -253,6 +253,7 @@ describe ("resolving", () =>
 
     expect (builds).toEqual (["client c2",
                               "rawfiles rawfiles1",
+                              "assets assets1",
                               "client-x64 client-x641",
                               "assets-x64 assets-x641",
                               "dlc d2",

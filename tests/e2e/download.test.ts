@@ -38,6 +38,7 @@ import {
 
 const components = ["client",
                     "rawfiles",
+                    "assets",
                     "client-x64",
                     "assets-x64",
                     "dlc",
