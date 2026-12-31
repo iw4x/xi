@@ -283,7 +283,7 @@ describe ("password sign-in", () =>
       .toBe ("Authentication.GetPasswordRSAPublicKey#1");
     expect (k.header.steam_id).toBe ("0");
 
-    const j = generateKeyPairSync ("rsa", {modulusLength: 1024})
+    const j = generateKeyPairSync ("rsa", {modulusLength: 2048})
       .publicKey.export ({format: "jwk"});
 
     answer_auth (s, k, "CAuthentication_GetPasswordRSAPublicKey_Response",
