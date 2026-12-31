@@ -74,7 +74,8 @@ setting ()
 #
 if [ "$(setting kernel/apparmor_restrict_unprivileged_userns)" = 1 ] ||
    [ "$(setting kernel/unprivileged_userns_clone)" = 0 ] ||
-   [ "$(setting user/max_user_namespaces)" = 0 ]; then
+   [ "$(setting user/max_user_namespaces)" = 0 ] ||
+   [ -e /.flatpak-info ]; then
   # At this point the only way we know of to get Xi running on this
   # system without asking the user to change its configuration is to
   # disable Chromium's sandbox. Note that this means giving up the

@@ -49,16 +49,20 @@ write_file (path: string, data: string, mode = 0o644): Promise<void>
 
 async function
 run (settings: Readonly<Record<string, string>>,
-     args: readonly string[]): Promise<string>
+     args: readonly string[],
+     flatpak = false): Promise<string>
 {
-  const sys = join (base, "sys");
-  const app = join (base, "Xi.AppDir");
-  const s = await readFile (join ("assets", "appimage", "AppRun"), "utf8");
+  const sys  = join (base, "sys");
+  const info = join (base, "flatpak-info");
+  const app  = join (base, "Xi.AppDir");
+  const s    = await readFile (join ("assets", "appimage", "AppRun"), "utf8");
 
   expect (s).toContain ("/proc/sys/");
+  expect (s).toContain ("/.flatpak-info");
 
   await write_file (join (app, "AppRun"),
-                    s.replaceAll ("/proc/sys/", `${sys}/`),
+                    s.replaceAll ("/proc/sys/", `${sys}/`)
+                      .replaceAll ("/.flatpak-info", info),
                     0o755);
   await write_file (join (app, "usr", "bin", "xi"),
                     "#!/bin/sh\nfor a; do printf '%s\\n' \"$a\"; done\n",
@@ -68,6 +72,9 @@ run (settings: Readonly<Record<string, string>>,
 
   for (const [k, v] of Object.entries (settings))
     await write_file (join (sys, k), `${v}\n`);
+
+  if (flatpak)
+    await write_file (info, "[Application]\nname=com.valvesoftware.Steam\n");
 
   const r = await promisify (execFile) (join (app, "AppRun"), [...args]);
   return r.stdout;
@@ -94,6 +101,13 @@ test.each ([
 {
   expect (await run ({[k]: v}, ["--play", "iw4x"]))
     .toBe ("--no-sandbox\n--play\niw4x\n");
+});
+
+test ("a Flatpak's sandbox starts Xi without the sandbox", async () =>
+{
+  expect (await run ({"user/max_user_namespaces": "63"},
+                     ["--play", "iw4x"],
+                     true)).toBe ("--no-sandbox\n--play\niw4x\n");
 });
 
 test ("an argument with spaces stays one argument", async () =>
