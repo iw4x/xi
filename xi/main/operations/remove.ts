@@ -4,6 +4,7 @@ import {
 
 import {
   classify_error,
+  classify_library,
   classify_tree,
 } from "./classify";
 
@@ -100,8 +101,11 @@ make_remove (
       //    Presumably some of the reasons why we cannot change the
       //    library are things the user could do something about.
       //
-      if ((await deps.library.remove ()).kind !== "done")
-        return {kind: "failed", failure: {code: "XI-6001", class: "other"}};
+      const l = classify_library (
+        await deps.library.remove (x.installation.root));
+
+      if (l !== null)
+        return {kind: "failed", failure: l};
     }
     catch (e)
     {

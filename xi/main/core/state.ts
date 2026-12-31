@@ -18,6 +18,7 @@ import type {
   shortcut_choice,
   sign_in_failure,
   steam_guard_challenge,
+  steam_installation,
 } from "../../shared/view";
 
 import type {
@@ -365,11 +366,11 @@ export interface ready_fields
   readonly history: history_state;
   readonly missing: missing_state;
 
-  // Whether Steam was found on the host when we last established this.
+  // Which Steam was found on the host when we last established this.
   // We need this when offering to change the shortcut selection since
   // one of the shortcuts we can offer is a shortcut in Steam.
   //
-  readonly steam_installed: boolean;
+  readonly steam: steam_installation;
 }
 
 export type phase =
@@ -687,14 +688,14 @@ export type phase =
   // handling the user's choice we have to find it in this array before
   // we can proceed.
   //
-  | ({readonly kind:            "location";
-      readonly channel:         channel;
-      readonly resolved:        resolve_value;
-      readonly steam_installed: boolean;
-      readonly drives:          readonly offered_drive[];
-      readonly required_size:   number;
-      readonly selected:        drive_id | null;
-      readonly recommended:     drive_id | null} & planned)
+  | ({readonly kind:          "location";
+      readonly channel:       channel;
+      readonly resolved:      resolve_value;
+      readonly steam:         steam_installation;
+      readonly drives:        readonly offered_drive[];
+      readonly required_size: number;
+      readonly selected:      drive_id | null;
+      readonly recommended:   drive_id | null} & planned)
 
   // We now know where the installation is going to go.
   //
@@ -708,12 +709,12 @@ export type phase =
   // We keep the shortcut selection here until the user is ready to
   // proceed with the installation.
   //
-  | ({readonly kind:            "shortcuts";
-      readonly channel:         channel;
-      readonly resolved:        resolve_value;
-      readonly steam_installed: boolean;
-      readonly drive:           offered_drive;
-      readonly choice:          shortcut_choice} & planned)
+  | ({readonly kind:     "shortcuts";
+      readonly channel:  channel;
+      readonly resolved: resolve_value;
+      readonly steam:    steam_installation;
+      readonly drive:    offered_drive;
+      readonly choice:   shortcut_choice} & planned)
 
   // The user has answered the questions and we have constructed the
   // installation from the answers.

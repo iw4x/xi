@@ -135,7 +135,7 @@ start_text (v: ready_fields): string
   // since setting up IW4x. So check whether Steam is still installed
   // before suggesting that they start the game from there.
   //
-  if (v.shortcuts.steam && v.steam_installed)
+  if (v.shortcuts.steam && v.steam !== "none")
     return "Start IW4x from your Steam library.";
 
   // Starting the game through Xi is the fallback that does not depend
@@ -558,7 +558,7 @@ ShortcutsDialog ({v,
                  send ({kind:    "change_shortcuts",
                         desktop: choice.desktop,
                         menu:    choice.menu,
-                        steam:   choice.steam && v.steam_installed});
+                        steam:   choice.steam && v.steam !== "none"});
 
                  on_close ();
                }}}
@@ -569,7 +569,7 @@ ShortcutsDialog ({v,
 
       <Switches choice={choice}
         set_choice={set_choice}
-        steam_installed={v.steam_installed} />
+        steam={v.steam} />
     </Dialog>
   );
 }

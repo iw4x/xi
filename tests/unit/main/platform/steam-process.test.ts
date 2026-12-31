@@ -11,6 +11,10 @@ import type {
   steam_process_io,
 } from "../../../../xi/main/platform/steam-process";
 
+import type {
+  steam_root,
+} from "../../../../xi/main/platform/steam-root";
+
 interface fake
 {
   readonly io:       steam_process_io;
@@ -48,6 +52,14 @@ make_io (platform: NodeJS.Platform,
   };
 }
 
+const native_steam: steam_root = {path: "/home/u/.local/share/Steam",
+                                  kind: "native"};
+
+const flatpak_steam: steam_root = {
+  path: "/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+  kind: "flatpak",
+};
+
 test ("Windows: Steam runs while its pid isn't 0", async () =>
 {
   expect (await make_steam_process (make_io ("win32", {pid: "0x1f40"}).io)
@@ -74,15 +86,15 @@ test ("Linux: Steam runs while its pid file's process does", async () =>
 
 test.each ([
   {what: "the Flatpak",
-   root: "/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-   exes: [],
+   root: flatpak_steam,
+   exes: ["/usr/bin/steam"],
    line: "flatpak run com.valvesoftware.Steam -shutdown"},
   {what: "the steam on the PATH",
-   root: "/home/u/.local/share/Steam",
+   root: native_steam,
    exes: ["/usr/bin/steam", "/home/u/.local/share/Steam/steam.sh"],
    line: "/usr/bin/steam -shutdown"},
   {what: "the root's script",
-   root: "/home/u/.local/share/Steam",
+   root: native_steam,
    exes: ["/home/u/.local/share/Steam/steam.sh"],
    line: "/home/u/.local/share/Steam/steam.sh -shutdown"},
 ]) ("Linux: $what is asked to exit", async ({root, exes, line}) =>
@@ -96,8 +108,8 @@ test.each ([
 
 test ("Linux: no way to run Steam fails", async () =>
 {
-  await expect (make_steam_process (make_io ("linux").io).start ("/s", null))
-    .rejects.toThrow ();
+  await expect (make_steam_process (make_io ("linux").io).start (
+    {path: "/s", kind: "native"}, null)).rejects.toThrow ();
 });
 
 test ("Linux: Steam starts through Companion when it is there", async () =>
@@ -105,7 +117,7 @@ test ("Linux: Steam starts through Companion when it is there", async () =>
   const c = "/games/iw4x/linux/companion";
   const f = make_io ("linux", {exes: ["/usr/bin/steam", c]});
 
-  await make_steam_process (f.io).start ("/home/u/.local/share/Steam", c);
+  await make_steam_process (f.io).start (native_steam, c);
 
   expect (f.detached).toEqual ([`${c} --steam`]);
 });
@@ -114,7 +126,7 @@ test ("Linux: Steam starts itself without Companion", async () =>
 {
   const f = make_io ("linux", {exes: ["/usr/bin/steam"]});
 
-  await make_steam_process (f.io).start ("/home/u/.local/share/Steam",
+  await make_steam_process (f.io).start (native_steam,
                                          "/games/iw4x/linux/companion");
 
   expect (f.detached).toEqual (["/usr/bin/steam"]);
@@ -125,8 +137,7 @@ test ("Linux: the Flatpak never starts through Companion", async () =>
   const c = "/games/iw4x/linux/companion";
   const f = make_io ("linux", {exes: [c]});
 
-  await make_steam_process (f.io).start (
-    "/home/u/.var/app/com.valvesoftware.Steam/.local/share/Steam", c);
+  await make_steam_process (f.io).start (flatpak_steam, c);
 
   expect (f.detached).toEqual (["flatpak run com.valvesoftware.Steam"]);
 });
@@ -135,7 +146,8 @@ test ("Windows: steam.exe in the root starts", async () =>
 {
   const f = make_io ("win32");
 
-  await make_steam_process (f.io).start ("C:\\Steam", null);
+  await make_steam_process (f.io).start ({path: "C:\\Steam", kind: "native"},
+                                         null);
 
   expect (f.detached).toEqual (["C:\\Steam\\steam.exe"]);
 });

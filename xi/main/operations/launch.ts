@@ -8,6 +8,10 @@ import {
 } from "./classify";
 
 import type {
+  steam_root,
+} from "../platform/steam-root";
+
+import type {
   client,
   failure,
 } from "../../shared/view";
@@ -72,7 +76,7 @@ export interface launch_deps
   // Return the root of the native Steam installation, if found. For now
   // we expect to find Proton under this root as well.
   //
-  readonly find_steam_root: () => Promise<string | null>;
+  readonly find_steam_root: () => Promise<steam_root | null>;
   readonly exists:          (path: string) => Promise<boolean>;
 
   // Return the names of the entries in the directory. A non-existent
@@ -367,6 +371,7 @@ make_launch (
   };
 
   const start_steam = async (root: string,
+                             kind: steam_root["kind"],
                              companion: string | null): Promise<void> =>
   {
     if (companion !== null)
@@ -401,7 +406,9 @@ make_launch (
     // For all we know there is already a Steam process coming up
     // and the next check will succeed anyway.
     //
-    await started ({file: "steam", args: [], cwd: root, env: deps.env});
+    await started (kind === "flatpak"
+      ? {file: "flatpak", args: ["run", flatpak], cwd: root, env: deps.env}
+      : {file: "steam", args: [], cwd: root, env: deps.env});
 
     // The fact that we managed to start the steam command tells us
     // very little about whether Steam is ready to service requests
@@ -640,10 +647,11 @@ make_launch (
       // played a Windows game through it). Treat this in the same
       // manner as not having found Steam.
       //
-      const steam  = await deps.find_steam_root ();
+      const found  = await deps.find_steam_root ();
+      const steam  = found?.path ?? null;
       const proton = steam === null ? null : await find_proton (steam);
 
-      if (steam === null || proton === null)
+      if (found === null || steam === null || proton === null)
       {
         // At this point we are missing some of the information necessary
         // to construct an environment for running the client with Steam's
@@ -757,7 +765,7 @@ make_launch (
       //
       const file      = path.join (root, "linux", "companion");
       const companion =
-        !steam.includes (`/${flatpak}/`) && await deps.is_file (file)
+        found.kind === "native" && await deps.is_file (file)
           ? file
           : null;
 
@@ -790,7 +798,7 @@ make_launch (
           //    the Deck and a regular Linux installation.
           //
           for (let i = 0; i < 3 && !await deps.steam_running (); i++)
-            await start_steam (root, companion);
+            await start_steam (root, found.kind, companion);
 
           // Note that there is no check following the last attempt.
           // We are going to try starting the client regardless and
@@ -829,7 +837,7 @@ make_launch (
           //
           if (!await deps.exists (p) || await check () !== 0)
           {
-            await start_steam (root, companion);
+            await start_steam (root, found.kind, companion);
 
             // If we have the means of checking, see whether starting
             // Steam has made any difference.

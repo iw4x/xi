@@ -23,6 +23,7 @@ import type {
   shortcut_choice,
   sign_in_failure,
   steam_guard_challenge,
+  steam_installation,
 } from "../../shared/view";
 
 // The part of the core that the operations and the services are allowed to
@@ -497,8 +498,8 @@ export interface found_drive
 //
 export interface survey_value
 {
-  readonly drives:          readonly found_drive[];
-  readonly steam_installed: boolean;
+  readonly drives: readonly found_drive[];
+  readonly steam:  steam_installation;
 }
 
 // What we found when checking the shortcuts for an existing installation.
@@ -516,8 +517,8 @@ export interface survey_value
 //
 export interface find_missing_value
 {
-  readonly missing:         "none" | "some";
-  readonly steam_installed: boolean;
+  readonly missing: "none" | "some";
+  readonly steam:   steam_installation;
 }
 
 // Everything the download operation needs from the machine.
@@ -1331,7 +1332,8 @@ export interface desktop_shortcuts
 //
 export type library_result =
   | {readonly kind: "done"}
-  | {readonly kind: "steam_running"};
+  | {readonly kind: "steam_running"}
+  | {readonly kind: "access_refused"};
 
 // Access to the non-Steam game shortcuts for the clients in the local
 // Steam installation (see services/steam-library.ts).
@@ -1367,7 +1369,7 @@ export interface steam_library
   // point. We may be finishing its removal after the installation's
   // directory has already been removed.
   //
-  remove (): Promise<library_result>;
+  remove (root: string): Promise<library_result>;
 
   // Return true if one of the lists we know how to examine is missing
   // an entry for a client.

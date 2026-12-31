@@ -28,6 +28,7 @@ import type {
 import type {
   failure,
   shortcut_choice,
+  steam_installation,
   sign_in_failure,
 } from "../../shared/view";
 
@@ -764,12 +765,12 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
         // free to go back and choose another one.
         //
         return go (s, s.counters, {
-          kind:            "shortcuts",
-          channel:         p.channel,
-          resolved:        p.resolved,
-          steam_installed: p.steam_installed,
-          drive:           d,
-          choice:          default_choice (p.steam_installed),
+          kind:     "shortcuts",
+          channel:  p.channel,
+          resolved: p.resolved,
+          steam:    p.steam,
+          drive:    d,
+          choice:   default_choice (p.steam),
           ...to_planned (p),
         }, []);
       }
@@ -793,7 +794,7 @@ step_intent (s: state, e: Extract<event, {kind: "intent"}>): transition
         // the survey found no Steam installation. Treat such a
         // request in the same way as choosing an unavailable drive.
         //
-        if (it.steam && !p.steam_installed)
+        if (it.steam && p.steam === "none")
           return stay (s);
 
         // This is the point at which the user authorizes the
@@ -1059,7 +1060,7 @@ step_ready (s: state,
       // change of the existing choice or an attempt to restore it.
       //
       if ((same && p.missing.status !== "some") ||
-          (c.steam && !p.steam_installed))
+          (c.steam && p.steam === "none"))
         return stay (s);
 
       return change_shortcuts (s, s.counters, f, [], c);
@@ -1675,13 +1676,13 @@ const margin_size = 1024 * 1024 * 1024;
 // The initial shortcut choice offered to the user.
 //
 function
-default_choice (steam_installed: boolean): shortcut_choice
+default_choice (steam: steam_installation): shortcut_choice
 {
   // Suggest all the shortcuts that we have the means to create.
   // The Steam entries depend on Steam being installed, which we
   // established as part of surveying the system.
   //
-  return {desktop: true, menu: true, steam: steam_installed};
+  return {desktop: true, menu: true, steam: steam === "native"};
 }
 
 // Extract the part of a phase that describes the planned Steam
@@ -2047,14 +2048,14 @@ offer_drives (s: state, p: Extract<phase, {kind: "resolving"}>): transition
       undefined);
 
   return go (s, {...s.counters, next_choice: n}, {
-    kind:            "location",
-    channel:         p.channel,
-    resolved:        p.resolved,
-    steam_installed: p.surveyed.steam_installed,
+    kind:          "location",
+    channel:       p.channel,
+    resolved:      p.resolved,
+    steam:         p.surveyed.steam,
     drives,
-    required_size:   required,
-    selected:        drives.find ((d) => d.mount === p.mount)?.id ?? null,
-    recommended:     recommended?.id ?? null,
+    required_size: required,
+    selected:      drives.find ((d) => d.mount === p.mount)?.id ?? null,
+    recommended:   recommended?.id ?? null,
     ...to_planned (p),
   }, []);
 }
@@ -2419,7 +2420,7 @@ interface ready_entry
 function
 enter_ready (cs: counters,
              i: installation,
-             steam_installed: boolean,
+             steam: steam_installation,
              check = true): ready_entry
 {
   // Obtain the history of the channel to which the installation
@@ -2463,12 +2464,12 @@ enter_ready (cs: counters,
   //
   return {
     counters: {...c, next_choice: n + 1},
-    fields:   {installation:    i,
-               installed:       make_release_id (n),
-               history:         {kind: "loading", op: h.op},
-               missing:         {status: "unknown",
-                                 op:     m === null ? null : m.op},
-               steam_installed},
+    fields:   {installation: i,
+               installed:    make_release_id (n),
+               history:      {kind: "loading", op: h.op},
+               missing:      {status: "unknown",
+                              op:     m === null ? null : m.op},
+               steam},
     effects:  m === null ? [h.effect] : [h.effect, m.effect],
   };
 }
@@ -2482,7 +2483,7 @@ enter_ready (cs: counters,
 function
 ready (s: state,
        i: installation,
-       steam_installed = false,
+       steam: steam_installation = "none",
        fx: readonly effect[] = []): transition
 {
   // Prepare a fresh set of information about the installation.
@@ -2490,7 +2491,7 @@ ready (s: state,
   // then the history we were showing previously may be the history
   // of another channel.
   //
-  const en = enter_ready (s.counters, i, steam_installed);
+  const en = enter_ready (s.counters, i, steam);
 
   // Carry out the effects supplied by the caller first. Typically
   // these will abandon some outstanding work associated with the
@@ -2516,11 +2517,11 @@ to_ready_fields (f: ready_fields): ready_fields
   // their results.
   //
   return {
-    installation:    f.installation,
-    installed:       f.installed,
-    history:         f.history,
-    missing:         f.missing,
-    steam_installed: f.steam_installed,
+    installation: f.installation,
+    installed:    f.installed,
+    history:      f.history,
+    missing:      f.missing,
+    steam:        f.steam,
   };
 }
 
@@ -2730,7 +2731,7 @@ settle_ready (s: state,
           // and enter ready with a fresh set of information about
           // the resulting installation.
           //
-          return ready (s, o.value, p.steam_installed, abandon_ready (p));
+          return ready (s, o.value, p.steam, abandon_ready (p));
 
         case "failed":
           // We need to leave the ready family of phases to deal
@@ -2780,7 +2781,7 @@ settle_ready (s: state,
           //    installation's target. For now we go through the
           //    usual ready entry machinery.
           //
-          return ready (s, o.value, p.steam_installed, abandon_ready (p));
+          return ready (s, o.value, p.steam, abandon_ready (p));
 
         case "failed":
           // Retain the choice the user was trying to apply. The
@@ -2974,9 +2975,9 @@ settle_missing (s: state,
       return {
         state:   {counters: advance (s.counters),
                   phase:    {...p,
-                             missing:         {status: o.value.missing,
-                                               op:     null},
-                             steam_installed: o.value.steam_installed}},
+                             missing: {status: o.value.missing,
+                                       op:     null},
+                             steam:   o.value.steam}},
         effects: [],
       };
 
@@ -3116,7 +3117,7 @@ retry (s: state, r: retry): transition
       // For now we assume Steam isn't installed until we have
       // established otherwise with the shortcut check.
       //
-      const en = enter_ready (s.counters, r.installation, false);
+      const en = enter_ready (s.counters, r.installation, "none");
 
       return update (s, en.counters, en.fields, en.effects, r.to);
     }
@@ -3131,7 +3132,7 @@ retry (s: state, r: retry): transition
       // having to start an operation we already know we won't
       // make use of.
       //
-      const en = enter_ready (s.counters, r.installation, false, false);
+      const en = enter_ready (s.counters, r.installation, "none", false);
 
       return change_shortcuts (s, en.counters, en.fields, en.effects, r.choice);
     }
@@ -3146,7 +3147,7 @@ retry (s: state, r: retry): transition
       //    retry we could avoid starting it altogether if we
       //    decide we have no use for its results.
       //
-      const en = enter_ready (s.counters, r.installation, false);
+      const en = enter_ready (s.counters, r.installation, "none");
 
       return remove (s, en.counters, en.fields, en.effects, r.settings);
     }

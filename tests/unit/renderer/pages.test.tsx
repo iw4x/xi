@@ -212,7 +212,7 @@ const fields: ready_fields = {
   installed:         make_release_id (2),
   held:              null,
   shortcuts:         {desktop: true, menu: true, steam: false},
-  steam_installed:   true,
+  steam:   "native",
   missing_shortcuts: "none",
   history:           {kind:     "loaded",
                       releases: [{id:           make_release_id (2),
@@ -256,7 +256,7 @@ const samples: {readonly [k in view["kind"]]: view_of<k>} = {
                        choice:          {desktop: true,
                                          menu:    true,
                                          steam:   true},
-                       steam_installed: false},
+                       steam: "none"},
   committing:         {kind: "committing"},
   restoring:          {kind: "restoring", account: "soap"},
   downloading:        {kind: "downloading", phase: "depots", done: 1,
@@ -750,6 +750,72 @@ test ("the Steam library can't be chosen without Steam", () =>
                              desktop: true,
                              menu:    true,
                              steam:   false}]);
+});
+
+describe ("a Flatpak's Steam", () =>
+{
+  const flatpak = {kind:   "shortcuts",
+                   choice: {desktop: true, menu: true, steam: false},
+                   steam:  "flatpak"} satisfies view;
+
+  test ("is asked before the Steam library is chosen", () =>
+  {
+    const r = render (flatpak);
+
+    r.click (r.button ("Steam library"));
+
+    expect (r.text ()).toContain ("Allow Steam to start IW4x?");
+    expect (r.text ()).toContain ("runs in a Flatpak");
+
+    r.click (r.button ("Allow"));
+    r.click (r.button ("Next"));
+
+    expect (r.sent).toEqual ([{kind:    "choose_shortcuts",
+                               desktop: true,
+                               menu:    true,
+                               steam:   true}]);
+  });
+
+  test ("not allowed, leaves the Steam library out", () =>
+  {
+    const r = render (flatpak);
+
+    r.click (r.button ("Steam library"));
+    r.click (r.button ("Don't allow"));
+    r.click (r.button ("Next"));
+
+    expect (r.sent).toEqual ([{kind:    "choose_shortcuts",
+                               desktop: true,
+                               menu:    true,
+                               steam:   false}]);
+  });
+
+  test ("is asked in the ready page's Shortcuts too", () =>
+  {
+    const r = render ({...samples.ready, steam: "flatpak"});
+
+    r.click (r.nth ("[aria-haspopup=dialog]", 1));
+    r.click (r.button ("Steam library"));
+    r.click (r.button ("Allow"));
+    r.click (r.button ("Apply"));
+
+    expect (r.sent).toEqual ([{kind:    "change_shortcuts",
+                               desktop: true,
+                               menu:    true,
+                               steam:   true}]);
+  });
+
+  test ("turning it off isn't asked", () =>
+  {
+    const r = render ({...samples.ready,
+                       steam:     "flatpak",
+                       shortcuts: {desktop: true, menu: true, steam: true}});
+
+    r.click (r.nth ("[aria-haspopup=dialog]", 1));
+    r.click (r.button ("Steam library"));
+
+    expect (r.text ()).not.toContain ("Allow Steam to start IW4x?");
+  });
 });
 
 describe ("the download", () =>

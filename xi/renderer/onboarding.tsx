@@ -55,6 +55,7 @@ import type {
   drive,
   shortcut_choice,
   sign_in_failure,
+  steam_installation,
   view,
 } from "../shared/view";
 
@@ -1374,18 +1375,85 @@ place_names (c: shortcut_choice): string[]
   return places.filter ((p) => c[p.id]).map ((p) => p.name ());
 }
 
-// The switches for editing a shortcut choice. The caller owns the
-// choice and may prevent it from being edited altogether.
+// The switches for editing a shortcut choice. The choice itself belongs
+// to the caller who may, depending on what stage of the installation we
+// are at, prevent it from being edited altogether.
 //
 export function
 Switches ({choice,
            set_choice,
-           steam_installed,
-           disabled}: {readonly choice:          shortcut_choice;
-                       readonly set_choice:      (c: shortcut_choice) => void;
-                       readonly steam_installed: boolean;
-                       readonly disabled?:       boolean}): ReactNode
+           steam,
+           disabled}: {readonly choice:     shortcut_choice;
+                       readonly set_choice: (c: shortcut_choice) => void;
+                       readonly steam:      steam_installation;
+                       readonly disabled?:  boolean}): ReactNode
 {
+  // Enabling the Steam shortcut in the case of a Flatpak installation
+  // has some implications beyond adding an entry to the Steam library.
+  // We need to give Steam access to files it otherwise wouldn't be able
+  // to see and make some concessions in how we run Xi from its sandbox.
+  //
+  // Keep the pending confirmation local to this component. As far as
+  // the caller is concerned, the choice remains as it was until the user
+  // has agreed to these changes.
+  //
+  const [asking, set_asking] = useState (false);
+
+  // For the duration of the confirmation, replace the switches with an
+  // explanation of what enabling the Steam shortcut entails. Once the
+  // user has made their decision, we return to displaying the switches
+  // with the resulting choice.
+  //
+  // Note that we are only obtaining the user's consent here. The actual
+  // changes to Steam's permissions will be made when the caller acts on
+  // the choice, at which point we will know where the game is installed.
+  //
+  if (asking)
+  {
+    return (
+      <div className="switches consent"
+        role="group"
+        aria-label="Allow Steam to start IW4x">
+        <p className="name">Allow Steam to start IW4x?</p>
+        <p className="sub">
+          Your Steam runs in a Flatpak, which keeps it away from your files.
+          Xi will let Steam read and change Xi's folders and the game's
+          folder, and Xi will run without Chromium's sandbox when Steam
+          starts it.
+        </p>
+
+        <div className="dialog-actions">
+          <button type="button"
+            className="pill"
+            onClick={() =>
+            {
+              // There is nothing to undo here since we haven't reported
+              // any change to the choice yet. Simply go back to displaying
+              // the switches.
+              //
+              set_asking (false);
+            }}>
+            Don't allow
+          </button>
+
+          <button type="button"
+            className="pill primary"
+            onClick={() =>
+            {
+              // We now have the user's consent to enable the Steam
+              // shortcut. Report the new choice to the caller, preserving
+              // whatever the user selected for the other shortcuts.
+              //
+              set_asking (false);
+              set_choice ({...choice, steam: true});
+            }}>
+            Allow
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // There is a little more to displaying the choice than reflecting
   // the boolean in each of its fields. In particular, whether the
   // Steam library is an available place for a shortcut depends on
@@ -1410,8 +1478,9 @@ Switches ({choice,
         // in the choice. This only affects the presentation here. The
         // caller still owns the actual choice.
         //
-        const no_steam = p.id === "steam" && !steam_installed;
+        const no_steam = p.id === "steam" && steam === "none";
         const on       = choice[p.id] && !no_steam;
+        const consent  = p.id === "steam" && steam === "flatpak" && !on;
 
         // Note that we represent the whole row as a button with switch
         // semantics. The visual toggle at the end is part of that
@@ -1439,7 +1508,13 @@ Switches ({choice,
               aria-checked={on}
               aria-label={p.name ()}
               disabled={disabled === true || no_steam}
-              onClick={() => {set_choice ({...choice, [p.id]: !on});}}>
+              onClick={() =>
+              {
+                if (consent)
+                  set_asking (true);
+                else
+                  set_choice ({...choice, [p.id]: !on});
+              }}>
 
               <ChoiceIcon icon={p.icon} />
 
@@ -1509,12 +1584,12 @@ Shortcuts ({v, send}: props<"shortcuts">): ReactNode
           send ({kind:    "choose_shortcuts",
                  desktop: choice.desktop,
                  menu:    choice.menu,
-                 steam:   choice.steam && v.steam_installed});
+                 steam:   choice.steam && v.steam !== "none"});
         }}>
 
         <Switches choice={choice}
           set_choice={set_choice}
-          steam_installed={v.steam_installed} />
+          steam={v.steam} />
       </form>
     </Page>
   );

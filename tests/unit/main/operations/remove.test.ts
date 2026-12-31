@@ -94,9 +94,9 @@ make_fake (library: library_result = {kind: "done"},
       library: {
         add:     () => Promise.reject (new Error ("no add")),
         missing: () => Promise.reject (new Error ("no missing")),
-        remove:  (): Promise<library_result> =>
+        remove:  (r): Promise<library_result> =>
         {
-          calls.push ("remove library");
+          calls.push (`remove library ${r}`);
           return Promise.resolve (library);
         },
       },
@@ -145,7 +145,7 @@ test ("everything goes, the token with the settings", async () =>
     .toBeNull ();
 
   expect (await readdir (base)).toEqual ([]);
-  expect (f.calls).toEqual (["remove true true", "remove library",
+  expect (f.calls).toEqual (["remove true true", `remove library ${root}`,
                              "commit none", "remove token"]);
 });
 
@@ -182,6 +182,16 @@ test ("a commit that fails is classified, the token kept", async () =>
     {installation: {...installed, root}, settings: true}, sig, () => {})))
     .toEqual ({code: "XI-3001", class: "other"});
   expect (f.calls).not.toContain ("remove token");
+});
+
+test ("refused access stops before the installation", async () =>
+{
+  const f = make_fake ({kind: "access_refused"});
+
+  expect (settled (await make_remove (f.deps) (
+    {installation: {...installed, root}, settings: true}, sig, () => {})))
+    .toEqual ({code: "XI-6002", class: "other"});
+  expect ((await readdir (root)).sort ()).toEqual ([".xi", "iw4x.exe"]);
 });
 
 test ("a Steam that won't exit stops before the installation", async () =>

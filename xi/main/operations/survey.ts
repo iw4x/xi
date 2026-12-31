@@ -3,6 +3,10 @@ import {
 } from "./classify";
 
 import type {
+  steam_root,
+} from "../platform/steam-root";
+
+import type {
   failure,
 } from "../../shared/view";
 
@@ -20,7 +24,7 @@ import type {
 export interface survey_deps
 {
   readonly list_drives:     () => Promise<readonly found_drive[]>;
-  readonly find_steam_root: () => Promise<string | null>;
+  readonly find_steam_root: () => Promise<steam_root | null>;
 }
 
 export function
@@ -84,8 +88,10 @@ make_survey (deps: survey_deps): operation<null, survey_value, never, failure>
     return {
       kind:  "done",
       value: {
-        drives:          drives.value,
-        steam_installed: steam.status === "fulfilled" && steam.value !== null,
+        drives: drives.value,
+        steam:  steam.status === "fulfilled" && steam.value !== null
+          ? steam.value.kind
+          : "none",
       },
     };
   };

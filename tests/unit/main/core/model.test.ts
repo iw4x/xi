@@ -50,6 +50,7 @@ import type {
 
 import type {
   sign_in_failure,
+  steam_installation,
 } from "../../../../xi/shared/view";
 
 import type {
@@ -80,6 +81,8 @@ import type {
 import type {
   boot_mode,
 } from "../../../../xi/main/core/step";
+
+const steams: readonly steam_installation[] = ["none", "native", "flatpak"];
 
 interface live_op
 {
@@ -274,7 +277,7 @@ make_result (operation: operation_name, stopping: boolean, c: number): result
                            mount:     "E:\\",
                            root:      "E:\\IW4x",
                            free_size: 1}],
-        steam_installed: v % 2 === 0,
+        steam:  steams[v % steams.length] ?? "none",
       })};
 
     case "download":
@@ -298,8 +301,8 @@ make_result (operation: operation_name, stopping: boolean, c: number): result
 
     case "find_missing":
       return {operation, outcome: outcome_for (k, f, {
-        missing:         v % 2 === 0 ? "some" : "none",
-        steam_installed: v % 3 === 0,
+        missing: v % 2 === 0 ? "some" : "none",
+        steam:   steams[v % steams.length] ?? "none",
       })};
 
     case "commit_installation":

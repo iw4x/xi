@@ -69,7 +69,7 @@ const fields: ready_fields = {
   installed:       make_release_id (0),
   history:         {kind: "loading", op: history_op},
   missing:         {status: "unknown", op: missing_op},
-  steam_installed: true,
+  steam: "native",
 };
 
 const ready: Extract<phase, {kind: "ready"}> = {kind: "ready", ...fields};
@@ -406,7 +406,7 @@ describe ("finishing and checking", () =>
       installed:       make_release_id (0),
       history:         {kind: "loading", op: next},
       missing:         {status: "unknown", op: next + 1},
-      steam_installed: false,
+      steam: "none",
     });
     expect (tr.effects).toEqual ([
       {kind:    "start",
@@ -660,13 +660,13 @@ describe ("ready", () =>
     const tr = step (in_ready (ready), outcome (missing_op, {
       operation: "find_missing",
       outcome:   {kind:  "done",
-                  value: {missing: "some", steam_installed: false}},
+                  value: {missing: "some", steam: "none"}},
     }));
 
     const p = phase_of (tr.state, "ready");
 
     expect (p.missing).toEqual ({status: "some", op: null});
-    expect (p.steam_installed).toBe (false);
+    expect (p.steam).toBe ("none");
   });
 
   test ("a failed check is unknown, not none", () =>
@@ -757,7 +757,7 @@ describe ("ready", () =>
 
   test ("Steam shortcuts without Steam are refused", () =>
   {
-    const s = in_ready ({...ready, steam_installed: false});
+    const s = in_ready ({...ready, steam: "none"});
 
     expect (ask (s, {kind:    "change_shortcuts",
                      desktop: true,
@@ -960,7 +960,7 @@ describe ("ready", () =>
       installed:       make_release_id (1),
       history:         {kind: "loading", op: next},
       missing:         {status: "unknown", op: null},
-      steam_installed: false,
+      steam: "none",
     });
     expect (tr.effects.map ((fx) => fx.kind)).toEqual (["start", "start"]);
   });

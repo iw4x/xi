@@ -1,6 +1,11 @@
 import {
   classify_error,
+  classify_library,
 } from "./classify";
+
+import type {
+  steam_root,
+} from "../platform/steam-root";
 
 import type {
   failure,
@@ -34,7 +39,7 @@ export interface shortcuts_deps
 {
   readonly shortcuts:       desktop_shortcuts;
   readonly library:         steam_library;
-  readonly find_steam_root: () => Promise<string | null>;
+  readonly find_steam_root: () => Promise<steam_root | null>;
   readonly store:           store;
 }
 
@@ -45,15 +50,6 @@ fail (e: unknown): failed
 {
   return {kind: "failed", failure: classify_error (e)};
 }
-
-// There is a separate failure for the case where we couldn't change Steam's
-// library with Steam running. This comes from the library implementation as
-// a result of the operation, so there is no exception for us to classify.
-//
-const steam_running: failed = {
-  kind:    "failed",
-  failure: {code: "XI-6001", class: "other"},
-};
 
 export function
 make_find_missing (
@@ -73,7 +69,7 @@ make_find_missing (
       // wanted at the time. It says nothing about whether Steam is still
       // installed on this machine.
       //
-      const steam_installed = (await deps.find_steam_root ()) !== null;
+      const steam = (await deps.find_steam_root ())?.kind ?? "none";
 
       // Here we are interested in whether there is anything missing from
       // the user's choice. For example, if the user didn't ask for a
@@ -90,11 +86,11 @@ make_find_missing (
       //
       const missing =
         (await deps.shortcuts.missing (choice)) ||
-        (choice.steam && steam_installed && await deps.library.missing ());
+        (choice.steam && steam !== "none" && await deps.library.missing ());
 
       return {
         kind:  "done",
-        value: {missing: missing ? "some" : "none", steam_installed},
+        value: {missing: missing ? "some" : "none", steam},
       };
     }
     catch (e)
@@ -165,7 +161,7 @@ apply (deps: shortcuts_deps,
     if (choice.steam)
       r = await deps.library.add (root);
     else if (off.steam)
-      r = await deps.library.remove ();
+      r = await deps.library.remove (root);
 
     // At this point the ordinary shortcuts have already been dealt with.
     // A failure here may leave the user's choice partially applied, which
@@ -173,7 +169,9 @@ apply (deps: shortcuts_deps,
     // responsibility to keep the change pending until we manage to do
     // everything we were asked to do.
     //
-    return r.kind === "done" ? null : steam_running;
+    const l = classify_library (r);
+
+    return l === null ? null : {kind: "failed", failure: l};
   }
   catch (e)
   {

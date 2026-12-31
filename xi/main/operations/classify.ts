@@ -4,6 +4,7 @@ import type {
 
 import type {
   cdn_error,
+  library_result,
   steam_error,
   tree_error,
 } from "../core/contract";
@@ -264,5 +265,16 @@ classify_steam (e: steam_error): failure
     case "timeout":
     case "other":
       return {code: "XI-2000", class: "network"};
+  }
+}
+
+export function
+classify_library (r: library_result): failure | null
+{
+  switch (r.kind)
+  {
+    case "done":           return null;
+    case "steam_running":  return {code: "XI-6001", class: "other"};
+    case "access_refused": return {code: "XI-6002", class: "other"};
   }
 }

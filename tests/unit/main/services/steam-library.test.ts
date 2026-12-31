@@ -39,8 +39,17 @@ import {
 } from "../../../../xi/main/services/steam-library";
 
 import type {
+  flatpak_access,
+  flatpak_change,
+} from "../../../../xi/main/platform/flatpak";
+
+import type {
   steam_process,
 } from "../../../../xi/main/platform/steam-process";
+
+import type {
+  steam_root,
+} from "../../../../xi/main/platform/steam-root";
 
 import type {
   client_art,
@@ -111,31 +120,56 @@ make_steam (running: boolean,
       },
       shutdown: (r): Promise<void> =>
       {
-        calls.push (`shutdown ${r}`);
+        calls.push (`shutdown ${r.path}`);
         asked = true;
         return Promise.resolve ();
       },
       start: (r, c): Promise<void> =>
       {
-        calls.push (c === null ? `start ${r}` : `start ${r} ${c}`);
+        calls.push (c === null ? `start ${r.path}` : `start ${r.path} ${c}`);
         return Promise.resolve ();
       },
     },
   };
 }
 
+const access = ["/data/xi", "/config/Xi"];
+
+function
+make_flatpak (calls: string[],
+              result: flatpak_change = "changed"): flatpak_access
+{
+  return {
+    grant: (dirs): Promise<flatpak_change> =>
+    {
+      calls.push (`grant ${dirs.join (" ")}`);
+      return Promise.resolve (result);
+    },
+    revoke: (dirs): Promise<flatpak_change> =>
+    {
+      calls.push (`revoke ${dirs.join (" ")}`);
+      return Promise.resolve (result);
+    },
+  };
+}
+
 function
 make_library (s: fake_steam,
-              started_by_steam = false): file_steam_library
+              started_by_steam = false,
+              kind: steam_root["kind"] = "native",
+              flatpak: flatpak_access = make_flatpak (s.calls))
+  : file_steam_library
 {
   const io: steam_library_io = {
     xi,
     icons:           join (base, "icons"),
     art,
-    find_steam_root: () => Promise.resolve (steam),
+    find_steam_root: () => Promise.resolve ({path: steam, kind}),
     process:         s.process,
     started_by_steam,
     wait:            () => Promise.resolve (),
+    flatpak,
+    access,
   };
 
   return new file_steam_library (io);
@@ -267,7 +301,7 @@ describe ("adding", () =>
 
     const s = make_steam (true, 2);
 
-    expect (await make_library (s).remove ()).toEqual ({kind: "done"});
+    expect (await make_library (s).remove (root)).toEqual ({kind: "done"});
     expect (s.calls.filter ((c) => c !== "running")).toEqual (
       [`shutdown ${steam}`, `start ${steam}`]);
   });
@@ -349,7 +383,7 @@ describe ("removing and missing", () =>
       LaunchOptions: o.string ("LaunchOptions") ?? "",
     })), mine]);
 
-    expect (await l.remove ()).toEqual ({kind: "done"});
+    expect (await l.remove (root)).toEqual ({kind: "done"});
     expect ((await read_entries ()).map ((o) => o.string ("LaunchOptions")))
       .toEqual (["-mine"]);
     expect (await readdir (grid ())).toEqual ([]);
@@ -382,10 +416,12 @@ describe ("removing and missing", () =>
       process:          make_steam (true).process,
       started_by_steam: false,
       wait:             (): Promise<void> => Promise.resolve (),
+      flatpak:          make_flatpak ([]),
+      access,
     });
 
     expect (await l.add (root)).toEqual ({kind: "done"});
-    expect (await l.remove ()).toEqual ({kind: "done"});
+    expect (await l.remove (root)).toEqual ({kind: "done"});
     expect (await l.missing ()).toBe (false);
   });
 });
@@ -402,4 +438,98 @@ test ("an app id is the CRC-32 with its high bit set, kept signed", () =>
 
   expect (id).toBeLessThan (0);
   expect (id >>> 0).toBe (c + 0x80000000);
+});
+
+describe ("a Flatpak's Steam", () =>
+{
+  const extracted = "APPIMAGE_EXTRACT_AND_RUN=1 %command% --play";
+
+  test ("access first, then entries that extract the AppImage", async () =>
+  {
+    const s = make_steam (false);
+
+    expect (await make_library (s, false, "flatpak").add (root))
+      .toEqual ({kind: "done"});
+    expect (s.calls[0]).toBe (`grant ${access.join (" ")} ${root}`);
+    expect ((await read_entries ()).map ((o) => o.string ("LaunchOptions")))
+      .toEqual ([`${extracted} iw4x`, `${extracted} iw4x-mm`]);
+  });
+
+  test ("refused access changes nothing", async () =>
+  {
+    const s = make_steam (true);
+    const l = make_library (s, false, "flatpak",
+                            make_flatpak (s.calls, "failed"));
+
+    expect (await l.add (root)).toEqual ({kind: "access_refused"});
+    expect (s.calls).toEqual ([`grant ${access.join (" ")} ${root}`]);
+    expect (await readdir (join (steam, "userdata", "123", "config")))
+      .toEqual ([]);
+  });
+
+  test ("a new grant restarts a running Steam", async () =>
+  {
+    await make_library (make_steam (false), false, "flatpak").add (root);
+
+    const s = make_steam (true, 2);
+
+    expect (await make_library (s, false, "flatpak").add (root))
+      .toEqual ({kind: "done"});
+    expect (s.calls.filter ((c) => c.startsWith ("shutdown") ||
+                                   c.startsWith ("start"))).toEqual (
+      [`shutdown ${steam}`,
+       `start ${steam} ${join (root, "linux", "companion")}`]);
+  });
+
+  test ("access already there leaves a running Steam alone", async () =>
+  {
+    await make_library (make_steam (false), false, "flatpak").add (root);
+
+    const s = make_steam (true);
+    const l = make_library (s, false, "flatpak",
+                            make_flatpak (s.calls, "unchanged"));
+
+    expect (await l.add (root)).toEqual ({kind: "done"});
+    expect (s.calls).toEqual ([`grant ${access.join (" ")} ${root}`]);
+  });
+
+  test ("removing takes the entries, then the access", async () =>
+  {
+    await make_library (make_steam (false), false, "flatpak").add (root);
+
+    const s = make_steam (false);
+
+    expect (await make_library (s, false, "flatpak").remove (root))
+      .toEqual ({kind: "done"});
+    expect (await read_entries ()).toEqual ([]);
+    expect (s.calls.at (-1)).toBe (`revoke ${access.join (" ")} ${root}`);
+  });
+
+  test ("access that won't go back is told", async () =>
+  {
+    const s = make_steam (false);
+    const l = make_library (s, false, "flatpak",
+                            make_flatpak (s.calls, "failed"));
+
+    expect (await l.remove (root)).toEqual ({kind: "access_refused"});
+  });
+
+  test ("either Steam's entries are ours to remove", async () =>
+  {
+    await make_library (make_steam (false), false, "flatpak").add (root);
+    await make_library (make_steam (false)).remove (root);
+
+    expect (await read_entries ()).toEqual ([]);
+  });
+
+  test ("a native Steam is given no access", async () =>
+  {
+    const s = make_steam (false);
+
+    await make_library (s).add (root);
+    await make_library (s).remove (root);
+
+    expect (s.calls.some ((c) => c.startsWith ("grant") ||
+                                 c.startsWith ("revoke"))).toBe (false);
+  });
 });

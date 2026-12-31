@@ -279,11 +279,11 @@ present (s: state): view | null
       // the view.
       //
       return {
-        kind:            p.kind,
-        choice:          {desktop: p.choice.desktop,
-                          menu:    p.choice.menu,
-                          steam:   p.choice.steam},
-        steam_installed: p.steam_installed,
+        kind:   p.kind,
+        choice: {desktop: p.choice.desktop,
+                 menu:    p.choice.menu,
+                 steam:   p.choice.steam},
+        steam:  p.steam,
       };
     }
 
@@ -707,7 +707,7 @@ present_ready (f: ready_fields): ready_view_fields
     // What we currently know about the presence of Steam determines
     // how the renderer can present the Steam shortcut choice.
     //
-    steam_installed:   f.steam_installed,
+    steam:             f.steam,
 
     // The check for missing shortcuts is performed separately and may
     // not have completed yet. Pass on its current status so that the

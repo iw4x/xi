@@ -38,8 +38,16 @@ import type {
 } from "../platform/atomic-file";
 
 import type {
+  flatpak_access,
+} from "../platform/flatpak";
+
+import type {
   steam_process,
 } from "../platform/steam-process";
+
+import type {
+  steam_root,
+} from "../platform/steam-root";
 
 import type {
   client_id,
@@ -121,11 +129,51 @@ export interface steam_library_io
   readonly icons: string;
 
   readonly art:              (c: client_id) => client_art;
-  readonly find_steam_root:  () => Promise<string | null>;
+  readonly find_steam_root:  () => Promise<steam_root | null>;
   readonly process:          steam_process;
   readonly started_by_steam: boolean;
   readonly wait:             (ms: number) => Promise<void>;
   readonly ops?:             atomic_ops;
+  readonly flatpak:          flatpak_access;
+  readonly access:           readonly string[];
+}
+
+const flatpak_launch = "APPIMAGE_EXTRACT_AND_RUN=1 %command%";
+
+function
+launch_options_of (c: client_info, kind: steam_root["kind"]): string
+{
+  const play = `${play_argument} ${c.id}`;
+
+  // Running an AppImage normally involves mounting its filesystem using
+  // FUSE, which we cannot necessarily do from within Steam's Flatpak
+  // sandbox. Fortunately, the AppImage runtime has provisions for this
+  // and can extract the filesystem to a temporary directory and run the
+  // application from there.
+  //
+  // Note that the environment variable has to precede the command itself
+  // (which Steam substitutes for %command%), with our arguments following
+  // it.
+  //
+  return kind === "flatpak" ? `${flatpak_launch} ${play}` : play;
+}
+
+function
+launched_by_us (o: vdf_object, c: client_info): boolean
+{
+  const l = o.string ("LaunchOptions");
+
+  // We use the launch options to recognize a shortcut that we have
+  // previously created for this client. Account for both forms since the
+  // user may have switched between the native and Flatpak installations
+  // of Steam since the shortcut was created.
+  //
+  // @@ For now we require an exact match. If the user has subsequently
+  //    added some arguments, we will no longer recognize
+  //    the shortcut as ours.
+  //
+  return l === launch_options_of (c, "native") ||
+         l === launch_options_of (c, "flatpak");
 }
 
 // Steam may take a little time to exit after having been asked to do
@@ -202,18 +250,19 @@ export class file_steam_library implements steam_library
 
   async add (root: string): Promise<library_result>
   {
-    // Put the icons in place before doing anything to the library.
-    // The paths we are going to put into the entries are absolute
-    // paths into this directory and are the same for every account.
+    // Put the icons in place before doing anything to the library. We
+    // are going to use absolute paths to these files in the shortcuts
+    // and there is no reason to maintain a separate copy for each Steam
+    // account.
     //
-    // Since the directory belongs to Xi, we can populate it without
-    // coordinating with Steam. If we end up being unable to change
-    // the library, there is no harm in having these files here and
-    // they will be available the next time we try.
+    // Since this directory belongs to Xi, we can populate it without
+    // coordinating with Steam. Should we end up being unable to change
+    // the library, there is little harm in leaving the icons here for
+    // the next attempt.
     //
-    // Note that updating an existing icon here does not by itself
-    // warrant taking Steam down. At worst Steam will continue to
-    // display a cached copy of the old icon for a little longer.
+    // Note that replacing an existing icon does not by itself warrant
+    // taking Steam down. At worst, Steam will continue displaying a
+    // cached copy of the old icon for a little longer.
     //
     await mkdir (this.#io.icons, {recursive: true});
 
@@ -225,41 +274,132 @@ export class file_steam_library implements steam_library
                           0o644);
     }
 
-    // From this point on we are dealing with files that belong to Steam
-    // and whose contents may have been modified since we last added an
-    // entry to the library. We want to make the change using whatever
-    // state we find on disk at the time of the operation.
+    // See if there is a Steam installation whose library we can change.
+    // We defer finding the installation until we need it since the user
+    // may have installed or removed Steam since Xi was started.
     //
-    // We leave this part to change() and supply the function that adds
-    // the entry to an account's existing list. Note that we capture root
-    // here since the entry needs to refer to this particular installation
-    // of IW4x.
+    // It is perfectly legitimate to have no suitable Steam installation
+    // on the machine, so treat this as having nothing to do.
     //
-    // We supply the companion directory separately since there is some
-    // work associated with adding an installation to the Steam library
-    // that needs to be carried out outside the account's list of entries.
+    const steam = await this.#io.find_steam_root ();
+
+    if (steam === null)
+      return {kind: "done"};
+
+    // In the case of a Flatpak installation, the paths we are about to
+    // put into the shortcuts refer to files outside Steam's sandbox.
+    // Before adding the shortcuts, make sure Steam will actually be
+    // able to get to these files when the user tries to launch one of
+    // them.
     //
-    return this.#change ((l) => this.#add (l, root),
-                         join (root, "linux", "companion"));
+    // Some of these directories are associated with Xi itself and are
+    // common to all game installations. The game directory, on the other
+    // hand, depends on where the user chose to install IW4x and so has
+    // to be supplied separately for each installation.
+    //
+    // There is nothing corresponding to this step for a native Steam
+    // installation since Steam already has access to these files under
+    // the user's normal filesystem permissions.
+    //
+    const access = steam.kind === "flatpak"
+      ? await this.#io.flatpak.grant ([...this.#io.access, root])
+      : "unchanged";
+
+    // Bail out if we couldn't arrange for Steam to have access to the
+    // installation. Otherwise we would potentially leave the user with
+    // shortcuts that appear perfectly usable in Steam's library but
+    // fail to launch.
+    //
+    if (access === "failed")
+      return {kind: "access_refused"};
+
+    // From this point on we are dealing with files that belong to Steam.
+    // Their contents may have changed since the last time we added an
+    // installation to the library (the user may have added some shortcuts
+    // of their own in the meantime, for example).
+    //
+    // We leave it to change() to obtain the current contents of each
+    // account's library and arrange for the modified contents to be
+    // written back. All we need to supply here is the function that
+    // determines what the new contents should be. Note that we capture
+    // the installation directory here since the shortcuts need to refer
+    // to this particular installation of IW4x.
+    //
+    // Pass the companion directory separately since some of the work
+    // associated with adding the installation takes place outside the
+    // account's list of shortcuts.
+    //
+    // Note that a successful change to the Flatpak override may warrant
+    // restarting Steam in its own right. An existing Steam process still
+    // runs with the permissions it was given at startup, so we need to
+    // account for this in change() regardless of whether there is anything
+    // left to change in the library itself.
+    //
+    // @@ Should we undo the filesystem grants if we subsequently find
+    //    that we cannot change the library? Doing so would require knowing
+    //    which grants we actually introduced as part of this operation.
+    //
+    return this.#change (steam,
+                         (l) => this.#add (l, root, steam.kind),
+                         join (root, "linux", "companion"),
+                         access === "changed");
   }
 
-  remove (): Promise<library_result>
+  async remove (root: string): Promise<library_result>
   {
-    // Much of what we need to do when removing an entry from the library
-    // is the same as what we do when adding one. In both cases we need
-    // to get hold of the current on-disk state of the library for each
-    // Steam account before we can establish what its new state should be.
+    // As with adding an installation, it is possible that there is no
+    // longer a Steam installation on the machine. In this case there
+    // is nothing we can do to its library.
     //
-    // Note that there may be entries in an account's library that have
-    // appeared since we last made a change to it. So we want to base
-    // the removal on whatever contents we find at the time of the
-    // operation, preserving the entries that have nothing to do with Xi.
+    const steam = await this.#io.find_steam_root ();
+
+    if (steam === null)
+      return {kind: "done"};
+
+    // Much of what we need to do here is the same as what we do when
+    // adding an installation. In particular, we need to establish what
+    // is currently in each account's library before deciding which of
+    // its entries should go away.
     //
-    // We leave the mechanics of changing the library to change() and
-    // supply a function that describes what we would like to have in
-    // each account's list once the operation is complete.
+    // We could have last seen the library quite some time ago and the
+    // user may have made any number of changes to it since. Have change()
+    // read the current contents and let remove() pick out the entries
+    // that belong to us, leaving the rest of the library intact.
     //
-    return this.#change ((l) => this.#remove (l), null);
+    // There is no companion directory to register as part of this
+    // operation. Nor have we made any changes to Steam's Flatpak
+    // permissions at this point (see below).
+    //
+    const r = await this.#change (steam, (l) => this.#remove (l), null, false);
+
+    // We deliberately leave the filesystem permissions alone until we
+    // have successfully removed the shortcuts. If we couldn't get Steam
+    // to cooperate in changing its library, for example, we don't want
+    // to leave behind shortcuts that can no longer be launched.
+    //
+    // For a native installation we are done at this point.
+    //
+    if (r.kind !== "done" || steam.kind !== "flatpak")
+      return r;
+
+    // Now that we have removed the shortcuts, Steam should no longer
+    // need access to the corresponding installation directory or to
+    // the files in Xi's directories that were used to launch it.
+    //
+    // @@ This assumes there are no other shortcuts that still depend on
+    //    these grants. In particular, the directories in io.access are
+    //    shared between installations and the user could have granted
+    //    access to them independently of Xi. We may need to keep track
+    //    of the grants we introduced and how long we need them for.
+    //
+    // Note that by this point the library has already been changed. If
+    // revoking access fails, report that fact to the caller. There is
+    // no need to put the removed shortcuts back into the library.
+    //
+    return await this.#io.flatpak.revoke ([...this.#io.access, root]) ===
+           "failed"
+      ? {kind: "access_refused"}
+      : r;
   }
 
   async missing (): Promise<boolean>
@@ -277,7 +417,7 @@ export class file_steam_library implements steam_library
     if (steam === null)
       return false;
 
-    for (const l of await read_lists (steam))
+    for (const l of await read_lists (steam.path))
     {
       // We cannot do anything useful with a list that we cannot
       // interpret safely. Treating the clients as missing from such
@@ -320,14 +460,11 @@ export class file_steam_library implements steam_library
   // supplied on a subsequent call need not have the same contents as
   // the one supplied initially.
   //
-  async #change (f: (l: list) => change,
-                 companion: string | null): Promise<library_result>
+  async #change (steam: steam_root,
+                 f: (l: list) => change,
+                 companion: string | null,
+                 restart: boolean): Promise<library_result>
   {
-    const steam = await this.#io.find_steam_root ();
-
-    if (steam === null)
-      return {kind: "done"};
-
     // Before doing anything to Steam, see if any of the files actually
     // need changing. Normally the entries will already be in place,
     // especially if we got here as part of finishing an update of the
@@ -341,9 +478,9 @@ export class file_steam_library implements steam_library
     // discard these documents after figuring out whether there is
     // anything to do.
     //
-    const pending = (await read_lists (steam)).map (f).filter (changes);
+    const pending = (await read_lists (steam.path)).map (f).filter (changes);
 
-    if (pending.length === 0)
+    if (pending.length === 0 && !restart)
       return {kind: "done"};
 
     // There is some work to do. If Steam is running, we would normally
@@ -402,7 +539,7 @@ export class file_steam_library implements steam_library
     // Steam could have written out an entry which we previously
     // thought was missing.
     //
-    for (const c of (await read_lists (steam)).map (f).filter (changes))
+    for (const c of (await read_lists (steam.path)).map (f).filter (changes))
       await this.#apply (c);
 
     // If we had to shut down Steam to make the change to the library,
@@ -513,7 +650,7 @@ export class file_steam_library implements steam_library
   // contain the current IW4x clients. This may involve taking over
   // existing entries installed by the launcher.
   //
-  #add (l: list, root: string): change
+  #add (l: list, root: string, kind: steam_root["kind"]): change
   {
     // Bail out if this is a list that we couldn't interpret safely.
     // In particular, we must never manufacture an empty list in
@@ -581,7 +718,7 @@ export class file_steam_library implements steam_library
         ["Exe",           exe],
         ["StartDir",      dir],
         ["icon",          this.#icon (c)],
-        ["LaunchOptions", `${play_argument} ${c.id}`],
+        ["LaunchOptions", launch_options_of (c, kind)],
       ];
 
       // Try to find an existing entry for this client. We use the
@@ -727,8 +864,7 @@ export class file_steam_library implements steam_library
     //    repurposed, at least for now.
     //
     const ours  = items.filter ((o) => clients.some (
-      (c) => o.string ("AppName") === c.name &&
-             o.string ("LaunchOptions") === `${play_argument} ${c.id}`));
+      (c) => o.string ("AppName") === c.name && launched_by_us (o, c)));
 
     // Leave the document entirely alone if we found nothing to
     // remove. In particular, there is no need to re-number its

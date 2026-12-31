@@ -141,6 +141,7 @@ export interface failure
 //   XI-5002  Unable to start the requested client.
 //   XI-5003  Unable to find a means of running the client on Linux.
 //   XI-6001  Steam failed to exit for a change to its library.
+//   XI-6002  Unable to change the Flatpak Steam's access to Xi's directories.
 //   XI-7000  Unable to start the installed instance of Xi.
 //
 // Once assigned, a code should retain its meaning. In particular, if we
@@ -160,7 +161,7 @@ export type failure_code =
   | "XI-3000" | "XI-3001" | "XI-3002" | "XI-3003" | "XI-3004" | "XI-3005"
   | "XI-4000" | "XI-4001" | "XI-4002" | "XI-4003" | "XI-4004" | "XI-4005"
   | "XI-5001" | "XI-5002" | "XI-5003"
-  | "XI-6001"
+  | "XI-6001" | "XI-6002"
   | "XI-7000";
 
 // The user's choice of shortcuts for the installation.
@@ -178,7 +179,7 @@ export type failure_code =
 // represented separately. For example, we may have recorded that the user
 // wants the game in their Steam library, and they may have since removed
 // Steam from the system. We still want to retain their choice in this case
-// (see steam_installed below).
+// (see steam_installation below).
 //
 export interface shortcut_choice
 {
@@ -186,6 +187,8 @@ export interface shortcut_choice
   readonly menu:    boolean;
   readonly steam:   boolean;
 }
+
+export type steam_installation = "none" | "native" | "flatpak";
 
 // A drive that we can offer as a candidate location for the installation.
 //
@@ -440,13 +443,13 @@ export interface ready_fields
   //
   readonly shortcuts: shortcut_choice;
 
-  // Whether we found an installation of Steam on the system.
+  // Which installation of Steam we found on the system, if any.
   //
   // This is used by the renderer to establish whether it makes sense to
   // offer the user the choice of adding the game to their Steam library.
   //
   // Note that it is possible for shortcuts.steam to be true and
-  // steam_installed to be false. For example, Steam may have been removed
+  // steam to be "none". For example, Steam may have been removed
   // from the system since we recorded the choice. There is no inconsistency
   // in the view in this case.
   //
@@ -455,7 +458,7 @@ export interface ready_fields
   // removed by the time the user confirms a change to their shortcuts.
   // The operation performing the change has to deal with this possibility.
   //
-  readonly steam_installed: boolean;
+  readonly steam: steam_installation;
 
   // What we currently know about the presence on the system of the shortcuts
   // that the user has chosen for the installation.
@@ -881,12 +884,12 @@ export type main_view =
   // select one on account of Steam being absent from the system.
   //
   // We need to distinguish these cases when presenting the control.
-  // This is why steam_installed is provided independently of the
+  // This is why steam is provided independently of the
   // current choice.
   //
-  | {readonly kind:            "shortcuts";
-     readonly choice:          shortcut_choice;
-     readonly steam_installed: boolean}
+  | {readonly kind:   "shortcuts";
+     readonly choice: shortcut_choice;
+     readonly steam:  steam_installation}
 
   // We are committing to the installation described by the choices
   // made during onboarding.

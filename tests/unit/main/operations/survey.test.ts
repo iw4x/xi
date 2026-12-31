@@ -13,6 +13,10 @@ import type {
 } from "../../../../xi/main/core/contract";
 
 import type {
+  steam_root,
+} from "../../../../xi/main/platform/steam-root";
+
+import type {
   failure,
 } from "../../../../xi/shared/view";
 
@@ -21,7 +25,7 @@ const d: found_drive = {label: "Home", mount: "/home", root: "/home/u/G",
 
 async function
 survey (drives: Promise<readonly found_drive[]>,
-        steam: Promise<string | null>): Promise<survey_value | failure>
+        steam: Promise<steam_root | null>): Promise<survey_value | failure>
 {
   const f = make_survey ({list_drives:     () => drives,
                           find_steam_root: () => steam});
@@ -40,17 +44,24 @@ survey (drives: Promise<readonly found_drive[]>,
 test ("the drives, and Steam", async () =>
 {
   expect (await survey (Promise.resolve ([d]),
-                        Promise.resolve ("/s"))).toEqual (
-    {drives: [d], steam_installed: true});
+                        Promise.resolve ({path: "/s", kind: "native"})))
+    .toEqual ({drives: [d], steam: "native"});
+});
+
+test ("a Flatpak's Steam is told apart", async () =>
+{
+  expect (await survey (Promise.resolve ([d]),
+                        Promise.resolve ({path: "/s", kind: "flatpak"})))
+    .toMatchObject ({steam: "flatpak"});
 });
 
 test ("no Steam, and Steam that can't be found, are no Steam", async () =>
 {
   expect (await survey (Promise.resolve ([d]), Promise.resolve (null)))
-    .toMatchObject ({steam_installed: false});
+    .toMatchObject ({steam: "none"});
   expect (await survey (Promise.resolve ([d]),
                         Promise.reject (new Error ("x"))))
-    .toMatchObject ({steam_installed: false});
+    .toMatchObject ({steam: "none"});
 });
 
 test ("drives that can't be listed fail the survey", async () =>

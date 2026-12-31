@@ -27,6 +27,10 @@ import type {
 } from "../../../../xi/main/core/contract";
 
 import type {
+  steam_root,
+} from "../../../../xi/main/platform/steam-root";
+
+import type {
   failure,
   shortcut_choice,
 } from "../../../../xi/shared/view";
@@ -39,7 +43,7 @@ interface fake
 
 interface fake_options
 {
-  readonly steam?:          string | null;
+  readonly steam?:          steam_root | null;
   readonly desktop_missing?: boolean;
   readonly library_missing?: boolean;
   readonly library?:        library_result;
@@ -88,9 +92,9 @@ make_fake (o: fake_options = {}): fake
           calls.push (`add ${root}`);
           return Promise.resolve (o.library ?? {kind: "done"});
         },
-        remove: (): Promise<library_result> =>
+        remove: (r): Promise<library_result> =>
         {
-          calls.push ("remove library");
+          calls.push (`remove library ${r}`);
           return Promise.resolve (o.library ?? {kind: "done"});
         },
         missing: (): Promise<boolean> =>
@@ -100,7 +104,7 @@ make_fake (o: fake_options = {}): fake
         },
       },
       find_steam_root: () => Promise.resolve (
-        o.steam === undefined ? "/steam" : o.steam),
+        o.steam === undefined ? {path: "/steam", kind: "native"} : o.steam),
       store: {
         load:   () => Promise.reject (new Error ("no load")),
         commit: (r: record): Promise<commit_result> =>
@@ -167,7 +171,17 @@ describe ("find_missing", () =>
     const v = settled (await make_find_missing (f.deps) (menu, sig,
                                                          () => {}));
 
-    expect (v).toEqual ({missing: "none", steam_installed: true});
+    expect (v).toEqual ({missing: "none", steam: "native"});
+    expect (f.calls).not.toContain ("library missing");
+  });
+
+  test ("a Flatpak's Steam is told", async () =>
+  {
+    const f = make_fake ({steam: {path: "/steam", kind: "flatpak"}});
+    const v = settled (await make_find_missing (f.deps) (menu, sig,
+                                                         () => {}));
+
+    expect (v).toEqual ({missing: "none", steam: "flatpak"});
     expect (f.calls).not.toContain ("library missing");
   });
 
@@ -176,7 +190,7 @@ describe ("find_missing", () =>
     const f = make_fake ({steam: null});
 
     expect (settled (await make_find_missing (f.deps) (menu, sig, () => {})))
-      .toEqual ({missing: "none", steam_installed: false});
+      .toEqual ({missing: "none", steam: "none"});
   });
 });
 
@@ -223,6 +237,15 @@ describe ("finish", () =>
     expect (f.calls.some ((c) => c.startsWith ("commit"))).toBe (false);
   });
 
+  test ("refused access is XI-6002, uncommitted", async () =>
+  {
+    const f = make_fake ({library: {kind: "access_refused"}});
+
+    expect (settled (await make_finish (f.deps) (pending, sig, () => {})))
+      .toEqual ({code: "XI-6002", class: "other"});
+    expect (f.calls.some ((c) => c.startsWith ("commit"))).toBe (false);
+  });
+
   test.each ([
     {what: "a shortcut that can't be made",
      o:    {make_error: Object.assign (new Error ("x"), {code: "EACCES"})}},
@@ -257,7 +280,7 @@ describe ("change_shortcuts", () =>
       "commit - menu - pending",
       "remove desktop -",
       `make - menu ${installed.root}`,
-      "remove library",
+      `remove library ${installed.root}`,
       "commit - menu - made",
     ]);
   });
@@ -274,7 +297,8 @@ describe ("change_shortcuts", () =>
       {installation: off, choice: {...menu, steam: true}}, sig, () => {});
 
     expect (f.calls).toContain ("remove - -");
-    expect (f.calls).not.toContain ("remove library");
+    expect (f.calls.some ((c) => c.startsWith ("remove library")))
+      .toBe (false);
   });
 
   test ("a first commit that fails changes nothing", async () =>

@@ -24,6 +24,10 @@ import {
   node_steam_root_io,
 } from "./steam-root";
 
+import type {
+  steam_root,
+} from "./steam-root";
+
 // The Steam process management functionality.
 //
 // The reason we need to concern ourselves with the Steam process at all is
@@ -48,8 +52,8 @@ export interface steam_process
   // In particular, the caller must establish that Steam has actually
   // exited before proceeding with any changes to its files.
   //
-  shutdown (root: string): Promise<void>;
-  start (root: string, companion: string | null): Promise<void>;
+  shutdown (s: steam_root): Promise<void>;
+  start (s: steam_root, companion: string | null): Promise<void>;
 }
 
 // The system-specific part of the implementation. Keeping this separate
@@ -89,7 +93,7 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
   //
   type program_line = {file: string; args: string[]};
 
-  const program = async (root: string): Promise<program_line | null> =>
+  const program = async (s: steam_root): Promise<program_line | null> =>
   {
     // On Windows we know where the executable is supposed to be relative
     // to the installation root. There doesn't seem to be much point in
@@ -97,21 +101,16 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // start it anyway.
     //
     if (io.platform === "win32")
-      return {file: path.join (root, "steam.exe"), args: []};
+      return {file: path.join (s.path, "steam.exe"), args: []};
 
-    // If we found Steam under the Flatpak application's data directory,
-    // then presumably this is the Flatpak installation of Steam and we
-    // should start it in much the same way as the desktop would.
+    // If this is the Flatpak installation of Steam, then we should start
+    // it in much the same way as the desktop would.
     //
     // Note that the user may have a system-wide Steam installation in
     // addition to the Flatpak one. This is why we need to make this
     // determination before looking for steam in PATH.
     //
-    // @@ Should we establish this when discovering the Steam root and
-    //    carry the kind of installation along with it? For now we infer
-    //    it from the location of the root.
-    //
-    if (root.includes (`/${flatpak}/`))
+    if (s.kind === "flatpak")
       return {file: "flatpak", args: ["run", flatpak]};
 
     // For a regular Linux installation we would prefer to go through the
@@ -149,17 +148,17 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // the caller to deal with the fact that we couldn't come up with a
     // command line.
     //
-    const sh = path.join (root, "steam.sh");
+    const sh = path.join (s.path, "steam.sh");
     return await io.executable (sh) ? {file: sh, args: []} : null;
   };
 
-  const run = async (root: string, args: readonly string[]): Promise<void> =>
+  const run = async (s: steam_root, args: readonly string[]): Promise<void> =>
   {
     // Figure out how to run Steam anew for each invocation. In particular,
     // there is no requirement that the caller use the same installation
     // root for every invocation of this function.
     //
-    const p = await program (root);
+    const p = await program (s);
 
     // At this point we have been asked to do something that requires
     // invoking Steam. So the inability to find a suitable program is an
@@ -167,7 +166,7 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // which is a perfectly valid answer to running()).
     //
     if (p === null)
-      throw new Error (`no way to run the Steam in ${root}`);
+      throw new Error (`no way to run the Steam in ${s.path}`);
 
     // The order here matters. The arguments supplied by program() get us
     // as far as invoking Steam itself, and the rest are for Steam. For
@@ -271,13 +270,13 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
     // instance to shut down. This gives Steam an opportunity to write
     // out the very file we are interested in before it exits.
     //
-    shutdown: (root) => run (root, ["-shutdown"]),
+    shutdown: (s) => run (s, ["-shutdown"]),
 
     // Starting Steam normally amounts to invoking it without any further
     // arguments. In particular, we leave it to Steam to restore whatever
     // session it had before we asked it to exit.
     //
-    start: async (root, companion): Promise<void> =>
+    start: async (s, companion): Promise<void> =>
     {
       // Normally there isn't much to starting Steam again. We invoke it
       // without any arguments and leave it to Steam to restore whatever
@@ -319,9 +318,9 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
       //    have a way of passing the Steam command we have resolved to the
       //    companion executable?
       //
-      if (companion !== null              &&
-          io.platform !== "win32"         &&
-          !root.includes (`/${flatpak}/`) &&
+      if (companion !== null      &&
+          io.platform !== "win32" &&
+          s.kind === "native"     &&
           await io.executable (companion))
       {
         // The --steam option gets the companion executable to do the
@@ -342,7 +341,7 @@ make_steam_process (io: steam_process_io = node_steam_process_io)
       // Start Steam the usual way. The absence of Companion at this point
       // has no bearing on whether Steam itself needs to be started again.
       //
-      await run (root, []);
+      await run (s, []);
     },
   };
 }

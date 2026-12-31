@@ -110,11 +110,16 @@ import {
 } from "./main/platform/drives";
 
 import {
+  make_flatpak_access,
+} from "./main/platform/flatpak";
+
+import {
   make_steam_process,
 } from "./main/platform/steam-process";
 
 import {
   find_steam_root,
+  flatpak_sandboxed,
 } from "./main/platform/steam-root";
 
 import {
@@ -247,6 +252,10 @@ import type {
 import type {
   client_art,
 } from "./main/services/steam-library";
+
+import type {
+  steam_root,
+} from "./main/platform/steam-root";
 
 // The composition root of the main process. This is where we put together
 // the actual implementation of Xi using the interfaces that the rest of the
@@ -391,7 +400,11 @@ function
 data_home (p: platform): string
 {
   const env = process.env;
-  const d   = p === "win32" ? env["LOCALAPPDATA"] : env["XDG_DATA_HOME"];
+
+  if (p !== "win32" && flatpak_sandboxed (env))
+    return join (homedir (), ".local", "share");
+
+  const d = p === "win32" ? env["LOCALAPPDATA"] : env["XDG_DATA_HOME"];
 
   // Respect the location configured for the user, if any. In particular,
   // an empty XDG_DATA_HOME has the same meaning as an unset one.
@@ -1374,7 +1387,16 @@ main (): Promise<void>
   }
 
   const p         = current_platform ();
+  const flatpak   = p === "linux" && flatpak_sandboxed (process.env);
   const installed = join (data_home (p), "xi", "Xi.AppImage");
+
+  if (flatpak)
+  {
+    const d = join (homedir (), ".config", app.getName ());
+
+    app.setPath ("userData", d);
+    app.setAppLogsPath (join (d, "logs"));
+  }
 
   // Before we get much further we need to establish in what capacity
   // we are running. In particular, on Linux the same executable ends
@@ -1423,6 +1445,7 @@ main (): Promise<void>
     p,
     p === "linux" &&
     mode.kind === "installed" &&
+    !flatpak &&
     process.env["APPIMAGE"] !== undefined
       ? real_path (installed)
       : null,
@@ -1841,7 +1864,7 @@ main (): Promise<void>
     // lifetime of Xi. The state of the Steam installation when we
     // started Xi is of little interest by then.
     //
-    find_steam_root:  (): Promise<string | null> => find_steam_root (),
+    find_steam_root:  (): Promise<steam_root | null> => find_steam_root (),
     process:          make_steam_process (),
 
     // There is a complication when Xi itself was started by Steam.
@@ -1857,6 +1880,8 @@ main (): Promise<void>
     //
     started_by_steam: process.env["SteamGameId"] !== undefined,
     wait:             (ms): Promise<void> => sleep (ms),
+    flatpak:          make_flatpak_access (),
+    access:           [join (data_home (p), "xi"), user_data],
   });
 
   // Supply the implementation of installing Xi itself, if applicable
@@ -1981,7 +2006,7 @@ main (): Promise<void>
       // the Steam library service above.
       //
       started_by_steam: process.env["SteamGameId"] !== undefined,
-      find_steam_root:  (): Promise<string | null> => find_steam_root (),
+      find_steam_root:  (): Promise<steam_root | null> => find_steam_root (),
 
       // Some of the filesystem queries made by the launcher are
       // probes for a potentially usable facility on the system.

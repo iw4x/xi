@@ -19,6 +19,10 @@ import type {
 } from "../../../../xi/main/operations/launch";
 
 import type {
+  steam_root,
+} from "../../../../xi/main/platform/steam-root";
+
+import type {
   client,
 } from "../../../../xi/shared/view";
 
@@ -28,6 +32,7 @@ interface system
   files?:            readonly string[];
   protons?:          readonly string[];
   steam?:            string | null;
+  kind?:             "native" | "flatpak";
   deck?:             boolean;
   started_by_steam?: boolean;
   wine?:             string | null;
@@ -94,8 +99,10 @@ make_fake (y: system): fake
       log:              {debug: ignore, info: ignore, warn: ignore,
                          error: ignore},
 
-      find_steam_root: (): Promise<string | null> => Promise.resolve (
-        y.steam === undefined ? steam : y.steam),
+      find_steam_root: (): Promise<steam_root | null> => Promise.resolve (
+        y.steam === null
+          ? null
+          : {path: y.steam ?? steam, kind: y.kind ?? "native"}),
       exists:          (p): Promise<boolean> =>
         Promise.resolve (files.has (p)),
       list:            (): Promise<readonly string[]> => Promise.resolve (
@@ -403,13 +410,15 @@ describe ("Proton", () =>
     const flatpak = "/home/u/.var/app/com.valvesoftware.Steam/.local/share/" +
                     "Steam";
     const f = make_fake ({steam: flatpak,
+                          kind: "flatpak",
                           companion: true,
                           files: [`${flatpak}/steamapps/common/Proton 9.0/` +
                                   "proton"]});
 
     expect (await launch (f)).toEqual (done);
     expect (f.log).not.toContain ("companion?");
-    expect (f.log).toContain ("start steam");
+    expect (f.log).toContain ("start flatpak run com.valvesoftware.Steam");
+    expect (f.log).not.toContain ("start steam");
   });
 
   const three = "tries Steam three times on the Deck, then starts anyway";

@@ -1149,6 +1149,21 @@ input.invalid
   font-size: 13px;
 }
 
+.switches.consent
+{
+  padding: 16px 18px;
+}
+
+.switches.consent p
+{
+  margin: 0 0 6px;
+}
+
+.switches.consent .dialog-actions
+{
+  margin-top: 14px;
+}
+
 .toggle
 {
   display: flex;

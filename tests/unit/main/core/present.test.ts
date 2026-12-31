@@ -94,7 +94,7 @@ const ready: ready_fields = {
                     releases: [{id: make_release_id (7), entry: newer},
                                {id: make_release_id (8), entry: older}]},
   missing:         {status: "none", op: null},
-  steam_installed: true,
+  steam: "native",
 };
 
 const planned = {session: ss, account: "user", depots: [], depot_size: 0};
@@ -179,7 +179,7 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
                        channel:         "stable",
                        resolved:        {target: installation.target,
                                          size:   50},
-                       steam_installed: true,
+                       steam: "native",
                        drives:          [{id:        make_drive_id (4),
                                           label:     "Data",
                                           mount:     "D:\\",
@@ -194,7 +194,7 @@ const phases: {readonly [k in phase["kind"]]: Extract<phase, {kind: k}>} = {
                        channel:         "stable",
                        resolved:        {target: installation.target,
                                          size:   50},
-                       steam_installed: false,
+                       steam: "none",
                        drive:           {id:        make_drive_id (4),
                                          label:     "Data",
                                          mount:     "D:\\",
@@ -323,7 +323,7 @@ test ("the ready view shows the installation and its history", () =>
     installed:         "r7",
     held:              null,
     shortcuts:         {desktop: true, menu: false, steam: true},
-    steam_installed:   true,
+    steam:   "native",
     missing_shortcuts: "none",
     history:           {kind:     "loaded",
                         releases: [{id:           "r7",

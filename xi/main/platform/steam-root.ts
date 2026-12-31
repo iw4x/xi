@@ -19,6 +19,10 @@ import {
   promisify,
 } from "node:util";
 
+import type {
+  steam_installation,
+} from "../../shared/view";
+
 // Locate the Steam directory for the purposes of maintaining the Steam
 // library entries. What we are interested in here is the directory under
 // which Steam keeps the per-account data (userdata/), since this is where
@@ -37,8 +41,9 @@ import {
 //
 export interface steam_root_io
 {
-  readonly platform: NodeJS.Platform;
-  readonly home:     string;
+  readonly platform:  NodeJS.Platform;
+  readonly home:      string;
+  readonly sandboxed: boolean;
 
   // Return the data of the specified registry value or null if we were
   // unable to obtain it.
@@ -51,6 +56,26 @@ export interface steam_root_io
 }
 
 const flatpak = "com.valvesoftware.Steam";
+
+export interface steam_root
+{
+  readonly path: string;
+  readonly kind: Exclude<steam_installation, "none">;
+}
+
+export function
+flatpak_sandboxed (env: Readonly<Record<string, string | undefined>>): boolean
+{
+  // If we were started by the Flatpak version of Steam, then chances are
+  // we are running inside Steam's sandbox and our view of the filesystem
+  // is that of Steam itself.
+  //
+  // Note that we check for Steam's application ID here since being inside
+  // an arbitrary Flatpak sandbox tells us little about how Steam is
+  // installed or which directories it has access to.
+  //
+  return env["FLATPAK_ID"] === flatpak;
+}
 
 // Return the prospective Steam directories in the order of preference.
 // The caller will establish whether any of them is suitable for what we
@@ -152,7 +177,7 @@ candidates (io: steam_root_io): Promise<string[]>
 //
 export async function
 find_steam_root (io: steam_root_io = node_steam_root_io)
-  : Promise<string | null>
+  : Promise<steam_root | null>
 {
   // Use the path semantics of the platform we are probing. In particular,
   // using the host's path implementation here would make the Windows
@@ -178,7 +203,13 @@ find_steam_root (io: steam_root_io = node_steam_root_io)
     // the library entries will have to examine its contents anyway.
     //
     if (await io.directory (path.join (d, "userdata")))
-      return d;
+    {
+      const kind = io.sandboxed || d.includes (`/${flatpak}/`)
+        ? "flatpak"
+        : "native";
+
+      return {path: d, kind};
+    }
   }
 
   // We couldn't find an initialized Steam installation at any of the
@@ -246,8 +277,9 @@ parse_reg_query (stdout: string, name: string): string | null
 }
 
 export const node_steam_root_io: steam_root_io = {
-  platform: process.platform,
-  home:     homedir (),
+  platform:  process.platform,
+  home:      homedir (),
+  sandboxed: flatpak_sandboxed (process.env),
 
   registry: async (key, name) =>
   {

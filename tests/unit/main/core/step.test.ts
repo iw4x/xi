@@ -45,6 +45,7 @@ import {
 
 import type {
   sign_in_failure,
+  steam_installation,
 } from "../../../../xi/shared/view";
 
 import type {
@@ -834,19 +835,19 @@ describe ("onboarding", () =>
 
   function
   surveyed_by (s: state,
-               steam_installed: boolean,
+               steam: steam_installation,
                drives: readonly found_drive[] = found): transition
   {
     return step (s, outcome (make_op_id<"disposable"> (5), {
       operation: "survey",
-      outcome:   {kind: "done", value: {drives, steam_installed}},
+      outcome:   {kind: "done", value: {drives, steam}},
     }));
   }
 
   function
-  locate (steam_installed: boolean): state
+  locate (steam: steam_installation): state
   {
-    return surveyed_by (resolved_by (resolving).state, steam_installed).state;
+    return surveyed_by (resolved_by (resolving).state, steam).state;
   }
 
   function
@@ -1024,7 +1025,7 @@ describe ("onboarding", () =>
 
   test ("the drives are offered with new ids and their room", () =>
   {
-    const p = location_of (locate (true));
+    const p = location_of (locate ("native"));
 
     expect (p.required_size).toBe (gib + 100 + gib);
     expect (p.drives.map ((d) => [d.id, d.root, d.enough])).toEqual ([
@@ -1033,7 +1034,7 @@ describe ("onboarding", () =>
     ]);
     expect (p.selected).toBeNull ();
     expect (p.recommended).toBe ("d0");
-    expect (locate (true).counters.next_choice).toBe (2);
+    expect (locate ("native").counters.next_choice).toBe (2);
   });
 
   test.each ([
@@ -1047,7 +1048,8 @@ describe ("onboarding", () =>
                                          mount:     `${String (i)}:\\`,
                                          root:      `${String (i)}:\\IW4x`,
                                          free_size: f * gib}));
-    const s      = surveyed_by (resolved_by (resolving).state, true, drives);
+    const s      = surveyed_by (resolved_by (resolving).state, "native",
+                                drives);
 
     expect (location_of (s.state).recommended).toBe (recommended);
   });
@@ -1095,7 +1097,7 @@ describe ("onboarding", () =>
       make_op_id<"disposable"> (5), {
         operation: "survey",
         outcome:   {kind:  "done",
-                    value: {drives: [exact], steam_installed: true}},
+                    value: {drives: [exact], steam: "native"}},
       }));
 
     expect (location_of (tr.state).drives[0]?.enough).toBe (true);
@@ -1103,19 +1105,22 @@ describe ("onboarding", () =>
 
   test ("a drive without room is refused, and so is an unknown one", () =>
   {
-    const s = locate (true);
+    const s = locate ("native");
 
     for (const drive of [make_drive_id (1), make_drive_id (7)])
       expect (step (s, intent (s, {kind: "choose_location", drive})).state)
         .toBe (s);
   });
 
-  test.each ([
-    {steam_installed: true,  steam: true},
-    {steam_installed: false, steam: false},
-  ]) ("the shortcuts start as all of them", ({steam_installed, steam}) =>
+  const starts: {kind: steam_installation; steam: boolean}[] = [
+    {kind: "native",  steam: true},
+    {kind: "none",    steam: false},
+    {kind: "flatpak", steam: false},
+  ];
+
+  test.each (starts) ("the shortcuts start as all of them", ({kind, steam}) =>
   {
-    const p = shortcuts_of (choose_first (locate (steam_installed)));
+    const p = shortcuts_of (choose_first (locate (kind)));
 
     expect (p.choice).toEqual ({desktop: true, menu: true, steam});
     expect (p.drive.root).toBe ("D:\\IW4x");
@@ -1123,7 +1128,7 @@ describe ("onboarding", () =>
 
   test ("Steam shortcuts without Steam are refused", () =>
   {
-    const s = choose_first (locate (false));
+    const s = choose_first (locate ("none"));
 
     expect (step (s, intent (s, {kind:    "choose_shortcuts",
                                  desktop: true,
@@ -1131,9 +1136,20 @@ describe ("onboarding", () =>
                                  steam:   true})).state).toBe (s);
   });
 
+  test ("a Flatpak's Steam takes the Steam shortcuts once asked", () =>
+  {
+    const s = choose_first (locate ("flatpak"));
+
+    expect (step (s, intent (s, {kind:    "choose_shortcuts",
+                                 desktop: true,
+                                 menu:    true,
+                                 steam:   true})).state.phase.kind)
+      .toBe ("committing");
+  });
+
   test ("the shortcuts commit the installation", () =>
   {
-    const s  = choose_first (locate (true));
+    const s  = choose_first (locate ("native"));
     const tr = step (s, intent (s, {kind:    "choose_shortcuts",
                                     desktop: false,
                                     menu:    true,
@@ -1163,7 +1179,7 @@ describe ("onboarding", () =>
 
   test ("back from the shortcuts looks at the drives again", () =>
   {
-    const s  = choose_first (locate (true));
+    const s  = choose_first (locate ("native"));
     const tr = step (s, intent (s, {kind: "go_back"}));
     const n  = make_op_id<"disposable"> (s.counters.next_op);
 
@@ -1180,7 +1196,7 @@ describe ("onboarding", () =>
     const tr2 = step (tr.state, outcome (n, {
       operation: "survey",
       outcome:   {kind:  "done",
-                  value: {drives: found, steam_installed: true}},
+                  value: {drives: found, steam: "native"}},
     }));
 
     expect (location_of (tr2.state).selected).toBe ("d2");
